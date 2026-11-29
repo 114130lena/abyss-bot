@@ -52,7 +52,7 @@ async def application_stars(bot,message):
                 existing[name]=await bot.create_application_emoji(name=name,image=images[filled])
             return existing[name]
         probe=await get("abyss_rating_full_1",True)
-        await message.add_reaction(probe)
+        await message.add_reaction(discord.PartialEmoji(name=probe.name,id=probe.id,animated=probe.animated))
         logging.info("APPLICATION_STAR_REACTION_VERIFIED")
         result={}
         for i in range(1,6):
@@ -64,7 +64,7 @@ async def application_stars(bot,message):
 
 async def remove_own(message,emoji,bot_user):
     try:
-        await message.remove_reaction(emoji,bot_user)
+        await message.remove_reaction(discord.PartialEmoji(name=emoji.name,id=emoji.id,animated=emoji.animated) if not isinstance(emoji,str) else emoji,bot_user)
     except discord.NotFound as exc:
         if exc.code!=10014:
             raise
@@ -82,7 +82,8 @@ async def publish_rating(message, bot, n, avg):
     if n:
         rounded=min(5,max(1,int(avg+0.5)))
         for i in range(1,6):
-            await message.add_reaction(emojis[i,i<=rounded])
+            emoji=emojis[i,i<=rounded]
+            await message.add_reaction(discord.PartialEmoji(name=emoji.name,id=emoji.id,animated=emoji.animated))
 
 
 def display(n,avg,mine):
@@ -108,12 +109,12 @@ class RatingView(discord.ui.View):
                     result=self.ratings.change(i.guild_id,self.target.channel.id,self.target.id,i.user.id,stars)
                     try:
                         await publish_rating(self.target,self.bot,*result[:2])
-                    except discord.Forbidden:
-                        note="\n별점 저장 완료 · 공개 반응 표시 실패: 봇의 채널 보기 / 메시지 기록 보기 / 반응 추가 권한을 확인하세요."
-                    except discord.NotFound:
-                        note="\n별점 저장 완료 · 원본 메시지 또는 채널을 찾을 수 없어 공개 반응을 표시하지 못했습니다."
-                    except discord.HTTPException:
-                        note="\n별점 저장 완료 · 공개 반응 표시 실패. 다시 선택해 주세요."
+                    except discord.HTTPException as exc:
+                        logging.warning("RATING_API_FAILURE status=%s code=%s",exc.status,exc.code)
+                        note=f"\n별점 저장 완료 · 공개 반응 실패 (Discord HTTP {exc.status}, 코드 {exc.code})."
+                    except Exception as exc:
+                        logging.exception("RATING_INTERNAL_FAILURE")
+                        note=f"\n별점 저장 완료 · 공개 반응 처리 오류 ({type(exc).__name__})."
                     else:
                         note="\n원본 메시지에 공개 별점 반응을 갱신했습니다."
                 await i.edit_original_response(content=display(*result)+note,view=self)
