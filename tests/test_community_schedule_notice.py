@@ -158,6 +158,33 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertIn("11/25 시간 미정", card)
         self.assertNotIn("11/24", card)
 
+    def test_real_huya_nov29_connector_and_approximate_time(self):
+        from discord_v2 import alert
+        published = "2026-11-29T15:31:00+09:00"
+        body = ("오늘 방송은 조금 여유롭게 시작합니다~\n"
+                "오후 7시 쯤에 시작하려고해요!\n"
+                "뭐 할지는 아직 정하진 않았지만 좀 피곤해서 편안한 게임이 하고싶습니댜...\n"
+                "그리고 30일은 휴방입니당!\n이따 보아요 바쿠씨!!\n조금만 더 누워 있을게용...")
+        notice._save(self.state, {"sakihane:2026-11-29:unspecified": {
+            "status": "break", "time": "", "source": URL, "published_at": published}})
+        for connector in ("그리고 ", "참고로 ", "또한 ", "아 맞다! ", ""):
+            with self.subTest(connector=connector):
+                variant = body.replace("그리고 ", connector)
+                events = notice.analyze_schedule("11월 29일 방송 일정!", variant, published)
+                self.assertEqual([(e["date"], e["status"], e["time"]) for e in events],
+                                 [("2026-11-29", "scheduled", "19:00"), ("2026-11-30", "break", "")])
+                self.assertEqual(events[0]["time_note"], "전후")
+                self.assertFalse(events[0].get("content"))
+        notice.record_schedule("sakihane", "11월 29일 방송 일정!", body, published, URL)
+        card = str(dashboard.render(datetime(2026, 11, 29, 17, tzinfo=KST)))
+        self.assertIn("11/29 19:00 전후", card)
+        self.assertIn("휴방 · 11/30", card)
+        self.assertNotIn("휴방 · 11/29", card)
+        payload = str(alert("cafe", "사키하네 후야", title="11월 29일 방송 일정!",
+                            body=body, date=published, url=URL))
+        self.assertIn("방송 예고", payload)
+        self.assertIn("19:00 전후", payload)
+
     def test_missing_publication_date_never_invents_today(self):
         self.assertIsNone(notice.record_schedule(
             "hanayo", "오늘 방송", "오후 9시 방송", "", URL))
