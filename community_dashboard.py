@@ -278,7 +278,7 @@ def render(now=None):
         for dt, _, status, url, topic, precise, note in events:
             status_label = {"scheduled": "📺 방송", "break": "🌙 휴방", "cancelled": "🚫 취소", "space": "🎙️ X 스페이스"}[status]
             day = dt.strftime("%m/%d")
-            hour = dt.strftime("%H:%M") if precise else (note or "시간 미정")
+            hour = (dt.strftime("%H:%M") + (" 전후" if note == "전후" else "")) if precise else (note or "시간 미정")
             label = status_label + " · " + day + (" " + hour + " KST" if status not in ("break", "cancelled") else "")
             details = schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
             description = " · ".join(_clean(details.get(key)) for key in ("content", "play_type") if details.get(key))
