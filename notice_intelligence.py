@@ -229,7 +229,9 @@ def _analyze_primary(title, body, published, posted):
     if status != "scheduled":
         clock, time_note = "", ""
     topic = _event_topic(title, body)
-    from notice_analyzer import content_details
+    from notice_analyzer import content_details, approximate_clock
+    if status == "scheduled" and clock and approximate_clock(body):
+        time_note = "전후"
     details = content_details(body) if status == "scheduled" else {}
     if status == "scheduled" and re.search(r"짧방|짧은 방송", body):
         details["play_type"] = "짧은 방송"
