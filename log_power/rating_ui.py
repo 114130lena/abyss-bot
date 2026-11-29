@@ -142,41 +142,72 @@ async def guild_stars(message):
         gif_cache[guild.id]=existing
         return existing
 
+class RatingStageError(Exception):
+    def __init__(self,stage,cause):
+        self.stage,self.cause=stage,cause
+        super().__init__(f"{stage}: HTTP {cause.status}, 코드 {cause.code}")
+
+async def stage(name, operation):
+    try:
+        return await operation
+    except discord.HTTPException as exc:
+        logging.warning("RATING_STAGE_FAILURE stage=%s status=%s code=%s",name,exc.status,exc.code)
+        raise RatingStageError(name,exc) from exc
+
 async def publish_rating(message, bot, n, avg):
-    # Check access to the original message independently of application emoji support.
-    original=await message.channel.fetch_message(message.id)
-    known=[r.emoji for r in original.reactions if r.me and
+    # Resolve the actual target channel by ID rather than using an interaction
+    # channel proxy. The bot's REST access is still required for reactions.
+    channel=bot.get_channel(message.channel.id)
+    if channel is None or not hasattr(channel,"get_partial_message"):
+        channel=bot.get_partial_messageable(message.channel.id,guild_id=message.guild.id)
+    target=channel.get_partial_message(message.id)
+    known=[r.emoji for r in message.reactions if r.me and
            (str(r.emoji) in MARKERS or star_key(getattr(r.emoji,"name",""),"abyss_rating")
             or star_key(getattr(r.emoji,"name",""),"abyss_gif_rating"))]
     if not n:
-        for emoji in known:
-            await remove_own(message,emoji,bot.user)
+        original=await stage("원본 메시지 조회",target.fetch())
+        for r in original.reactions:
+            if r.me and (str(r.emoji) in MARKERS or star_key(getattr(r.emoji,"name",""),"abyss_rating")
+                         or star_key(getattr(r.emoji,"name",""),"abyss_gif_rating")):
+                await stage("별 반응 제거",remove_own(target,r.emoji,bot.user))
         return
     rounded=min(5,max(1,int(avg+0.5)))
     emojis=None
     if message.guild.id not in app_unavailable:
         try:
-            emojis=await application_stars(bot,message)
-            # Cached app emoji also needs to work in this channel.
-            await message.add_reaction(partial(emojis[1,True]))
+            emojis=await application_stars(bot,target)
+            await target.add_reaction(partial(emojis[1,True]))
         except discord.HTTPException as exc:
             logging.warning("RATING_APP_EMOJI_FAILURE status=%s code=%s",exc.status,exc.code)
             if exc.status not in (400,403,404):
-                raise
+                raise RatingStageError("앱 이모지 등록/반응",exc) from exc
             app_unavailable.add(message.guild.id)
             emojis=None
     if emojis is None:
-        emojis=await guild_stars(message)
-        await message.add_reaction(partial(emojis[1,True]))
+        emojis=await stage("서버 GIF 이모지 등록",guild_stars(message))
+        await stage("GIF 별 반응 추가",target.add_reaction(partial(emojis[1,True])))
         logging.info("RATING_GIF_FALLBACK_VERIFIED")
-    # Re-read after the probe so its reaction can also be removed before ordering.
-    original=await message.channel.fetch_message(message.id)
-    for r in original.reactions:
-        if r.me and (str(r.emoji) in MARKERS or star_key(getattr(r.emoji,"name",""),"abyss_rating")
-                     or star_key(getattr(r.emoji,"name",""),"abyss_gif_rating")):
-            await remove_own(message,r.emoji,bot.user)
+    # Read only after a reaction has succeeded. If read access is denied,
+    # use the resolved snapshot and known rating IDs to remove our own markers.
+    try:
+        original=await target.fetch()
+        known=[r.emoji for r in original.reactions if r.me and
+               (str(r.emoji) in MARKERS or star_key(getattr(r.emoji,"name",""),"abyss_rating")
+                or star_key(getattr(r.emoji,"name",""),"abyss_gif_rating"))]
+    except discord.Forbidden:
+        known.extend(MARKERS)
+        known.extend(partial(e) for e in emojis.values())
+        if stars_cache:
+            known.extend(partial(e) for e in stars_cache.values())
+    known.append(partial(emojis[1,True]))
+    seen=set()
+    for emoji in known:
+        key=getattr(emoji,"id",None) or str(emoji)
+        if key in seen: continue
+        seen.add(key)
+        await stage("기존 별 반응 제거",remove_own(target,emoji,bot.user))
     for i in range(1,6):
-        await message.add_reaction(partial(emojis[i,i<=rounded]))
+        await stage("별 반응 추가",target.add_reaction(partial(emojis[i,i<=rounded])))
 
 
 def display(n,avg,mine):
@@ -202,6 +233,8 @@ class RatingView(discord.ui.View):
                     result=self.ratings.change(i.guild_id,self.target.channel.id,self.target.id,i.user.id,stars)
                     try:
                         await publish_rating(self.target,self.bot,*result[:2])
+                    except RatingStageError as exc:
+                        note=f"\n별점 저장 완료 · {exc}"
                     except discord.HTTPException as exc:
                         logging.warning("RATING_API_FAILURE status=%s code=%s",exc.status,exc.code)
                         note=f"\n별점 저장 완료 · 공개 반응 실패 (Discord HTTP {exc.status}, 코드 {exc.code})."
