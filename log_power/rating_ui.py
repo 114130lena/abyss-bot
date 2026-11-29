@@ -12,6 +12,8 @@ MARKERS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣")
 reaction_lock = asyncio.Lock()
 emoji_lock = asyncio.Lock()
 stars_cache = None
+gif_cache = {}
+app_unavailable = set()
 
 def star_png(filled):
     """128x128 RGBA supersampled polygon without extra dependencies."""
@@ -69,21 +71,112 @@ async def remove_own(message,emoji,bot_user):
         if exc.code!=10014:
             raise
 
+def star_gif(filled):
+    """Two distinct transparent GIF frames, using a tiny palette and GIF LZW."""
+    vertices=[(32+math.cos(-math.pi/2+j*math.pi/5)*(27 if j%2==0 else 12),
+               32+math.sin(-math.pi/2+j*math.pi/5)*(27 if j%2==0 else 12)) for j in range(10)]
+    def inside(x,y,scale):
+        pts=[(32+(a-32)*scale,32+(b-32)*scale) for a,b in vertices]
+        hit=False
+        for (a,b),(c,d) in zip(pts,pts[1:]+pts[:1]):
+            if (b>y)!=(d>y) and x<(c-a)*(y-b)/(d-b)+a: hit=not hit
+        return hit
+    pixels=[int(inside(x+.5,y+.5,1) and (filled or not inside(x+.5,y+.5,.72)))
+            for y in range(64) for x in range(64)]
+    # Reset before each pixel so all LZW codes remain 3 bits.
+    codes=[v for p in pixels for v in (4,p)]+[5]
+    data=bytearray()
+    accum=bits=0
+    for code in codes:
+        accum|=code<<bits
+        bits+=3
+        if bits>=8:
+            data.append(accum&255)
+            accum>>=8
+            bits-=8
+    if bits: data.append(accum)
+    blocks=b"".join(bytes([len(data[i:i+255])])+data[i:i+255] for i in range(0,len(data),255))+bytes([0])
+    rgb=(255,193,37) if filled else (155,160,170)
+    alt=(255,194,37) if filled else (156,160,170)
+    header=b"GIF89a"+struct.pack("<HHBBB",64,64,0x81,0,0)+bytes((0,0,0,*rgb,0,0,0,0,0,0))
+    loop=bytes.fromhex("21ff0b")+b"NETSCAPE2.0"+bytes.fromhex("0301000000")
+    gce=bytes.fromhex("21f9040964000000")
+    frame=bytes.fromhex("2c")+struct.pack("<HHHHB",0,0,64,64,0)+bytes([2])+blocks
+    frame2=bytes.fromhex("2c")+struct.pack("<HHHHB",0,0,64,64,0x81)+bytes((0,0,0,*alt,0,0,0,0,0,0))+bytes([2])+blocks
+    return header+loop+gce+frame+gce+frame2+b";"
+
+def partial(e):
+    return discord.PartialEmoji(name=e.name,id=e.id,animated=e.animated)
+
+def star_key(name,prefix):
+    for i in range(1,6):
+        for filled in (True,False):
+            if name==f"{prefix}_{'full' if filled else 'empty'}_{i}":
+                return i,filled
+    return None
+
+async def guild_stars(message):
+    guild=message.guild
+    if guild.id in gif_cache:
+        return gif_cache[guild.id]
+    async with emoji_lock:
+        if guild.id in gif_cache:
+            return gif_cache[guild.id]
+        all_emojis=await guild.fetch_emojis()
+        existing={star_key(e.name,"abyss_gif_rating"):e for e in all_emojis
+                  if e.animated and star_key(e.name,"abyss_gif_rating")}
+        missing=[(i,f) for i in range(1,6) for f in (True,False) if (i,f) not in existing]
+        free=guild.emoji_limit-sum(e.animated for e in all_emojis)
+        if len(missing)>free:
+            raise RuntimeError(f"GIF emoji slots insufficient: {free}/{len(missing)}")
+        images={}
+        for i,filled in missing:
+            if filled not in images:
+                images[filled]=await asyncio.to_thread(star_gif,filled)
+            e=await guild.create_custom_emoji(name=f"abyss_gif_rating_{'full' if filled else 'empty'}_{i}",image=images[filled],reason="Message rating fallback")
+            if not e.animated:
+                # Delete only the newly created emoji if Discord classified it incorrectly.
+                await e.delete(reason="GIF rating emoji must be animated")
+                raise RuntimeError("Discord classified GIF as static")
+            existing[i,filled]=e
+        gif_cache[guild.id]=existing
+        return existing
+
 async def publish_rating(message, bot, n, avg):
-    if n:
-        emojis=await application_stars(bot,message)
-    else:
-        emojis={ (i,filled):e for e in await bot.fetch_application_emojis()
-                 for i in range(1,6) for filled in (True,False)
-                 if e.name==f"abyss_rating_{'full' if filled else 'empty'}_{i}"}
-    # Clear only bot-owned rating reactions. Never clear other users' reactions.
-    for emoji in [*MARKERS,*emojis.values()]:
-        await remove_own(message,emoji,bot.user)
-    if n:
-        rounded=min(5,max(1,int(avg+0.5)))
-        for i in range(1,6):
-            emoji=emojis[i,i<=rounded]
-            await message.add_reaction(discord.PartialEmoji(name=emoji.name,id=emoji.id,animated=emoji.animated))
+    # Check access to the original message independently of application emoji support.
+    original=await message.channel.fetch_message(message.id)
+    known=[r.emoji for r in original.reactions if r.me and
+           (str(r.emoji) in MARKERS or star_key(getattr(r.emoji,"name",""),"abyss_rating")
+            or star_key(getattr(r.emoji,"name",""),"abyss_gif_rating"))]
+    if not n:
+        for emoji in known:
+            await remove_own(message,emoji,bot.user)
+        return
+    rounded=min(5,max(1,int(avg+0.5)))
+    emojis=None
+    if message.guild.id not in app_unavailable:
+        try:
+            emojis=await application_stars(bot,message)
+            # Cached app emoji also needs to work in this channel.
+            await message.add_reaction(partial(emojis[1,True]))
+        except discord.HTTPException as exc:
+            logging.warning("RATING_APP_EMOJI_FAILURE status=%s code=%s",exc.status,exc.code)
+            if exc.status not in (400,403,404):
+                raise
+            app_unavailable.add(message.guild.id)
+            emojis=None
+    if emojis is None:
+        emojis=await guild_stars(message)
+        await message.add_reaction(partial(emojis[1,True]))
+        logging.info("RATING_GIF_FALLBACK_VERIFIED")
+    # Re-read after the probe so its reaction can also be removed before ordering.
+    original=await message.channel.fetch_message(message.id)
+    for r in original.reactions:
+        if r.me and (str(r.emoji) in MARKERS or star_key(getattr(r.emoji,"name",""),"abyss_rating")
+                     or star_key(getattr(r.emoji,"name",""),"abyss_gif_rating")):
+            await remove_own(message,r.emoji,bot.user)
+    for i in range(1,6):
+        await message.add_reaction(partial(emojis[i,i<=rounded]))
 
 
 def display(n,avg,mine):
