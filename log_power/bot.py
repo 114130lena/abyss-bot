@@ -5,11 +5,14 @@ import discord
 from discord.ext import commands, tasks
 from .interaction_bridge import start_bridge
 from .store import Store, CHANNEL_ID
+from .ratings import Ratings
+from .rating_ui import install_ratings
 
 logging.basicConfig(level=logging.INFO)
 path=Path(os.environ.get("LOG_POWER_DB","log_power_data/points.sqlite3"))
 path.parent.mkdir(parents=True,exist_ok=True)
 db=Store(path)
+ratings=Ratings(db)
 intents=discord.Intents.none()
 intents.guilds=True
 intents.voice_states=True
@@ -462,6 +465,13 @@ async def on_ready():
     global channel
     channel=bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
     if not isinstance(channel,discord.TextChannel): raise RuntimeError("전용 텍스트 채널 필요")
+    if not getattr(bot,"ratings_registered",False):
+        try:
+            await install_ratings(bot, ratings, channel.guild)
+            bot.ratings_registered=True
+            logging.info("MESSAGE_RATING_REGISTERED")
+        except Exception:
+            logging.exception("message rating registration failed; points service continues")
     if not getattr(bot,"lp_registered",False):
         bot.add_view(Panel())
         bot.lp_registered=True
