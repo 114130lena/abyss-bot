@@ -315,7 +315,10 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
             for event in schedule_events[:6]:
                 when = event["date"][5:].replace("-", "/")
                 status = {"scheduled": "방송 예정", "break": "휴방", "cancelled": "취소", "space": "X 스페이스 예정"}[event["status"]]
-                detail = " · ".join(x for x in (event.get("time") or event.get("time_note"), status, event.get("content"), event.get("play_type")) if x)
+                clock = event.get("time") or event.get("time_note")
+                if event.get("time") and event.get("time_note") == "전후":
+                    clock += " 전후"
+                detail = " · ".join(x for x in (clock, status, event.get("content"), event.get("play_type")) if x)
                 analysis_lines.append("-# " + when + " · " + _safe_markdown(detail))
 
     if body:

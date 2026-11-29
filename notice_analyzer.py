@@ -37,21 +37,30 @@ def analyze_notice(title, body, posted, resolve_date):
             continue
         if re.search(r"(?:스페이스|스페로|스페를|스페는|스페\s)", line) and re.search(r"만나|진행|예정|시작|켜|합니다|해요", line):
             continue
+        # Locate a date directly attached to a break predicate, rather than
+        # requiring the date at the start of a sentence. Unrelated dates (e.g.
+        # "내일 회사 일정 때문에") must not become dates of the break.
         day = None
-        match = re.match(r"\s*(\d{1,2})일\s*(?:은|는|에)?\s*휴방", line)
+        date_token = r"(?:\d{1,2}월\s*\d{1,2}일|\d{1,2}일|오늘|금일|내일|모레|다음\s*날)"
+        match = re.search(r"(?<![0-9가-힣])(" + date_token + r")\s*(?:은|는|에|에는)?\s*(?:방송(?:은|을)?\s*)?휴방", line)
         if match:
-            day = next((d.isoformat() for d in
-                        (posted.date() + timedelta(days=i) for i in range(31))
-                        if d.day == int(match.group(1))), None)
-        elif re.match(r"\s*(?:\d{1,2}월\s*\d{1,2}일|내일|모레)\s*(?:은|는|에)?\s*휴방", line):
-            day = resolve_date("", line, posted.isoformat())
+            token = match.group(1)
+            bare = re.fullmatch(r"(\d{1,2})일", token)
+            if bare:
+                day = next((d.isoformat() for d in
+                            (posted.date() + timedelta(days=i) for i in range(31))
+                            if d.day == int(bare.group(1))), None)
+            elif re.fullmatch(r"다음\s*날", token):
+                day = (posted.date() + timedelta(days=1)).isoformat()
+            else:
+                day = resolve_date("", token, posted.isoformat())
         # Preserve negated breaks, do not invent a second date when unclear.
         if (day and day != (primary or posted.date().isoformat())
                 and not re.search(r"휴방\s*(?:이|은|가)?\s*아니", line)):
             breaks.append(day)
             evidence.append(line)
         else:
-            dated = re.match(r"\s*(?:오늘|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)\s*(?:은|는|에)?", line)
+            dated = re.match(r"\s*(?:(?:그리고|참고로|또한|아울러|아참|아 맞다)[,\s~:]*\s+)*(?:오늘|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)\s*(?:은|는|에)?", line)
             if dated and re.search(r"방송|생방|라이브|합방", line) and not re.search(r"휴방|어제|지난", line):
                 day = resolve_date("", line, posted.isoformat())
                 if not day:
@@ -105,3 +114,8 @@ def space_events(title, body, posted, resolve_date, resolve_clock):
         if event not in events:
             events.append(event)
     return events
+
+
+def approximate_clock(source):
+    """Mark uncertainty only when the modifier belongs to a clock expression."""
+    return bool(re.search(r"(?:\d{1,2}:\d{2}|\d{1,2}시\s*(?:[0-5]?\d분|반)?)\s*(?:쯤|즈음|전후|정도|경(?:에|부터|\b))", str(source or "")))
