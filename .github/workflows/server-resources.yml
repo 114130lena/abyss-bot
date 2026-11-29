@@ -1,0 +1,64 @@
+name: 서버 자원 사용량 집계
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: server-resource-public-stats
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - name: Retrieve aggregate only
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/server-resources.json <<'REMOTE'
+          set -eu
+          python3 - <<'PY'
+          import json,time,shutil
+          def cpu():
+              a=list(map(int,open("/proc/stat").readline().split()[1:9]))
+              return sum(a),a[3]+a[4]
+          t1,i1=cpu()
+          time.sleep(1)
+          t2,i2=cpu()
+          m={k.rstrip(":"):int(v.split()[0])*1024 for k,v in (line.split(":",1) for line in open("/proc/meminfo")) if k in {"MemTotal","MemAvailable","SwapTotal","SwapFree"}}
+          d=shutil.disk_usage("/")
+          print(json.dumps(dict(checked_at=int(time.time()),cpu_percent=round(100*(1-(i2-i1)/(t2-t1)),1),ram_total=m["MemTotal"],ram_used=m["MemTotal"]-m["MemAvailable"],swap_total=m["SwapTotal"],swap_used=m["SwapTotal"]-m["SwapFree"],disk_total=d.total,disk_used=d.used,disk_free=d.free)))
+          PY
+          REMOTE
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("/tmp/server-resources.json").read_text())
+          keys={"checked_at","cpu_percent","ram_total","ram_used","swap_total","swap_used","disk_total","disk_used","disk_free"}
+          assert set(d)==keys and all(type(v) in (int,float) and v>=0 for v in d.values())
+          assert d["cpu_percent"]<=100 and all(d[k+"_used"]<=d[k+"_total"] for k in ("ram","swap","disk"))
+          Path("server-resources.json").write_text(json.dumps(d)+"\n")
+          PY
+      - name: Publish aggregate
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add server-resources.json
+          if ! git diff --cached --quiet; then
+            git commit -m '서버 자원 집계 갱신'
+            git pull --rebase origin gh-pages
+            git push origin HEAD:gh-pages
+          fi
