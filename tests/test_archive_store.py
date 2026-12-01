@@ -44,3 +44,26 @@ class ArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a.put_record('replay','1',{'title':'test','private_path':'secret'},tmp)
             self.assertNotIn('secret',json.dumps(a.public_summary(tmp)))
+
+    def test_gallery_paths_and_search(self):
+        from archive_gallery import image_path, images, gallery
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            media=root/'creator_media'
+            (media/'hanayo').mkdir(parents=True)
+            (media/'hanayo'/'sample.jpg').write_bytes(b'original')
+            (root/'outside.jpg').write_bytes(b'private')
+            a.import_state(root)
+            self.assertIsNone(image_path(root,'../outside.jpg'))
+            self.assertIsNone(image_path(root,str(root/'outside.jpg')))
+            self.assertEqual(image_path(root,'hanayo/sample.jpg'),media/'hanayo'/'sample.jpg')
+            self.assertEqual(images(root,'sample',0,'hanayo')[1],1)
+            self.assertEqual(images(root,'sample',0,'sakihane')[1],0)
+            self.assertIn('&lt;script&gt;',gallery(root,'<script>'))
+
+    def test_replay_refresh_both_groups_without_notifications(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch('chzzk_replay_notifier.fetch_replays',side_effect=lambda ch:[{'id':ch,'title':'live'}]),patch('chzzk_replay_notifier.notify') as send:
+                a.refresh_replays(tmp)
+                send.assert_not_called()
+            self.assertEqual({v['group'] for v in a.public_summary(tmp)['replays']},{'hanayo','sakihane'})
