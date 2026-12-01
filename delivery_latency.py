@@ -128,6 +128,11 @@ def record_source_lag(platform, source_time, now=None):
         temp = SOURCE_STATE.with_suffix(".tmp")
         temp.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
         temp.replace(SOURCE_STATE)
+    try:
+        from archive_store import safe_quality
+        safe_quality(platform, 'source_lag', lag, root=SOURCE_STATE.parent, now=current)
+    except Exception:
+        pass  # Archive failure must never retry an already delivered notification.
     return lag
 
 
