@@ -1,0 +1,67 @@
+name: 아카이브 · 공개 집계
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["운영 · 어비스봇 자동배포"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: archive-public-stats
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: source
+          persist-credentials: false
+      - name: Install reviewed site
+        run: cp source/site/index.html index.html
+      - name: Retrieve aggregate only
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/archive-summary.json <<'REMOTE'
+          set -eu
+          cd /home/ubuntu/chzzk-bot
+          if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
+          "$PY" -c 'import json; from archive_store import public_summary; print(json.dumps(public_summary(),ensure_ascii=False))'
+          REMOTE
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("/tmp/archive-summary.json").read_text())
+          assert set(d)=={"checked_at","counts","images","quality","replays"}
+          assert isinstance(d["replays"],list) and len(d["replays"])<=500
+          assert all(set(v)=={"group","id","title","category","thumbnail","url","date","broadcast_date"} for v in d["replays"])
+          Path("archive-summary.json").write_text(json.dumps(d,ensure_ascii=False)+"\n")
+          PY
+      - name: Publish aggregate
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add archive-summary.json index.html
+          if ! git diff --cached --quiet; then
+            git commit -m '아카이브 공개 집계 갱신'
+            git pull --rebase origin gh-pages
+            git push origin HEAD:gh-pages
+          fi

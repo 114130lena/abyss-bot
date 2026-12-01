@@ -51,6 +51,8 @@ def fetch_replays(channel_id):
             continue
         thumb = (item.get("thumbnailImageUrl") or "").replace("{type}", "720")
         replays.append({"id": str(video_no), "title": item.get("videoTitle") or "제목 없음",
+                        "category": item.get("videoCategoryValue") or item.get("liveCategoryValue") or "",
+                        "broadcast_date": item.get("liveOpenDate") or "",
                         "thumbnail": thumb, "url": "https://chzzk.naver.com/video/" + str(video_no),
                         "date": item.get("publishDate") or item.get("createdDate") or ""})
     return list(reversed(replays))
@@ -89,6 +91,12 @@ def check_replays():
             raise ValueError("Replay state file must contain a JSON object")
         for channel_id in channels:
             videos = fetch_replays(channel_id)
+            try:
+                from archive_store import put_record
+                for video in videos:
+                    put_record('replay', video['id'], dict(video, group=chzzk_group(channel_id)))
+            except Exception:
+                logging.warning('REPLAY_ARCHIVE_WRITE_FAILED')
             old = state.get(channel_id)
             if old is None:
                 state[channel_id] = [v["id"] for v in videos][-300:]
