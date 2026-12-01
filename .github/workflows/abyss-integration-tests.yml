@@ -139,7 +139,7 @@ jobs:
           REMOTE
 
   hub_schedule_audit:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/notice-clause-date-approx'
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/notice-v2-context'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
