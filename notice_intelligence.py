@@ -243,6 +243,8 @@ def analyze_schedule(title, body, published):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
     from notice_analyzer import analyze_notice
+    from notice_context import contextual_events
+    from notice_validator import validate_events
     posted = _parse_korean_datetime(published)
     if not posted:
         return []
@@ -254,11 +256,17 @@ def analyze_schedule(title, body, published):
         # A Space is a separate platform event, not the time of the CHZZK break.
         from notice_analyzer import space_events
         events.extend(space_events(title, body, posted, _event_key, _clock_result))
-        return events
+        return validate_events(events, posted)
+    context = contextual_events(title, body, posted, _event_key)
     primary = (_analyze_primary(title, analysis.primary_body, published, posted)
                if analysis.primary_body.strip() or not analysis.secondary_broadcasts else None)
     if primary:
         events.append(primary)
+    # A dated rest title is stronger than an unrelated future reference.
+    title_day = _event_key(title, "", published)
+    if title_day and re.search(r"휴방", title) and not re.search(r"휴방\s*(?:이|은|가)?\s*아니", title):
+        events = [e for e in events if e["status"] != "break"]
+        events.append({"date": title_day, "status": "break", "kind": "🌙 휴방 안내", "topic": "unspecified", "time": "", "time_note": "", "confidence": "explicit", "evidence": title})
     for day in analysis.secondary_breaks:
         events.append({"date": day, "kind": "🌙 휴방 안내", "status": "break",
                        "time": "", "time_note": "", "topic": "unspecified"})
@@ -268,7 +276,11 @@ def analyze_schedule(title, body, published):
             events.append(event)
     from notice_analyzer import space_events
     events.extend(space_events(title, body, posted, _event_key, _clock_result))
-    return events
+    events.extend(context)
+    for event in events:
+        event.setdefault("confidence", "rule")
+        event.setdefault("evidence", "")
+    return validate_events(events, posted)
 
 
 def record_schedule(group, title, body, published, url, events=None):
@@ -279,10 +291,10 @@ def record_schedule(group, title, body, published, url, events=None):
         return None
     with _STATE_LOCK:
         state = _read(SCHEDULE_FILE)
-        valid_dates = {event["date"] for event in events}
+        valid_keys = {str(group) + ":" + event["date"] + ":" + event["topic"] for event in events}
         cleaned = {k: v for k, v in state.items()
                    if not (k.startswith(str(group) + ":") and
-                           k.split(":", 2)[1] not in valid_dates and
+                           k not in valid_keys and
                            isinstance(v, dict) and v.get("source") == url)}
         if cleaned != state:
             _save(SCHEDULE_FILE, cleaned)
@@ -291,13 +303,14 @@ def record_schedule(group, title, body, published, url, events=None):
             result = _record_schedule_state(
                 group, event["date"], event["kind"], event["status"], event["time"],
                 event["topic"], url, time_note=event["time_note"], published=published,
-                content=event.get("content", ""), play_type=event.get("play_type", ""))
+                content=event.get("content", ""), play_type=event.get("play_type", ""),
+                confidence=event.get("confidence", "rule"), evidence=event.get("evidence", ""))
             if result:
                 results.append(result)
         return results[0] if results else None
 
 
-def _record_schedule_state(group, key, kind, status, clock, topic, url, time_note="", published="", content="", play_type=""):
+def _record_schedule_state(group, key, kind, status, clock, topic, url, time_note="", published="", content="", play_type="", confidence="rule", evidence=""):
     state = _read(SCHEDULE_FILE)
     identifier = str(group) + ":" + key + ":" + topic
     previous = state.get(identifier) or {}
@@ -313,7 +326,7 @@ def _record_schedule_state(group, key, kind, status, clock, topic, url, time_not
         return None
     new = {"status": status, "time": clock or "", "time_note": time_note,
            "source": url, "kind": kind,
-           "topic": topic, "platform": "x" if topic == "x_space" else "chzzk", "content": content, "play_type": play_type, "published_at": incoming.isoformat() if incoming else ""}
+           "confidence": confidence, "evidence": evidence, "topic": topic, "platform": "x" if topic == "x_space" else "chzzk", "content": content, "play_type": play_type, "published_at": incoming.isoformat() if incoming else ""}
     if previous and previous.get("source") != url and not (incoming and (not previous_post or incoming > previous_post)) and previous.get("time") != new["time"] and kind not in (
             "🔄 일정 변경 안내", "🚫 방송 취소 안내", "🌙 휴방 안내"):
         return None
