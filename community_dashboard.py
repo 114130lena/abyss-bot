@@ -378,10 +378,23 @@ def _reconcile_loop():
         time.sleep(3600)
 
 
+def _archive_loop():
+    while True:
+        try:
+            from resource_guard import allow_background
+            from archive_store import import_state
+            if allow_background():
+                import_state()
+        except Exception:
+            logging.exception('ARCHIVE_REFRESH_FAILED')
+        time.sleep(900)
+
+
 def run_scheduler():
     """Check visible content every five seconds; PATCH only on change."""
     threading.Thread(target=_reconcile_loop, name="community-cafe-recovery",
                      daemon=True).start()
+    threading.Thread(target=_archive_loop, name="archive-refresh", daemon=True).start()
     next_full = 0
     while True:
         delay = 5
