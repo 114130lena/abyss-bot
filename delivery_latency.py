@@ -41,6 +41,11 @@ def record_transport(seconds, attachments=0):
         with temp.open("w", encoding="utf-8") as out:
             json.dump(result, out)
         temp.replace(STATE)
+        try:
+            from archive_store import safe_quality
+            safe_quality("discord","transport",elapsed,root=STATE.parent)
+        except Exception:
+            pass
         return result
 
 
