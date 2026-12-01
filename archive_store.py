@@ -137,6 +137,17 @@ def public_summary(root=ROOT):
             videos.append({k:row.get(k,"") for k in ("group","id","title","category","thumbnail","url","date","broadcast_date")})
     return {"checked_at":int(datetime.now(timezone.utc).timestamp()),"counts":{k:counts.get(k,0) for k in ("schedule","broadcast","replay","delivery")},"images":images,"quality":quality_summary(root),"replays":videos}
 
+def refresh_replays(root=ROOT):
+    """Read both public CHZZK channels, no Discord notifications."""
+    from creator_groups import CHZZK_GROUPS
+    from chzzk_replay_notifier import fetch_replays
+    for channel,group in CHZZK_GROUPS.items():
+        try:
+            for video in fetch_replays(channel):
+                put_record("replay",video["id"],dict(video,group=group),root)
+        except Exception:
+            logging.warning("ARCHIVE_REPLAY_REFRESH_FAILED group=%s",group)
+
 if __name__=="__main__":
     from resource_guard import allow_background
     if allow_background():
