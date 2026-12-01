@@ -80,6 +80,10 @@ def check_fanart():
     if os.getenv("FANART_CACHE_CANDIDATES", "0") == "1":
         from fanart_candidate_cache import run as cache_candidates
         try:
+            from resource_guard import allow_background
+            if not allow_background():
+                logging.info("FANART_CACHE_DEFERRED_RESOURCE_PRESSURE")
+                return
             result = cache_candidates()
             logging.info("FANART_REVIEW_CACHE result=%s", result)
         except Exception:
