@@ -5,6 +5,7 @@ broadcast text; distinguish a Space-only day from a CHZZK broadcast.
 The storage layer owns freshness, conflict resolution and source repair.
 """
 import re
+from notice_normalizer import clauses as split_clauses, normalize
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -30,7 +31,7 @@ def analyze_notice(title, body, posted, resolve_date):
     kept, breaks, evidence, broadcasts = [], [], [], []
     # Cafe bodies may arrive flattened: split sentence boundaries without
     # breaking dates or time expressions, and preserve original line context.
-    clauses = re.split(r"\n+|[!?。]+|\.\.(?:\.)*", str(body or ""))
+    clauses = split_clauses(body)
     for line in clauses:
         line = line.strip()
         if not line:
