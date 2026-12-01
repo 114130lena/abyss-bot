@@ -31,7 +31,7 @@ def contextual_events(title, body, posted, resolve):
             for offset in range(1, (2 if m.group(1) == "모레" else 1)+1):
                 events.append({"date":(posted.date()+timedelta(days=offset)).isoformat(),"status":"break","kind":"🌙 휴방 안내","topic":"unspecified","time":"","time_note":"","confidence":"explicit","evidence":m.group(0)})
         # The date must be directly associated with a return predicate.
-        for m in re.finditer(r"(?<![가-힣0-9])("+DATE+r")\s*(?:은|는|에|에는|부터)?\s*(?:다시\s*)?", line):
+        for m in re.finditer(r"(?<![가-힣0-9])("+DATE+r")\s*(?:은|는|에|에는|부터)?\s*", line):
             tail = line[m.end():]
             # Stop at next date, so today's rest cannot absorb tomorrow's return.
             tail = re.split(r"(?<![가-힣0-9])"+DATE, tail, maxsplit=1)[0]
