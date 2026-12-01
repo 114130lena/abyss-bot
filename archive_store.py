@@ -1,5 +1,9 @@
 """Non-destructive SQLite archive index. Existing state remains authoritative."""
 import hashlib
+from contextlib import closing
+import math
+import logging
+from datetime import timedelta
 import json
 import os
 import sqlite3
@@ -38,7 +42,7 @@ def import_state(root=ROOT):
     root=Path(root)
     stamp=datetime.now(timezone.utc).isoformat()
     counts={}
-    with connect(root) as db:
+    with closing(connect(root)) as db, db:
         def add(kind,key,value):
             db.execute("""INSERT INTO records VALUES(?,?,?,?)
             ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at
@@ -79,8 +83,41 @@ def quality(platform,metric,value,root=ROOT,now=None):
     if metric not in ("source_lag","transport") or not 0<=float(value)<=604800:
         return
     stamp=(now or datetime.now(timezone.utc)).isoformat()
-    with connect(root) as db:
+    with closing(connect(root)) as db, db:
         db.execute("INSERT INTO quality_samples(platform,metric,value,observed_at) VALUES(?,?,?,?)",(platform,metric,float(value),stamp))
 
+
+
+def put_record(kind,key,payload,root=ROOT):
+    stamp=datetime.now(timezone.utc).isoformat()
+    with closing(connect(root)) as db, db:
+        db.execute("INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at",(kind,str(key),json.dumps(payload,ensure_ascii=False,sort_keys=True),stamp))
+
+def quality_summary(root=ROOT, days=30):
+    cutoff=(datetime.now(timezone.utc)-timedelta(days=days)).isoformat()
+    with closing(connect(root)) as db:
+        rows=db.execute("SELECT platform,metric,value FROM quality_samples WHERE observed_at>=? ORDER BY value",(cutoff,))
+        groups={}
+        for p,m,v in rows: groups.setdefault((p,m),[]).append(v)
+        return [{"platform":p,"metric":m,"samples":len(v),"mean":round(sum(v)/len(v),2),"p50":v[math.ceil(len(v)*.5)-1],"p95":v[math.ceil(len(v)*.95)-1],"p99":v[math.ceil(len(v)*.99)-1],"max":v[-1]} for (p,m),v in groups.items()]
+
+def safe_quality(platform,metric,value,root=ROOT,now=None):
+    try: quality(platform,metric,value,root,now)
+    except (OSError,sqlite3.Error,ValueError): logging.warning("ARCHIVE_QUALITY_WRITE_FAILED")
+
+def public_summary(root=ROOT):
+    with closing(connect(root)) as db:
+        counts=dict(db.execute("SELECT kind,count(*) FROM records GROUP BY kind"))
+        images=db.execute("SELECT count(*) FROM images WHERE available=1").fetchone()[0]
+        videos=[]
+        for payload, in db.execute("SELECT payload FROM records WHERE kind='replay' ORDER BY updated_at DESC LIMIT 500"):
+            row=json.loads(payload)
+            videos.append({k:row.get(k,"") for k in ("group","id","title","category","thumbnail","url","date","broadcast_date")})
+    return {"checked_at":int(datetime.now(timezone.utc).timestamp()),"counts":{k:counts.get(k,0) for k in ("schedule","broadcast","replay")},"images":images,"quality":quality_summary(root),"replays":videos}
+
 if __name__=="__main__":
-    print(json.dumps(import_state(),ensure_ascii=False))
+    from resource_guard import allow_background
+    if allow_background():
+        print(json.dumps(import_state(),ensure_ascii=False))
+    else:
+        print("ARCHIVE_DEFERRED_RESOURCE_PRESSURE")
