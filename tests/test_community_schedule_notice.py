@@ -185,6 +185,44 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertIn("방송 예고", payload)
         self.assertIn("19:00 전후", payload)
 
+    def test_december_rest_and_indirect_return(self):
+        published = "2026-12-01T16:16:00+09:00"
+        title = "12월 1일 휴방 일정"
+        body = ("컨디션 문제로 쉬어갑니다용...\n"
+                "11월의 마지막을 같이 못 놀아서 아쉬운데 12월의 시작 까지 같이 못 있어줘서 미안해요\n"
+                "피로가 좀 누적이 되었는지 자꾸 텐션이 떨어지네요\n"
+                "오늘 하루 푹 쉬고 내일 찾아오도록 하겠습니다!")
+        notice._save(self.state, {"sakihane:2026-12-02:unspecified": {
+            "status": "break", "source": URL, "time": "", "published_at": published}})
+        events = notice.analyze_schedule(title, body, published)
+        self.assertEqual([(e["date"], e["status"]) for e in events],
+                         [("2026-12-01", "break"), ("2026-12-02", "scheduled")])
+        self.assertEqual(events[1]["confidence"], "contextual")
+        self.assertIn("찾아오도록", events[1]["evidence"])
+        notice.record_schedule("sakihane", title, body, published, URL)
+        card = str(dashboard.render(datetime(2026, 12, 2, 7, tzinfo=KST)))
+        self.assertIn("12/02 시간 미정", card)
+        self.assertNotIn("휴방 · 12/02", card)
+        self.assertNotIn("휴방 · 12/01", card)
+
+    def test_context_return_variants_and_non_broadcast(self):
+        published = "2026-12-01T16:16:00+09:00"
+        for phrase in ("내일 찾아올게요", "내일 다시 올게요", "오늘 푹 쉬고 내일 만나요"):
+            with self.subTest(phrase=phrase):
+                events = notice.analyze_schedule("12월 1일 휴방 일정", phrase, published)
+                self.assertEqual(events[-1]["status"], "scheduled")
+                self.assertEqual(events[-1]["date"], "2026-12-02")
+        for phrase in ("내일 올 수 있을 것 같아요", "내일 회사에 찾아오겠습니다", "내일 카페에 찾아올게요"):
+            with self.subTest(phrase=phrase):
+                events = notice.analyze_schedule("12월 1일 휴방 일정", phrase, published)
+                self.assertFalse(any(e["date"] == "2026-12-02" for e in events))
+
+    def test_explicit_rest_interval(self):
+        events = notice.analyze_schedule("12월 1일 휴방 일정", "모레까지 쉬겠습니다",
+                                         "2026-12-01T16:16:00+09:00")
+        self.assertEqual([(e["date"], e["status"]) for e in events],
+                         [("2026-12-01", "break"), ("2026-12-02", "break"), ("2026-12-03", "break")])
+
     def test_missing_publication_date_never_invents_today(self):
         self.assertIsNone(notice.record_schedule(
             "hanayo", "오늘 방송", "오후 9시 방송", "", URL))
