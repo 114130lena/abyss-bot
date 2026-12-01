@@ -510,7 +510,8 @@ jobs:
           sudo systemctl daemon-reload
           sudo systemctl enable --now abyss-private-gallery.service
           sudo systemctl restart abyss-private-gallery.service
-          curl --retry 5 --retry-connrefused --max-time 15 -fsS http://127.0.0.1:8765/ >/dev/null
+          sudo systemctl is-active --quiet abyss-private-gallery.service
+          curl --noproxy "*" --retry 5 --retry-connrefused --max-time 15 -fsS http://127.0.0.1:18765/ | grep -F "ABYSS / PRIVATE COLLECTION" >/dev/null
           echo PRIVATE_GALLERY_LOOPBACK_VERIFIED
           REMOTE
 

@@ -59,7 +59,7 @@ def gallery(root,query="",page=0,group=""):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get("Host","") not in ("127.0.0.1:8765","localhost:8765"):
+        if self.headers.get("Host","") not in ("127.0.0.1:18765","localhost:18765"):
             self.send_error(403);return
         u=urlsplit(self.path); q=parse_qs(u.query)
         if u.path=="/image":
@@ -77,4 +77,4 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
 
 if __name__=="__main__":
-    ThreadingHTTPServer(("127.0.0.1",8765),Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1",18765),Handler).serve_forever()
