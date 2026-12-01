@@ -11,7 +11,6 @@ PAGE_SIZE=40
 
 def images(root,query="",page=0,group=""):
     with closing(connect(root)) as db:
-        terms="%"+query.casefold().replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
         rows=db.execute("SELECT relative_path,bytes FROM images WHERE available=1 ORDER BY mtime_ns DESC").fetchall()
         # Build associations from actual recorded metadata; never guess artist.
         meta={}
@@ -38,6 +37,7 @@ def images(root,query="",page=0,group=""):
 
 def image_path(root,relative):
     base=(Path(root)/"creator_media").resolve()
+    if not relative or Path(relative).is_absolute() or ".." in Path(relative).parts: return None
     path=(base/relative).resolve()
     if not path.is_relative_to(base) or not path.is_file() or path.suffix.lower() not in (".jpg",".jpeg",".png",".webp",".gif",".avif"): return None
     with closing(connect(root)) as db:
@@ -59,6 +59,8 @@ def gallery(root,query="",page=0,group=""):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.headers.get("Host","") not in ("127.0.0.1:8765","localhost:8765"):
+            self.send_error(403);return
         u=urlsplit(self.path); q=parse_qs(u.query)
         if u.path=="/image":
             p=image_path(ROOT,q.get("path",[""])[0])
