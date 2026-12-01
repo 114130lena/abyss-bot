@@ -3,6 +3,8 @@ import hashlib
 from contextlib import closing
 import math
 import logging
+import queue
+import threading
 from datetime import timedelta
 import json
 import os
@@ -62,6 +64,10 @@ def import_state(root=ROOT):
             if isinstance(data,dict):
                 for key,value in data.items():
                     add("media:"+filename,key,value)
+        ledger=read(root/"discord_event_delivery_ledger.json")
+        if isinstance(ledger,dict):
+            for key,item in ledger.items():
+                if isinstance(item,dict): add("delivery",key,item)
         for filename in ("discord_delivery_latency.json","discord_source_delivery_latency.json","source_health_state.json"):
             data=read(root/filename)
             if isinstance(data,dict): add("quality_snapshot",filename,data)
@@ -82,7 +88,7 @@ def import_state(root=ROOT):
 def quality(platform,metric,value,root=ROOT,now=None):
     if metric not in ("source_lag","transport") or not 0<=float(value)<=604800:
         return
-    stamp=(now or datetime.now(timezone.utc)).isoformat()
+    stamp=(now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
     with closing(connect(root)) as db, db:
         db.execute("INSERT INTO quality_samples(platform,metric,value,observed_at) VALUES(?,?,?,?)",(platform,metric,float(value),stamp))
 
@@ -101,9 +107,25 @@ def quality_summary(root=ROOT, days=30):
         for p,m,v in rows: groups.setdefault((p,m),[]).append(v)
         return [{"platform":p,"metric":m,"samples":len(v),"mean":round(sum(v)/len(v),2),"p50":v[math.ceil(len(v)*.5)-1],"p95":v[math.ceil(len(v)*.95)-1],"p99":v[math.ceil(len(v)*.99)-1],"max":v[-1]} for (p,m),v in groups.items()]
 
+_quality_queue=queue.Queue(maxsize=2048)
+_quality_thread=None
+_quality_lock=threading.Lock()
+
+def _quality_worker():
+    while True:
+        item=_quality_queue.get()
+        try: quality(*item)
+        except (OSError,sqlite3.Error,ValueError): logging.warning("ARCHIVE_QUALITY_WRITE_FAILED")
+        finally: _quality_queue.task_done()
+
 def safe_quality(platform,metric,value,root=ROOT,now=None):
-    try: quality(platform,metric,value,root,now)
-    except (OSError,sqlite3.Error,ValueError): logging.warning("ARCHIVE_QUALITY_WRITE_FAILED")
+    global _quality_thread
+    with _quality_lock:
+        if _quality_thread is None or not _quality_thread.is_alive():
+            _quality_thread=threading.Thread(target=_quality_worker,daemon=True,name="archive-quality")
+            _quality_thread.start()
+    try: _quality_queue.put_nowait((platform,metric,value,root,now or datetime.now(timezone.utc)))
+    except queue.Full: logging.warning("ARCHIVE_QUALITY_QUEUE_FULL")
 
 def public_summary(root=ROOT):
     with closing(connect(root)) as db:
@@ -113,7 +135,7 @@ def public_summary(root=ROOT):
         for payload, in db.execute("SELECT payload FROM records WHERE kind='replay' ORDER BY updated_at DESC LIMIT 500"):
             row=json.loads(payload)
             videos.append({k:row.get(k,"") for k in ("group","id","title","category","thumbnail","url","date","broadcast_date")})
-    return {"checked_at":int(datetime.now(timezone.utc).timestamp()),"counts":{k:counts.get(k,0) for k in ("schedule","broadcast","replay")},"images":images,"quality":quality_summary(root),"replays":videos}
+    return {"checked_at":int(datetime.now(timezone.utc).timestamp()),"counts":{k:counts.get(k,0) for k in ("schedule","broadcast","replay","delivery")},"images":images,"quality":quality_summary(root),"replays":videos}
 
 if __name__=="__main__":
     from resource_guard import allow_background
