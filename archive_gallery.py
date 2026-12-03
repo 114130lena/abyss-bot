@@ -225,6 +225,8 @@ def set_favorite(root,key,enabled):
             db.execute("DELETE FROM favorites WHERE post_key=?",(key,))
     return True
 
+FAVORITE_SCRIPT = "(() => {\n  const status = document.getElementById(\"favorite-status\");\n  const count = document.getElementById(\"favorite-count\");\n  const grid = document.querySelector(\".grid\");\n  const favoriteMode = new URLSearchParams(location.search).get(\"favorites\") === \"1\";\n  let busy = false;\n  document.addEventListener(\"submit\", async (event) => {\n    const form = event.target;\n    if (!(form instanceof HTMLFormElement) || !form.matches(\"form.star\")) return;\n    event.preventDefault();\n    if (busy) return;\n    const button = form.querySelector(\"button\");\n    const enabled = form.elements.namedItem(\"enabled\");\n    const requested = enabled.value === \"1\";\n    busy = true;\n    button.disabled = true;\n    status.textContent = \"\";\n    try {\n      const response = await fetch(form.action, {\n        method: \"POST\", credentials: \"same-origin\", redirect: \"error\",\n        headers: {\"Accept\":\"application/json\"},\n        body: new URLSearchParams(new FormData(form))\n      });\n      if (response.status === 401) throw new Error(\"로그인이 만료되었습니다. 새로고침 후 다시 로그인해 주세요.\");\n      if (!response.ok) throw new Error(\"즐겨찾기 저장에 실패했습니다. 다시 시도해 주세요.\");\n      const result = await response.json();\n      if (typeof result.saved !== \"boolean\" || !Number.isInteger(result.count)) throw new Error(\"저장 결과를 확인할 수 없습니다.\");\n      enabled.value = result.saved ? \"0\" : \"1\";\n      button.textContent = result.saved ? \"★\" : \"☆\";\n      button.setAttribute(\"aria-pressed\", String(result.saved));\n      button.setAttribute(\"aria-label\", result.saved ? \"즐겨찾기 해제\" : \"즐겨찾기 추가\");\n      count.textContent = String(result.count);\n      status.textContent = result.saved ? \"즐겨찾기에 저장했습니다.\" : \"즐겨찾기에서 해제했습니다.\";\n      if (favoriteMode && !result.saved) {\n        const card = form.closest(\"article\");\n        // Keep the card's position for this visit; allow immediate undo without jumping.\n        card.classList.add(\"favorite-removed\");\n        card.querySelector(\".favorite-note\").textContent = \"저장 해제됨 · 다시 별표를 눌러 복구할 수 있습니다.\";\n      } else {\n        const card = form.closest(\"article\");\n        card.classList.remove(\"favorite-removed\");\n        card.querySelector(\".favorite-note\").textContent = \"\";\n      }\n    } catch (error) {\n      status.textContent = error.message || \"저장 실패. 다시 시도해 주세요.\";\n    } finally {\n      busy = false;\n      button.disabled = false;\n    }\n  });\n})();"
+
 def gallery(root,query="",page=0,group="",sort="new",favorites=False):
     from urllib.parse import urlencode
     esc=html.escape
@@ -255,14 +257,14 @@ def gallery(root,query="",page=0,group="",sort="new",favorites=False):
             pics.append('<a href="'+esc(src,quote=True)+'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="'+esc(src+"&thumb=1",quote=True)+'" alt="팬아트 '+str(i+1)+'"></a>')
         star='<form class="star" method="post" action="/fanart-archive/favorite"><input type="hidden" name="key" value="'+esc(key,quote=True)+'"><input type="hidden" name="enabled" value="'+("0" if marked else "1")+'"><input type="hidden" name="return" value="'+esc(url(page),quote=True)+'"><button type="submit" aria-label="'+("즐겨찾기 해제" if marked else "즐겨찾기 추가")+'" aria-pressed="'+str(marked).lower()+'">'+("★" if marked else "☆")+'</button></form>'
         color=next(iter(item["groups"])) if len(item["groups"])==1 else ""
-        cards.append('<article class="'+color+'"><div class="cardhead"><div><strong>'+esc(item["artist"] or "작가 미확인")+'</strong><small>'+esc(group_label)+' · 사진 '+str(len(pics))+'장</small></div>'+star+'</div><div class="photos">'+''.join(pics)+'</div><div class="foot">'+original+'</div></article>')
+        cards.append('<article class="'+color+'"><div class="cardhead"><div><strong>'+esc(item["artist"] or "작가 미확인")+'</strong><small>'+esc(group_label)+' · 사진 '+str(len(pics))+'장</small></div>'+star+'</div><div class="photos">'+''.join(pics)+'</div><div class="foot">'+original+'<small class="favorite-note"></small></div></article>')
     tabs=''.join('<a href="'+esc(url(g=g),quote=True)+'"'+(' aria-current="page"' if g==group else '')+'>'+label+'</a>' for g,label in (("","전체"),("hanayo","히요리"),("sakihane","후야"),("unknown","미분류")))
-    modes='<a href="'+esc(url(f=False),quote=True)+'"'+(' aria-current="page"' if not favorites else '')+'>전체 게시글</a><a href="'+esc(url(f=True),quote=True)+'"'+(' aria-current="page"' if favorites else '')+'>★ 즐겨찾기 ('+str(len(saved))+')</a>'
+    modes='<a href="'+esc(url(f=False),quote=True)+'"'+(' aria-current="page"' if not favorites else '')+'>전체 게시글</a><a href="'+esc(url(f=True),quote=True)+'"'+(' aria-current="page"' if favorites else '')+'>★ 즐겨찾기 (<span id="favorite-count">'+str(len(saved))+'</span>)</a>'
     options=''.join('<option value="'+v+'"'+(' selected' if v==sort else '')+'>'+label+'</option>' for v,label in (("new","최신순"),("artist","작가별")))
     pages=('<a href="'+esc(url(page-1),quote=True)+'">이전</a>' if page else '')+('<a href="'+esc(url(page+1),quote=True)+'">다음</a>' if (page+1)*PAGE_SIZE<total else '')
     return """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABYSS · 팬아트</title><style>
-*{box-sizing:border-box}body{margin:0;background:#edf1f8;color:#17243b;font:15px system-ui,sans-serif}main{max-width:1300px;margin:auto;padding:22px}header{background:linear-gradient(125deg,#24365e,#6b4cb0);color:white;padding:22px;border-radius:18px}header h1{margin:8px 0}header form{margin:0}header button{background:white;color:#453c82}nav,.search{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}nav a,input,select,button{font:inherit;padding:10px;border:1px solid #cdd6e6;border-radius:9px;background:white;color:#35436a}nav a{text-decoration:none}nav a[aria-current]{background:#e1e5fa;border-color:#8275bd;font-weight:bold}button{cursor:pointer}.search input[type=search]{flex:1;min-width:120px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}article{background:white;border:1px solid #dbe3ef;border-radius:14px;padding:12px;min-width:0}.hanayo{border-top:4px solid #d57498}.sakihane{border-top:4px solid #8275bd}.cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.cardhead small{display:block;color:#586983;overflow-wrap:anywhere}.star{margin:0}.star button{font-size:25px;line-height:1;min-width:44px;min-height:44px;color:#726b8c}.star button[aria-pressed=true]{color:#a86a00;background:#fff7df;border-color:#e4c16f}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.photos a:only-child{grid-column:1/-1}.photos img{display:block;width:100%;aspect-ratio:4/5;object-fit:contain;background:#edf1f8;border-radius:7px}.photos a:only-child img{aspect-ratio:4/3}.foot{margin-top:10px}a{color:#355ab2}small{font-size:12px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:minmax(0,1fr)}header{padding:16px}nav a,button{min-height:44px}.photos img{max-height:270px}}
-</style><main><header><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 갤러리</h1><p>게시글 단위 · 별표로 즐겨찾기</p><form method="post" action="/fanart-archive/logout"><button>로그아웃</button></form></header>"""+'<nav>'+modes+'</nav><nav>'+tabs+'</nav><form class="search"><input type="search" name="q" placeholder="작가 · 원문 검색" value="'+esc(query,quote=True)+'"><input type="hidden" name="group" value="'+esc(group,quote=True)+'"><input type="hidden" name="favorites" value="'+str(int(favorites))+'"><select name="sort">'+options+'</select><button>검색</button></form><p>'+str(total)+'개 게시글 · '+str(page+1)+' 페이지</p><div class="grid">'+(''.join(cards) or '<p>표시할 게시글이 없습니다.</p>')+'</div><nav>'+pages+'</nav></main></html>'
+*{box-sizing:border-box}body{margin:0;background:#edf1f8;color:#17243b;font:15px system-ui,sans-serif}main{max-width:1300px;margin:auto;padding:22px}header{background:linear-gradient(125deg,#24365e,#6b4cb0);color:white;padding:22px;border-radius:18px}header h1{margin:8px 0}header form{margin:0}header button{background:white;color:#453c82}nav,.search{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}nav a,input,select,button{font:inherit;padding:10px;border:1px solid #cdd6e6;border-radius:9px;background:white;color:#35436a}nav a{text-decoration:none}nav a[aria-current]{background:#e1e5fa;border-color:#8275bd;font-weight:bold}button{cursor:pointer}.search input[type=search]{flex:1;min-width:120px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}article{background:white;border:1px solid #dbe3ef;border-radius:14px;padding:12px;min-width:0}.hanayo{border-top:4px solid #d57498}.sakihane{border-top:4px solid #8275bd}.cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.cardhead small{display:block;color:#586983;overflow-wrap:anywhere}.star{margin:0}.star button{font-size:25px;line-height:1;min-width:44px;min-height:44px;color:#726b8c}.star button[aria-pressed=true]{color:#a86a00;background:#fff7df;border-color:#e4c16f}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.photos a:only-child{grid-column:1/-1}.photos img{display:block;width:100%;aspect-ratio:4/5;object-fit:contain;background:#edf1f8;border-radius:7px}.photos a:only-child img{aspect-ratio:4/3}.foot{margin-top:10px}.favorite-note{display:block;color:#586983}.favorite-removed{opacity:.72}.star button:disabled{opacity:.5}#favorite-status{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);max-width:90vw;z-index:8;background:#253458;color:white;padding:10px 14px;border-radius:10px;font-size:13px;pointer-events:none}#favorite-status:empty{display:none}a{color:#355ab2}small{font-size:12px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:minmax(0,1fr)}header{padding:16px}nav a,button{min-height:44px}.photos img{max-height:270px}}
+</style><main><header><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 갤러리</h1><p>게시글 단위 · 별표로 즐겨찾기</p><form method="post" action="/fanart-archive/logout"><button>로그아웃</button></form></header>"""+'<nav>'+modes+'</nav><nav>'+tabs+'</nav><form class="search"><input type="search" name="q" placeholder="작가 · 원문 검색" value="'+esc(query,quote=True)+'"><input type="hidden" name="group" value="'+esc(group,quote=True)+'"><input type="hidden" name="favorites" value="'+str(int(favorites))+'"><select name="sort">'+options+'</select><button>검색</button></form><p>'+str(total)+'개 게시글 · '+str(page+1)+' 페이지</p><div class="grid">'+(''.join(cards) or '<p>표시할 게시글이 없습니다.</p>')+'</div><nav>'+pages+'</nav><div id="favorite-status" role="status" aria-live="polite"></div><script src="favorite.js" defer></script></main></html>'
 
 class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
@@ -282,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Content-Security-Policy","default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy","default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -317,6 +319,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400);return
             except (OSError,sqlite3.Error):
                 self.send_error(503,"Favorite storage unavailable");return
+            if self.headers.get("Accept")=="application/json":
+                try:
+                    saved=favorite_keys(ROOT)
+                    body=json.dumps({"saved":key in saved,"count":len(saved)}).encode()
+                except (OSError,sqlite3.Error):
+                    self.send_error(503,"Favorite storage unavailable");return
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.send_header("Cache-Control","no-store")
+                self.send_header("X-Content-Type-Options","nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             self.send_response(303)
             self.send_header("Location",PUBLIC_PATH+back)
             self.send_header("Cache-Control","no-store")
@@ -360,6 +376,16 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=="/":
                 self.html_response(200,login_page());return
             self.send_error(401);return
+        if u.path=="/favorite.js":
+            body=FAVORITE_SCRIPT.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type","text/javascript; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if u.path=="/image":
             p=image_path(ROOT,q.get("path",[""])[0])
             if p is None: self.send_error(404);return
