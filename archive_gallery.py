@@ -150,18 +150,119 @@ def image_path(root,relative):
         if not db.execute("SELECT 1 FROM images WHERE relative_path=? AND available=1",(relative,)).fetchone(): return None
     return path
 
-def gallery(root,query="",page=0,group="",sort="new"):
+def post_key(source):
+    import re
+    try:
+        u=urlsplit(source)
+        if u.scheme=="https" and u.hostname in ("x.com","twitter.com","www.x.com","www.twitter.com","mobile.twitter.com"):
+            match=re.fullmatch(r"/(?:[A-Za-z0-9_]+/status|i/web/status)/([0-9]+)(?:/photo/[0-9]+)?/?",u.path)
+            if match: return "x:"+match.group(1)
+    except ValueError:
+        pass
+    return ""
+
+def post_catalog(root):
+    """Group only verified post IDs; retain unassociated files separately."""
+    with closing(connect(root)) as db:
+        files=dict(db.execute("SELECT relative_path,mtime_ns FROM images WHERE available=1"))
+        posts={}
+        associated=set()
+        for payload, in db.execute("SELECT payload FROM records WHERE kind LIKE 'media:%'"):
+            try: obj=json.loads(payload)
+            except (ValueError,TypeError): continue
+            for item in (obj if isinstance(obj,list) else [obj]):
+                if not isinstance(item,dict): continue
+                source=item.get("post_url") or ""
+                if not isinstance(source,str): continue
+                key=post_key(source)
+                if not key: continue
+                cached=item.get("cached_files")
+                paths=[item.get("original_path")]+(cached if isinstance(cached,list) else [])
+                variants=[item.get(k) for k in ("banner_path","profile_path","path")]
+                valid=[p for p in paths if isinstance(p,str) and p in files]
+                fallback=[p for p in variants if isinstance(p,str) and p in files]
+                associated.update(valid+fallback)
+                if not valid and not fallback: continue
+                post=posts.setdefault(key,{"key":key,"source":source,"artist":"","groups":set(),"paths":set(),"fallback":set(),"stamp":0})
+                if item.get("artist"): post["artist"]=str(item["artist"])
+                group=item.get("group")
+                if group in GROUP_NAMES: post["groups"].add(group)
+                for p in valid+fallback:
+                    post["groups"].update(v for v in Path(p).parts if v in GROUP_NAMES)
+                    post["stamp"]=max(post["stamp"],files[p])
+                post["paths"].update(valid)
+                post["fallback"].update(fallback)
+        for p,stamp in files.items():
+            if p in associated: continue
+            # No verified post identity: do not invent a grouping.
+            key="file:"+hashlib.sha256(p.encode()).hexdigest()
+            posts[key]={"key":key,"source":"","artist":"","groups":set(v for v in Path(p).parts if v in GROUP_NAMES),"paths":{p},"fallback":set(),"stamp":stamp}
+        for post in posts.values():
+            # Identical digest filenames in separate creator directories represent one cached image.
+            unique={}
+            for p in sorted(post["paths"] or post["fallback"]):
+                stem=Path(p).stem
+                identity=stem.lower() if len(stem)==64 and all(c in "0123456789abcdefABCDEF" for c in stem) else p
+                unique.setdefault(identity,p)
+            post["paths"]=list(unique.values())
+        return posts
+
+def favorite_db(root):
+    db=session_db(root)
+    db.execute("CREATE TABLE IF NOT EXISTS favorites (post_key TEXT PRIMARY KEY, saved_at INTEGER NOT NULL)")
+    return db
+
+def favorite_keys(root):
+    with closing(favorite_db(root)) as db:
+        return dict(db.execute("SELECT post_key,saved_at FROM favorites"))
+
+def set_favorite(root,key,enabled):
+    if enabled and key not in post_catalog(root): return False
+    with closing(favorite_db(root)) as db, db:
+        if enabled:
+            db.execute("INSERT OR IGNORE INTO favorites VALUES (?,?)",(key,int(time.time())))
+        else:
+            db.execute("DELETE FROM favorites WHERE post_key=?",(key,))
+    return True
+
+def gallery(root,query="",page=0,group="",sort="new",favorites=False):
+    from urllib.parse import urlencode
     esc=html.escape
-    rows,total=images(root,query,page,group,sort)
-    def url(p): return "?q="+quote(query)+"&group="+quote(group)+"&sort="+quote(sort)+"&page="+str(p)
+    saved=favorite_keys(root)
+    posts=post_catalog(root)
+    rows=[]
+    for post in posts.values():
+        if favorites and post["key"] not in saved: continue
+        if group=="unknown" and post["groups"]: continue
+        if group and group!="unknown" and group not in post["groups"]: continue
+        hay=" ".join([post["artist"],post["source"],*post["paths"],*(GROUP_NAMES[g] for g in post["groups"])])
+        if query.casefold() not in hay.casefold(): continue
+        rows.append(post)
+    rows.sort(key=lambda p:(not bool(p["artist"]),p["artist"].casefold(),-p["stamp"]) if sort=="artist" else (-saved.get(p["key"],0),-p["stamp"]) if favorites else (-p["stamp"],))
+    total=len(rows)
+    page=min(page,max(0,(total-1)//PAGE_SIZE))
+    def url(p=0,g=group,f=favorites):
+        return "?"+urlencode({"q":query,"group":g,"sort":sort,"page":p,"favorites":int(f)})
     cards=[]
-    for item in rows:
-        src="image?path="+quote(item["path"],safe="")
-        source=item["source"]
-        original='<a rel="noreferrer" target="_blank" href="'+esc(source,quote=True)+'">원문</a>' if source.startswith(("https://x.com/","https://twitter.com/")) else ""
-        cards.append('<article class="'+esc(item["group"],quote=True)+'"><a href="'+esc(src,quote=True)+'"><img loading="lazy" decoding="async" src="'+esc(src+"&thumb=1",quote=True)+'" alt=""></a><p>'+esc(item["artist"] or "작가 미확인")+' · '+esc(GROUP_NAMES.get(item["group"],"미분류"))+'</p>'+original+'</article>')
-    return """<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>ABYSS · Private Gallery</title><style>
-*{box-sizing:border-box}body{font:15px system-ui;background:#f4f6fb;color:#18243a;margin:0}main{max-width:1400px;margin:auto;padding:24px}header{background:linear-gradient(125deg,#24365e,#6b4cb0);color:white;padding:28px;border-radius:20px}form{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0}input,select,button{font:inherit;padding:12px;border:1px solid #d3dae7;border-radius:10px;background:white}input{flex:1;min-width:160px}button{background:#5545ad;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}article{background:white;border:1px solid #e0e5ef;border-radius:14px;overflow:hidden;padding:8px}img{width:100%;aspect-ratio:4/5;object-fit:contain;background:#edf0f5;border-radius:8px}p{overflow-wrap:anywhere}a{color:#5545ad}nav{margin:22px 0;display:flex;gap:20px}.hanayo{border-top:4px solid #d57498}.sakihane{border-top:4px solid #8275bd}nav{flex-wrap:wrap}nav a{padding:8px;border:1px solid #d3dae7;border-radius:8px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}</style><main><header><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 갤러리</h1><p>서버 보관 이미지 · 비공개 읽기 전용</p><form method="post" action="/fanart-archive/logout"><button type="submit">로그아웃</button></form></header>"""+'<nav>'+''.join('<a href="?group='+v+'&sort='+quote(sort)+'&q='+quote(query)+'"'+(' aria-current="page" style="background:#dce4fb;font-weight:bold"' if v==group else '')+'>'+label+'</a>' for v,label in (("","전체"),("hanayo","히요리"),("sakihane","후야"),("unknown","미분류")))+'</nav><form><input name=q placeholder="작가 · 파일 · 원문 검색" value="'+esc(query,quote=True)+'"><select name=group>'+''.join('<option value="'+v+'"'+(' selected' if v==group else '')+'>'+label+'</option>' for v,label in (("","전체"),("hanayo","히요리"),("sakihane","후야"),("unknown","미분류")))+'</select><select name=sort><option value=new>최신순</option><option value=artist'+(' selected' if sort=="artist" else '')+'>작가별</option></select><button>검색</button></form><p>'+str(total)+'개 파일 · '+str(page+1)+' 페이지</p><div class=grid>'+''.join(cards)+'</div><nav>'+('<a href="'+esc(url(page-1),quote=True)+'">이전</a>' if page else '')+('<a href="'+esc(url(page+1),quote=True)+'">다음</a>' if (page+1)*PAGE_SIZE<total else '')+'</nav></main></html>'
+    for item in rows[page*PAGE_SIZE:(page+1)*PAGE_SIZE]:
+        key=item["key"]
+        marked=key in saved
+        group_label=" · ".join(GROUP_NAMES[g] for g in sorted(item["groups"])) or "미분류"
+        original='<a rel="noreferrer" target="_blank" href="'+esc(item["source"],quote=True)+'">X 원문</a>' if item["source"] else '<small>원문 미확인</small>'
+        pics=[]
+        for i,path in enumerate(item["paths"]):
+            src="image?path="+quote(path,safe="")
+            pics.append('<a href="'+esc(src,quote=True)+'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="'+esc(src+"&thumb=1",quote=True)+'" alt="팬아트 '+str(i+1)+'"></a>')
+        star='<form class="star" method="post" action="/fanart-archive/favorite"><input type="hidden" name="key" value="'+esc(key,quote=True)+'"><input type="hidden" name="enabled" value="'+("0" if marked else "1")+'"><input type="hidden" name="return" value="'+esc(url(page),quote=True)+'"><button type="submit" aria-label="'+("즐겨찾기 해제" if marked else "즐겨찾기 추가")+'" aria-pressed="'+str(marked).lower()+'">'+("★" if marked else "☆")+'</button></form>'
+        color=next(iter(item["groups"])) if len(item["groups"])==1 else ""
+        cards.append('<article class="'+color+'"><div class="cardhead"><div><strong>'+esc(item["artist"] or "작가 미확인")+'</strong><small>'+esc(group_label)+' · 사진 '+str(len(pics))+'장</small></div>'+star+'</div><div class="photos">'+''.join(pics)+'</div><div class="foot">'+original+'</div></article>')
+    tabs=''.join('<a href="'+esc(url(g=g),quote=True)+'"'+(' aria-current="page"' if g==group else '')+'>'+label+'</a>' for g,label in (("","전체"),("hanayo","히요리"),("sakihane","후야"),("unknown","미분류")))
+    modes='<a href="'+esc(url(f=False),quote=True)+'"'+(' aria-current="page"' if not favorites else '')+'>전체 게시글</a><a href="'+esc(url(f=True),quote=True)+'"'+(' aria-current="page"' if favorites else '')+'>★ 즐겨찾기 ('+str(len(saved))+')</a>'
+    options=''.join('<option value="'+v+'"'+(' selected' if v==sort else '')+'>'+label+'</option>' for v,label in (("new","최신순"),("artist","작가별")))
+    pages=('<a href="'+esc(url(page-1),quote=True)+'">이전</a>' if page else '')+('<a href="'+esc(url(page+1),quote=True)+'">다음</a>' if (page+1)*PAGE_SIZE<total else '')
+    return """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABYSS · 팬아트</title><style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f8;color:#17243b;font:15px system-ui,sans-serif}main{max-width:1300px;margin:auto;padding:22px}header{background:linear-gradient(125deg,#24365e,#6b4cb0);color:white;padding:22px;border-radius:18px}header h1{margin:8px 0}header form{margin:0}header button{background:white;color:#453c82}nav,.search{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}nav a,input,select,button{font:inherit;padding:10px;border:1px solid #cdd6e6;border-radius:9px;background:white;color:#35436a}nav a{text-decoration:none}nav a[aria-current]{background:#e1e5fa;border-color:#8275bd;font-weight:bold}button{cursor:pointer}.search input[type=search]{flex:1;min-width:120px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}article{background:white;border:1px solid #dbe3ef;border-radius:14px;padding:12px;min-width:0}.hanayo{border-top:4px solid #d57498}.sakihane{border-top:4px solid #8275bd}.cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.cardhead small{display:block;color:#586983;overflow-wrap:anywhere}.star{margin:0}.star button{font-size:25px;line-height:1;min-width:44px;min-height:44px;color:#726b8c}.star button[aria-pressed=true]{color:#a86a00;background:#fff7df;border-color:#e4c16f}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.photos a:only-child{grid-column:1/-1}.photos img{display:block;width:100%;aspect-ratio:4/5;object-fit:contain;background:#edf1f8;border-radius:7px}.photos a:only-child img{aspect-ratio:4/3}.foot{margin-top:10px}a{color:#355ab2}small{font-size:12px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:minmax(0,1fr)}header{padding:16px}nav a,button{min-height:44px}.photos img{max-height:270px}}
+</style><main><header><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 갤러리</h1><p>게시글 단위 · 별표로 즐겨찾기</p><form method="post" action="/fanart-archive/logout"><button>로그아웃</button></form></header>"""+'<nav>'+modes+'</nav><nav>'+tabs+'</nav><form class="search"><input type="search" name="q" placeholder="작가 · 원문 검색" value="'+esc(query,quote=True)+'"><input type="hidden" name="group" value="'+esc(group,quote=True)+'"><input type="hidden" name="favorites" value="'+str(int(favorites))+'"><select name="sort">'+options+'</select><button>검색</button></form><p>'+str(total)+'개 게시글 · '+str(page+1)+' 페이지</p><div class="grid">'+(''.join(cards) or '<p>표시할 게시글이 없습니다.</p>')+'</div><nav>'+pages+'</nav></main></html>'
 
 class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
@@ -197,6 +298,30 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host() or self.headers.get("Origin")!=PUBLIC_ORIGIN:
             self.send_error(403);return
         route=urlsplit(self.path).path
+        if route=="/favorite":
+            if not valid_session(ROOT,self.cookie_token(),auth_config()):
+                self.send_error(401);return
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=2048 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+                    self.send_error(400);return
+                data=parse_qs(self.rfile.read(length).decode("utf-8"),max_num_fields=4)
+                key=data.get("key",[""])[0]
+                enabled=data.get("enabled",[""])[0]
+                if enabled not in ("0","1") or len(key)>80 or not set_favorite(ROOT,key,enabled=="1"):
+                    self.send_error(400);return
+                back=data.get("return",[""])[0]
+                if not back.startswith("?") or len(back)>1024 or any(ord(c)<32 or ord(c)>126 for c in back):
+                    back=""
+            except (ValueError,UnicodeError):
+                self.send_error(400);return
+            except (OSError,sqlite3.Error):
+                self.send_error(503,"Favorite storage unavailable");return
+            self.send_response(303)
+            self.send_header("Location",PUBLIC_PATH+back)
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            return
         if route=="/logout":
             try:
                 revoke_session(ROOT,self.cookie_token())
@@ -248,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path!="/": self.send_error(404);return
         try: page=max(0,min(100000,int(q.get("page",["0"])[0])))
         except ValueError: page=0
-        self.html_response(200,gallery(ROOT,q.get("q",[""])[0][:120],page,q.get("group",[""])[0],q.get("sort",["new"])[0]))
+        self.html_response(200,gallery(ROOT,q.get("q",[""])[0][:120],page,q.get("group",[""])[0],q.get("sort",["new"])[0],q.get("favorites",["0"])[0]=="1"))
     def log_message(self,*args): pass
 
 if __name__=="__main__":
