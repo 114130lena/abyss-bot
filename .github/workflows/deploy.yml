@@ -515,6 +515,23 @@ jobs:
           echo PRIVATE_GALLERY_LOOPBACK_VERIFIED
           REMOTE
 
+      - name: Configure authenticated HTTPS fanart archive
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ARCHIVE_PASSWORD: ${{ secrets.ARCHIVE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ARCHIVE_PASSWORD"
+          scp -i ~/.ssh/oracle_key -o IdentitiesOnly=yes scripts/configure_archive_proxy.py "$SSH_USER@$SSH_HOST:/home/ubuntu/chzzk-bot/.deploy-staging/"
+          printf '%s' "$ARCHIVE_PASSWORD" | ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'sudo python3 /home/ubuntu/chzzk-bot/.deploy-staging/configure_archive_proxy.py'
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://abyss-youtube.duckdns.org/fanart-archive/)
+          test "$code" = 401
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://abyss-youtube.duckdns.org/fanart-archive/image?path=invalid)
+          test "$code" = 401
+          printf 'user = "archive:%s"\n' "$ARCHIVE_PASSWORD" | curl --config - -fsS --max-time 30 https://abyss-youtube.duckdns.org/fanart-archive/ | grep -F 'ABYSS / PRIVATE COLLECTION' >/dev/null
+          echo ARCHIVE_HTTPS_AUTH_VERIFIED
+
       - name: Verify community information card and paused clip feature
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
