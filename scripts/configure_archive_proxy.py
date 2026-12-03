@@ -1,5 +1,11 @@
 """Install protected gallery route without changing other Caddy routes."""
 import os
+import hashlib
+import hmac
+import json
+import pwd
+import secrets
+import tempfile
 import re
 import subprocess
 import sys
@@ -9,9 +15,35 @@ def main():
     password=sys.stdin.read()
     if not password or len(password)>200 or "\n" in password:
         raise SystemExit("Invalid archive secret")
-    hashed=subprocess.check_output(["caddy","hash-password"],input=password+"\n",text=True).strip()
-    if not hashed.startswith("$2"):
-        raise SystemExit("Unexpected Caddy password hash")
+    if len(password.encode("utf-8"))>200:
+        raise SystemExit("Invalid archive secret length")
+    auth=Path("/etc/abyss-gallery-auth.json")
+    user=subprocess.check_output(["systemctl","show","abyss-private-gallery.service","-p","User","--value"],text=True).strip()
+    if not user or user=="root":
+        raise SystemExit("Gallery service user not available")
+    owner=pwd.getpwnam(user)
+    previous=None
+    try:
+        previous=json.loads(auth.read_text())
+        check=hashlib.pbkdf2_hmac("sha256",password.encode("utf-8"),bytes.fromhex(previous["salt"]),600000)
+        if not hmac.compare_digest(check,bytes.fromhex(previous["digest"])) or len(previous["generation"])!=64 or len(bytes.fromhex(previous["salt"]))!=32:
+            previous=None
+    except (OSError,ValueError,TypeError,KeyError):
+        previous=None
+    if previous is None:
+        salt=secrets.token_bytes(32)
+        config={"salt":salt.hex(),"digest":hashlib.pbkdf2_hmac("sha256",password.encode("utf-8"),salt,600000).hex(),"generation":secrets.token_hex(32)}
+    else:
+        config=previous
+    with tempfile.NamedTemporaryFile(mode="w",dir=auth.parent,prefix=".abyss-gallery-auth-",delete=False) as f:
+        staged=Path(f.name)
+        json.dump(config,f)
+        os.fchmod(f.fileno(),0o600)
+        os.fchown(f.fileno(),owner.pw_uid,owner.pw_gid)
+    try:
+        staged.replace(auth)
+    finally:
+        staged.unlink(missing_ok=True)
     path=Path("/etc/caddy/Caddyfile")
     original=path.read_text()
     raw=re.sub(r"(?ms)^    # ABYSS_ARCHIVE_BEGIN\n.*?^    # ABYSS_ARCHIVE_END\n","",original)
@@ -21,9 +53,7 @@ def main():
         raise SystemExit("Expected existing unique HTTPS host block; no changes made")
     block=("    # ABYSS_ARCHIVE_BEGIN\n"
            "    handle_path /fanart-archive/* {\n"
-           "        basicauth {\n"
-           "            archive "+hashed+"\n"
-           "        }\n"
+
            "        reverse_proxy 127.0.0.1:18765 {\n"
            "            header_up Host 127.0.0.1:18765\n"
            "        }\n"

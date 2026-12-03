@@ -525,12 +525,31 @@ jobs:
           test -n "$ARCHIVE_PASSWORD"
           scp -i ~/.ssh/oracle_key -o IdentitiesOnly=yes scripts/configure_archive_proxy.py "$SSH_USER@$SSH_HOST:/home/ubuntu/chzzk-bot/.deploy-staging/"
           printf '%s' "$ARCHIVE_PASSWORD" | ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'sudo python3 /home/ubuntu/chzzk-bot/.deploy-staging/configure_archive_proxy.py'
-          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://abyss-youtube.duckdns.org/fanart-archive/)
-          test "$code" = 401
-          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://abyss-youtube.duckdns.org/fanart-archive/image?path=invalid)
-          test "$code" = 401
-          printf 'user = "archive:%s"\n' "$ARCHIVE_PASSWORD" | curl --config - -fsS --max-time 30 https://abyss-youtube.duckdns.org/fanart-archive/ | grep -F 'ABYSS / PRIVATE COLLECTION' >/dev/null
-          echo ARCHIVE_HTTPS_AUTH_VERIFIED
+          python - <<'PY'
+          import os, secrets
+          import requests
+          base="https://abyss-youtube.duckdns.org/fanart-archive/"
+          origin={"Origin":"https://abyss-youtube.duckdns.org"}
+          with requests.Session() as session:
+              response=session.get(base,timeout=20)
+              assert response.status_code==200 and 'name="password"' in response.text and 'name="username"' not in response.text, "Password-only form unavailable"
+              assert "WWW-Authenticate" not in response.headers, "Old Basic Auth still active"
+              for suffix in ("image?path=invalid","image?path=invalid&thumb=1"):
+                  assert session.get(base+suffix,timeout=20).status_code==401, "Unauthenticated image access"
+              response=session.post(base+"login",data={"password":secrets.token_urlsafe(24)},headers=origin,timeout=20,allow_redirects=False)
+              assert response.status_code==401, "Wrong password accepted"
+              response=session.post(base+"login",data={"password":os.environ["ARCHIVE_PASSWORD"]},headers=origin,timeout=20,allow_redirects=False)
+              assert response.status_code==303, "Correct password failed"
+              cookie=response.headers.get("Set-Cookie","")
+              assert all(flag in cookie for flag in ("Max-Age=2592000","HttpOnly","Secure","SameSite=Lax","Path=/fanart-archive/")), "Session cookie flags missing"
+              response=session.get(base,timeout=30)
+              assert response.status_code==200 and "팬아트 갤러리" in response.text and "로그아웃" in response.text, "Authenticated gallery unavailable"
+              assert session.get(base+"image?path=invalid",timeout=20).status_code==404, "Authenticated image route failed"
+              response=session.post(base+"logout",headers=origin,timeout=20,allow_redirects=False)
+              assert response.status_code==303, "Logout failed"
+              assert session.get(base+"image?path=invalid&thumb=1",timeout=20).status_code==401, "Logout did not revoke session"
+          print("ARCHIVE_PASSWORD_ONLY_HTTPS_VERIFIED")
+          PY
 
       - name: Verify community information card and paused clip feature
         env:
