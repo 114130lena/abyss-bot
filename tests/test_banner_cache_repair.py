@@ -196,16 +196,17 @@ class BannerAndCacheRepairTests(unittest.TestCase):
             self.assertEqual(guild_server_banner.collected_hanayo_art(), [])
         self.assertFalse(fanart_usage.notification_allowed("hanayo", self.queue["hanayo:12345"]))
 
-    def test_weekly_cleanup_deletes_only_old_unreferenced_copies(self):
+    def test_weekly_cleanup_preserves_even_old_unreferenced_artwork(self):
         orphan = self.cached.parent / "orphan.jpg"
         Image.new("RGB", (600, 400)).save(orphan)
         old = time.time() - 10 * 86400
         os.utime(self.cached, (old, old))
         os.utime(orphan, (old, old))
         result = fanart_weekly_cleanup.cleanup(now=time.time())
-        self.assertEqual(result["deleted_or_would_delete"], 1)
+        self.assertEqual(result["deleted_or_would_delete"], 0)
+        self.assertEqual(result["retained_unreferenced_files"], 1)
         self.assertTrue(self.cached.is_file())
-        self.assertFalse(orphan.exists())
+        self.assertTrue(orphan.is_file())
         self.assertIn("hanayo:12345", json.loads((self.base / "fanart_discovery.json").read_text()))
 
     def test_legacy_cache_retired_does_not_block_public_x_preview(self):
