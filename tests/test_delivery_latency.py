@@ -6,11 +6,23 @@ from pathlib import Path
 from unittest.mock import patch
 
 import delivery_latency as metrics
+from archive_store import _quality_queue, connect
+from contextlib import contextmanager, closing
+
+
+@contextmanager
+def quality_test_directory():
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            yield directory
+        finally:
+            # The archive writer owns queued work until task_done, including SQLite WAL close.
+            _quality_queue.join()
 
 
 class DeliveryLatencyTests(unittest.TestCase):
     def test_bounded_aggregates_and_private_fields_never_saved(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(
+        with quality_test_directory() as directory, patch.object(
                 metrics, "STATE", Path(directory) / "latency.json"):
             for index in range(120):
                 metrics.record_transport(16 if index % 2 else 2, 3)
@@ -25,11 +37,14 @@ class DeliveryLatencyTests(unittest.TestCase):
                 "recent_seconds", "recent_success_count", "average_seconds",
                 "max_seconds", "last_seconds", "last_attachment_count", "slow_count"})
             self.assertNotIn("webhook", metrics.STATE.read_text())
+            _quality_queue.join()
+            with closing(connect(Path(directory))) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM quality_samples WHERE metric='transport'").fetchone()[0],120)
 
     def test_source_to_discord_latency_is_bounded_and_private(self):
         from datetime import datetime, timezone
         moment = datetime(2026, 11, 11, 0, 0, tzinfo=timezone.utc)
-        with tempfile.TemporaryDirectory() as directory, patch.object(
+        with quality_test_directory() as directory, patch.object(
                 metrics, "SOURCE_STATE", Path(directory) / "source.json"):
             measured = metrics.record_source_lag(
                 "youtube", "Tue, 10 Nov 2026 23:58:00 GMT", moment)
@@ -44,6 +59,9 @@ class DeliveryLatencyTests(unittest.TestCase):
             self.assertEqual(set(json.loads(metrics.SOURCE_STATE.read_text())),
                              {"youtube"})
             self.assertNotIn("tweet", metrics.SOURCE_STATE.read_text())
+            _quality_queue.join()
+            with closing(connect(Path(directory))) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM quality_samples WHERE metric='source_lag'").fetchone()[0],1)
 
     def test_invalid_timestamps_do_not_invent_latency(self):
         self.assertIsNone(metrics.parse_source_time("no date"))
@@ -54,7 +72,7 @@ class DeliveryLatencyTests(unittest.TestCase):
         from datetime import datetime, timezone
         moment = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)
         published = int(datetime(2026, 11, 12, 11, 59, tzinfo=timezone.utc).timestamp())
-        with tempfile.TemporaryDirectory() as directory, patch.object(
+        with quality_test_directory() as directory, patch.object(
                 metrics, "SOURCE_STATE", Path(directory) / "source.json"):
             self.assertEqual(metrics.record_source_lag("cafe", published * 1000, moment), 60)
             self.assertEqual(metrics.record_source_lag("cafe", str(published * 1000), moment), 60)
@@ -66,12 +84,12 @@ class DeliveryLatencyTests(unittest.TestCase):
             self.assertIsNone(metrics.parse_source_time(1.5))
 
     def test_not_yet_collected_is_unverified_not_healthy(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(
+        with quality_test_directory() as directory, patch.object(
                 metrics, "STATE", Path(directory) / "absent.json"):
             self.assertEqual(metrics.summary(), {"status": "unverified"})
 
     def test_corrupt_metrics_are_rebuilt_without_touching_delivery(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(
+        with quality_test_directory() as directory, patch.object(
                 metrics, "STATE", Path(directory) / "latency.json"):
             metrics.STATE.write_text("{not-valid", encoding="utf-8")
             report = metrics.record_transport(1.234, 0)
