@@ -102,8 +102,11 @@ def ingest():
                 w,h=im.size
                 if not 160<=w<=8000 or not 160<=h<=8000:
                     raise ValueError("Dimensions")
-            raw=source.read_bytes()
-            digest=hashlib.sha256(raw).hexdigest()
+            hasher=hashlib.sha256()
+            with source.open('rb') as stream:
+                for block in iter(lambda: stream.read(65536),b''):
+                    hasher.update(block)
+            digest=hasher.hexdigest()
             target=BASE/"fanart"/group/(digest+source.suffix.lower())
             target.parent.mkdir(parents=True,exist_ok=True)
             if not target.exists(): shutil.copyfile(source,target)

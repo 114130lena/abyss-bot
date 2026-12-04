@@ -112,3 +112,24 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(rows["cafe","source_lag"]["p50"],2)
             self.assertEqual(rows["cafe","source_lag"]["p99"],100)
             self.assertEqual(rows["x","transport"]["p95"],9)
+
+    def test_candidate_download_streamed_and_pixel_limit(self):
+        import io
+        from PIL import Image
+        from unittest.mock import MagicMock
+        import fanart_candidate_cache as cache
+        buf=io.BytesIO()
+        Image.new("RGB",(200,200)).save(buf,format="PNG")
+        session=MagicMock()
+        response=session.get.return_value.__enter__.return_value
+        response.headers={"Content-Type":"image/png"}
+        response.iter_content.side_effect=lambda _: iter([buf.getvalue()])
+        data,digest=cache.retrieve(session,"https://pbs.twimg.com/media/example.png")
+        import hashlib
+        self.assertEqual(hashlib.sha256(data).hexdigest(),digest)
+        with patch.object(cache,"MAX_PIXELS",100):
+            with self.assertRaises(ValueError):
+                cache.retrieve(session,"https://pbs.twimg.com/media/example.png")
+        with patch.object(cache,"MAX_BYTES",10):
+            with self.assertRaises(ValueError):
+                cache.retrieve(session,"https://pbs.twimg.com/media/example.png")
