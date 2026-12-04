@@ -14,10 +14,10 @@ class GalleryFavoriteAjaxTests(unittest.TestCase):
             server=g.ThreadingHTTPServer(("127.0.0.1",0),g.Handler)
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
-            def req(method,path,body=None,authenticated=True):
+            def req(method,path,body=None,authenticated=True,owner="a"*43):
                 c=HTTPConnection("127.0.0.1",server.server_port,timeout=5)
                 headers={"Host":"127.0.0.1:18765","Origin":g.PUBLIC_ORIGIN,"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"}
-                if authenticated: headers["Cookie"]=g.COOKIE+"=ok"
+                if authenticated: headers["Cookie"]=g.COOKIE+"=ok; "+g.OWNER_COOKIE+"="+owner
                 try:
                     c.request(method,path,body=body,headers=headers)
                     response=c.getresponse()
@@ -34,6 +34,13 @@ class GalleryFavoriteAjaxTests(unittest.TestCase):
                     self.assertNotIn("Location",headers)
                     self.assertEqual(json.loads(data),{"saved":enabled=="1","count":int(enabled)})
                 self.assertEqual(req("POST","/favorite",body,authenticated=False)[0],401)
+                add=urlencode({"key":"x:123","enabled":"1"})
+                self.assertEqual(req("POST","/favorite",add,owner="")[0],400)
+                self.assertEqual(req("POST","/favorite",add,owner="a"*43)[0],200)
+                self.assertEqual(g.favorite_keys(Path(tmp),"b"*43),{})
+                status,headers,_=req("POST","/owner",urlencode({"code":"a"*43}),owner="b"*43)
+                self.assertEqual(status,303)
+                self.assertIn(g.OWNER_COOKIE+"="+"a"*43,headers["Set-Cookie"])
             finally:
                 server.shutdown()
                 server.server_close()
