@@ -3,7 +3,7 @@
 Only HTTPS pbs.twimg.com media; images are stored under fanart_candidates
 and never referenced by the public random banner pool.
 """
-import hashlib,io,json,logging,os
+import hashlib,io,json,logging,os,tempfile,shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 import requests
@@ -12,33 +12,38 @@ from fanart_discovery import BASE,QUEUE,read,write
 CACHE=BASE/"fanart_candidates"
 MAX_BYTES=12*1024*1024
 MAX_PER_RUN=75
+MAX_PIXELS=24_000_000
+MIN_FREE_BYTES=1024**3
 
 def retrieve(session,url):
     p=urlsplit(str(url))
     if p.scheme!="https" or p.hostname!="pbs.twimg.com" or not p.path.startswith("/media/"):
         raise ValueError("Not a verified X image URL")
-    with session.get(url,timeout=18,stream=True,allow_redirects=False) as response:
+    with tempfile.TemporaryFile() as raw, session.get(url,timeout=18,stream=True,allow_redirects=False) as response:
         response.raise_for_status()
         if not response.headers.get("Content-Type","").lower().startswith("image/"):
             raise ValueError("Not an image")
-        chunks=bytearray()
+        size=0
         for part in response.iter_content(65536):
-            chunks.extend(part)
-            if len(chunks)>MAX_BYTES:raise ValueError("Oversize image")
-    raw=bytes(chunks)
-    with Image.open(io.BytesIO(raw)) as image:
-        image.verify()
-    with Image.open(io.BytesIO(raw)) as image:
-        if image.width<160 or image.height<160 or image.width>8192 or image.height>8192:
-            raise ValueError("Image dimensions invalid")
-        image=ImageOps.exif_transpose(image)
-        dest=io.BytesIO()
-        image.convert("RGB").save(dest,format="JPEG",quality=93)
-        data=dest.getvalue()
+            size+=len(part)
+            if size>MAX_BYTES:raise ValueError("Oversize image")
+            raw.write(part)
+        raw.seek(0)
+        with Image.open(raw) as image:
+            if image.width<160 or image.height<160 or image.width>8192 or image.height>8192 or image.width*image.height>MAX_PIXELS:
+                raise ValueError("Image dimensions invalid")
+            image.verify()
+        raw.seek(0)
+        with Image.open(raw) as image:
+            with ImageOps.exif_transpose(image) as oriented, oriented.convert("RGB") as rgb, io.BytesIO() as dest:
+                rgb.save(dest,format="JPEG",quality=93)
+                data=dest.getvalue()
     return data,hashlib.sha256(data).hexdigest()
 
 def run(session=None):
-    session=session or requests.Session()
+    if session is None:
+        with requests.Session() as owned:
+            return run(owned)
     queue=read(QUEUE)
     stored=0;failed=0;changed=False
     for key,item in queue.items():
@@ -48,9 +53,10 @@ def run(session=None):
         existing=item.get("cached_files",[])
         if existing and all((BASE/p).is_file() for p in existing if isinstance(p,str)):
             continue
-        files=[]
+        files=[p for p in existing if isinstance(p,str) and (BASE/p).is_file()]
         for url in item.get("image_urls",[])[:4]:
             try:
+                if stored>=MAX_PER_RUN or shutil.disk_usage(BASE).free<MIN_FREE_BYTES: break
                 data,digest=retrieve(session,url)
                 relative=Path("fanart_candidates")/item["group"]/(digest+".jpg")
                 destination=BASE/relative
@@ -59,7 +65,7 @@ def run(session=None):
                     temp=destination.with_suffix(".tmp")
                     temp.write_bytes(data)
                     temp.replace(destination)
-                files.append(str(relative))
+                if str(relative) not in files: files.append(str(relative))
                 stored+=1
             except (ValueError,OSError,requests.RequestException) as exc:
                 failed+=1
