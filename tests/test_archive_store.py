@@ -87,3 +87,28 @@ class ArchiveTests(unittest.TestCase):
             with closing(favorite_db(tmp)) as db:
                 self.assertEqual(db.execute("SELECT post_key FROM favorites").fetchone()[0], "legacy")
                 self.assertNotEqual(db.execute("SELECT owner FROM personal_favorites").fetchone()[0], second)
+
+    def test_replay_archive_not_truncated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with closing(a.connect(tmp)) as db, db:
+                db.executemany("INSERT INTO records VALUES (?,?,?,?)", [("replay",str(i),json.dumps({"id":str(i)}),"now") for i in range(501)])
+            self.assertEqual(len(a.public_summary(tmp)["replays"]),501)
+
+    def test_unchanged_replay_does_not_rewrite_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a.put_record("replay","1",{"title":"same"},tmp)
+            with closing(a.connect(tmp)) as db, db:
+                db.execute("UPDATE records SET updated_at='original'")
+            a.put_record("replay","1",{"title":"same"},tmp)
+            with closing(a.connect(tmp)) as db:
+                self.assertEqual(db.execute("SELECT updated_at FROM records").fetchone()[0],"original")
+
+    def test_quality_multiple_groups_and_ties(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for v in (1,1,2,3,100):
+                a.quality("cafe","source_lag",v,tmp)
+            a.quality("x","transport",9,tmp)
+            rows={(x["platform"],x["metric"]):x for x in a.quality_summary(tmp)}
+            self.assertEqual(rows["cafe","source_lag"]["p50"],2)
+            self.assertEqual(rows["cafe","source_lag"]["p99"],100)
+            self.assertEqual(rows["x","transport"]["p95"],9)
