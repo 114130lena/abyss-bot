@@ -97,15 +97,21 @@ def quality(platform,metric,value,root=ROOT,now=None):
 def put_record(kind,key,payload,root=ROOT):
     stamp=datetime.now(timezone.utc).isoformat()
     with closing(connect(root)) as db, db:
-        db.execute("INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at",(kind,str(key),json.dumps(payload,ensure_ascii=False,sort_keys=True),stamp))
+        db.execute("INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at WHERE records.payload<>excluded.payload",(kind,str(key),json.dumps(payload,ensure_ascii=False,sort_keys=True),stamp))
 
 def quality_summary(root=ROOT, days=30):
     cutoff=(datetime.now(timezone.utc)-timedelta(days=days)).isoformat()
     with closing(connect(root)) as db:
-        rows=db.execute("SELECT platform,metric,value FROM quality_samples WHERE observed_at>=? ORDER BY value",(cutoff,))
-        groups={}
-        for p,m,v in rows: groups.setdefault((p,m),[]).append(v)
-        return [{"platform":p,"metric":m,"samples":len(v),"mean":round(sum(v)/len(v),2),"p50":v[math.ceil(len(v)*.5)-1],"p95":v[math.ceil(len(v)*.95)-1],"p99":v[math.ceil(len(v)*.99)-1],"max":v[-1]} for (p,m),v in groups.items()]
+        groups=db.execute("SELECT platform,metric,count(*),avg(value),max(value) FROM quality_samples WHERE observed_at>=? GROUP BY platform,metric",(cutoff,)).fetchall()
+        result=[]
+        for p,m,n,mean,maximum in groups:
+            targets={math.ceil(n*f)-1 for f in (.5,.95,.99)}
+            values={}
+            for i,(value,) in enumerate(db.execute("SELECT value FROM quality_samples WHERE platform=? AND metric=? AND observed_at>=? ORDER BY value",(p,m,cutoff))):
+                if i in targets: values[i]=value
+                if len(values)==len(targets): break
+            result.append({"platform":p,"metric":m,"samples":n,"mean":round(mean,2),"p50":values[math.ceil(n*.5)-1],"p95":values[math.ceil(n*.95)-1],"p99":values[math.ceil(n*.99)-1],"max":maximum})
+        return result
 
 _quality_queue=queue.Queue(maxsize=2048)
 _quality_thread=None
@@ -132,7 +138,7 @@ def public_summary(root=ROOT):
         counts=dict(db.execute("SELECT kind,count(*) FROM records GROUP BY kind"))
         images=db.execute("SELECT count(*) FROM images WHERE available=1").fetchone()[0]
         videos=[]
-        for payload, in db.execute("SELECT payload FROM records WHERE kind='replay' ORDER BY updated_at DESC LIMIT 500"):
+        for payload, in db.execute("SELECT payload FROM records WHERE kind='replay' ORDER BY updated_at DESC"):
             row=json.loads(payload)
             videos.append({k:row.get(k,"") for k in ("group","id","title","category","thumbnail","url","date","broadcast_date")})
     return {"checked_at":int(datetime.now(timezone.utc).timestamp()),"counts":{k:counts.get(k,0) for k in ("schedule","broadcast","replay","delivery")},"images":images,"quality":quality_summary(root),"replays":videos}

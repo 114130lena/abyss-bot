@@ -1,7 +1,7 @@
 name: 아카이브 · 공개 집계
 on:
   schedule:
-    - cron: '37 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
   workflow_run:
     workflows: ["운영 · 어비스봇 자동배포"]
@@ -51,7 +51,7 @@ jobs:
           from pathlib import Path
           d=json.loads(Path("/tmp/archive-summary.json").read_text())
           assert set(d)=={"checked_at","counts","images","quality","replays"}
-          assert isinstance(d["replays"],list) and len(d["replays"])<=500
+          assert isinstance(d["replays"],list)
           assert all(set(v)=={"group","id","title","category","thumbnail","url","date","broadcast_date"} for v in d["replays"])
           Path("archive-summary.json").write_text(json.dumps(d,ensure_ascii=False)+"\n")
           PY

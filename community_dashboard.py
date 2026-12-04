@@ -383,10 +383,10 @@ def _archive_loop():
         try:
             from resource_guard import allow_background
             from archive_store import import_state, refresh_replays
+            # Small network/SQLite replay refresh is independent of heavy media indexing.
+            refresh_replays()
             if allow_background():
                 import_state()
-                if allow_background():
-                    refresh_replays()
         except Exception:
             logging.exception('ARCHIVE_REFRESH_FAILED')
         time.sleep(900)
