@@ -67,3 +67,23 @@ class ArchiveTests(unittest.TestCase):
                 a.refresh_replays(tmp)
                 send.assert_not_called()
             self.assertEqual({v['group'] for v in a.public_summary(tmp)['replays']},{'hanayo','sakihane'})
+
+    def test_personal_favorites_are_isolated_and_legacy_preserved(self):
+        import secrets
+        from archive_gallery import favorite_db, favorite_keys, set_favorite
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+            with closing(favorite_db(tmp)) as db, db:
+                db.execute("INSERT INTO favorites VALUES (?,?)", ("legacy", 1))
+            with patch("archive_gallery.post_catalog", return_value={"post": {}}):
+                self.assertTrue(set_favorite(tmp, "post", True, first))
+                self.assertIn("post", favorite_keys(tmp, first))
+                self.assertEqual(favorite_keys(tmp, second), {})
+                self.assertTrue(set_favorite(tmp, "post", True, second))
+                self.assertTrue(set_favorite(tmp, "post", False, first))
+                self.assertIn("post", favorite_keys(tmp, second))
+                self.assertEqual(favorite_keys(tmp, first), {})
+                self.assertFalse(set_favorite(tmp, "post", True, ""))
+            with closing(favorite_db(tmp)) as db:
+                self.assertEqual(db.execute("SELECT post_key FROM favorites").fetchone()[0], "legacy")
+                self.assertNotEqual(db.execute("SELECT owner FROM personal_favorites").fetchone()[0], second)

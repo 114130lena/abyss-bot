@@ -47,6 +47,10 @@ class GalleryAuthTests(unittest.TestCase):
                     self.assertEqual(status,303)
                     self.assertIn("Max-Age=2592000",headers["Set-Cookie"])
                     cookie=headers["Set-Cookie"].split(";",1)[0]
+                    status, owner_headers, _ = request("GET","/",cookie=cookie)
+                    self.assertEqual(status,303)
+                    self.assertIn(gallery.OWNER_COOKIE+"=",owner_headers["Set-Cookie"])
+                    cookie += "; "+owner_headers["Set-Cookie"].split(";",1)[0]
                     self.assertIn("로그아웃",request("GET","/",cookie=cookie)[2])
                     self.assertEqual(request("GET","/image?path=x",cookie=cookie)[0],404)
                     self.assertEqual(request("POST","/logout",cookie=cookie,origin=gallery.PUBLIC_ORIGIN)[0],303)

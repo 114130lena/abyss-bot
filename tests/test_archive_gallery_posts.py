@@ -10,6 +10,7 @@ class GalleryPostsTests(unittest.TestCase):
     def test_posts_and_favorites(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
+            owner="a"*43
             one="fanart_candidates/hanayo/one.jpg"
             two="fanart_candidates/sakihane/two.jpg"
             variant="fanart_banners/hanayo/one.jpg"
@@ -26,10 +27,10 @@ class GalleryPostsTests(unittest.TestCase):
             post=posts["x:123"]
             self.assertEqual(set(post["paths"]),{one,two})
             self.assertEqual(post["groups"],{"hanayo","sakihane"})
-            self.assertTrue(g.set_favorite(root,"x:123",True))
-            self.assertTrue(g.set_favorite(root,"x:123",True))
-            self.assertEqual(len(g.favorite_keys(root)),1)
-            self.assertIn("사진 2장",g.gallery(root,favorites=True))
-            self.assertTrue(g.set_favorite(root,"x:123",False))
-            self.assertEqual(g.favorite_keys(root),{})
-            self.assertFalse(g.set_favorite(root,"x:999",True))
+            self.assertTrue(g.set_favorite(root,"x:123",True,owner))
+            self.assertTrue(g.set_favorite(root,"x:123",True,owner))
+            self.assertEqual(len(g.favorite_keys(root,owner)),1)
+            self.assertIn("사진 2장",g.gallery(root,favorites=True,owner=owner))
+            self.assertTrue(g.set_favorite(root,"x:123",False,owner))
+            self.assertEqual(g.favorite_keys(root,owner),{})
+            self.assertFalse(g.set_favorite(root,"x:999",True,owner))
