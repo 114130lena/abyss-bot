@@ -1,4 +1,4 @@
-"""Weekly bounded cleanup of only unreferenced fanart candidate-cache copies.
+"""Weekly audit of fanart candidate files; never automatically delete artwork.
 
 Active artwork, source URLs, post metadata, delivery/rotation histories and
 server banner candidates are never removed merely because they are seven days
@@ -40,7 +40,7 @@ def cleanup(now=None, dry_run=False):
     freed = 0
     examined = 0
     if CACHE.is_dir():
-        for path in sorted(CACHE.rglob("*")):
+        for path in CACHE.rglob("*"):
             if not path.is_file() or path.is_symlink():
                 continue
             if path.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
@@ -54,13 +54,15 @@ def cleanup(now=None, dry_run=False):
             size = path.stat().st_size
             if removed >= MAX_FILES or freed + size > MAX_BYTES:
                 break
-            if not dry_run:
-                path.unlink()
+            # Candidates can be archived even if discovery metadata is missing.
+            # Never unlink them, including during concurrent favorite changes.
             removed += 1
             freed += size
     result = {"dry_run": dry_run, "examined": examined,
               "protected_references": len(refs),
-              "deleted_or_would_delete": removed, "bytes": freed,
+              "deleted_or_would_delete": 0, "bytes": 0,
+              "retained_unreferenced_files": removed, "retained_bytes": freed,
+              "policy": "preserve_all_artwork",
               "metadata_preserved": len(read(QUEUE))}
     print("FANART_WEEKLY_CLEANUP " + json.dumps(result, ensure_ascii=False))
     return result
