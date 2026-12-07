@@ -14,7 +14,7 @@ HEALTH_FILE = ROOT / "source_health_state.json"
 ALIASES = {
     "메리": ("메리",), "히요리": ("히요리", "하나요"), "후야": ("후야", "후유", "HUYA"),
     "나나": ("나나",), "시부키": ("시부키", "부키"), "시로": ("시로",),
-    "리코": ("리코",), "린": ("린",),
+    "리코": ("리코",), "린": ("린",), "랑이": ("랑이",),
 }
 COLLAB = re.compile(r"합방|콜라보|컬래버|함께\s*방송|같이\s*방송|[×Xx]\s*합방", re.I)
 KST = ZoneInfo("Asia/Seoul")
@@ -164,6 +164,25 @@ def _event_topic(title, body):
         topics.extend("with:" + x for x in sorted(people))
     return "|".join(topics) or "unspecified"
 
+def _collab_start_window(source):
+    """Separate an explicit PM collaboration from a promised earlier start range."""
+    if re.search(r"취소|휴방|변경 전|기존 시간|혹은|또는|아마|가능하면|못\\s*올", source):
+        return None
+    collab = re.search(r"합방[!！\\s:·]*오후\\s*(1[0-2]|[1-9])시\\s*(반|[0-5]?\\d분)?", source)
+    window = re.search(r"(?<!\\d)(1[0-2]|[1-9])시\\s*(반|[0-5]?\\d분)?\\s*[~～〜–-]\\s*(1[0-2]|[1-9])시\\s*(반|[0-5]?\\d분)?\\s*사이\\s*(?:에\\s*)?(?:올[께게]|오겠|방송\\s*(?:시작|켜))", source)
+    if not collab or not window or not re.search(r"일찍|먼저", source):
+        return None
+    def minutes(hour, minute):
+        return (int(hour)%12+12)*60+(30 if minute=="반" else int(minute[:-1]) if minute else 0)
+    start=minutes(*window.group(1,2))
+    end=minutes(*window.group(3,4))
+    joint=minutes(*collab.group(1,2))
+    if not 0 < end-start <= 120 or end > joint or joint-start > 180:
+        return None
+    fmt=lambda m:f"{m//60:02d}:{m%60:02d}"
+    return fmt(start), fmt(end), fmt(joint)
+
+
 def _analyze_primary(title, body, published, posted):
     from discord_v2 import _notice_type
     primary_key = _event_key(title, "", published)
@@ -187,6 +206,10 @@ def _analyze_primary(title, body, published, posted):
         return None
     status = "cancelled" if kind == "🚫 방송 취소 안내" else "break" if kind == "🌙 휴방 안내" else "scheduled"
     clock, time_note = _clock_result(source)
+    window = _collab_start_window(source) if status == "scheduled" else None
+    if window:
+        clock, end, joint = window
+        time_note = "~" + end
     # For an explicit same-day announcement posted after noon, "9시" cannot
     # mean 09:00 if that hour already passed. Do not infer otherwise.
     from discord_v2 import _parse_korean_datetime
@@ -230,9 +253,12 @@ def _analyze_primary(title, body, published, posted):
         clock, time_note = "", ""
     topic = _event_topic(title, body)
     from notice_analyzer import content_details, approximate_clock
-    if status == "scheduled" and clock and approximate_clock(body):
+    if status == "scheduled" and clock and not window and approximate_clock(body):
         time_note = "전후"
     details = content_details(body) if status == "scheduled" else {}
+    if window:
+        people = participants(title, body)
+        details["content"] = joint + " " + (", ".join(people) + "와 " if people else "") + "합방"
     if status == "scheduled" and re.search(r"짧방|짧은 방송", body):
         details["play_type"] = "짧은 방송"
     return {"date": key, "kind": kind, "status": status, "time": clock or "",
