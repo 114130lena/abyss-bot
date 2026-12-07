@@ -316,7 +316,7 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
                 when = event["date"][5:].replace("-", "/")
                 status = {"scheduled": "방송 예정", "break": "휴방", "cancelled": "취소", "space": "X 스페이스 예정"}[event["status"]]
                 clock = event.get("time") or event.get("time_note")
-                if event.get("time") and re.fullmatch(r"~[0-2]\d:[0-5]\d", event.get("time_note") or ""):
+                if event.get("time") and (event.get("time_note") or "").startswith("~"):
                     clock += event["time_note"]
                 if event.get("time") and event.get("time_note") == "전후":
                     clock += " 전후"
