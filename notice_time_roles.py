@@ -22,7 +22,9 @@ def _fmt(value):
 def _role(before,after):
     # Nearest predicate wins; a trailing predicate is more reliable than
     # a previous sentence's subject. Do not classify ordinary meal times.
-    if re.search(r"밥|식사|병원|출근|퇴근|약속",after[:12]): return ""
+    # A meal in the next sentence is not the predicate of this clock.
+    local_after=SEP.split(after,maxsplit=1)[0]
+    if re.search(r"^\s*(?:에|쯤|부터)?\s*(?:밥|식사|병원|출근|퇴근|약속)",local_after): return ""
     candidates=[]
     for kind,pat in (("start",START),("content",CONTENT)):
         a=pat.search(after[:28])
