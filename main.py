@@ -336,7 +336,7 @@ def main():
     # Hourly disk-pressure check; only verified non-favorite downloaded
     # candidates can be removed at 95%. Preserve all metadata and curated art.
     if os.getenv("FANART_WEEKLY_CLEANUP_ENABLED", "1") == "1":
-        from fanart_weekly_cleanup import cleanup as cleanup_fanart_cache
+        from fanart_weekly_cleanup import check_storage as cleanup_fanart_cache
         threading.Thread(target=run_worker,
                          args=("팬아트 저장 공간 보호", cleanup_fanart_cache, 3600),
                          name="fanart-weekly-cleanup", daemon=True).start()
