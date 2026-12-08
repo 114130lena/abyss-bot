@@ -12,7 +12,8 @@ from contextlib import closing
 
 ROOT=Path(os.getenv("BOT_DATA_DIR","/home/ubuntu/chzzk-bot"))
 LOCK=threading.Lock()
-SERVICES=("cafe","archive","hub","backup")
+SERVICES=("cafe","x_hanayo","x_huya","archive","hub","backup")
+STALE_SECONDS={"cafe":1800,"x_hanayo":1800,"x_huya":1800,"archive":2700,"hub":7200,"backup":43200}
 def _read(root):
     path=root/"recovery_state.json"
     if not path.exists(): return {}
@@ -28,7 +29,6 @@ def observe(name,ok,root=ROOT,now=None):
             state=_read(root)
             old=state.get(name,{})
             row={"status":"normal" if ok else "retrying","failures":0 if ok else min(100000,int(old.get("failures",0))+1),"checked_at":now,"last_success":now if ok else old.get("last_success"),"recovered":int(old.get("recovered",0))+int(ok and old.get("status")=="retrying")}
-            if not ok and row["failures"]>=3: row["status"]="retrying"
             if ok and old.get("status")=="retrying": row["last_recovered"]=now
             elif old.get("last_recovered"): row["last_recovered"]=old["last_recovered"]
             state[name]=row
@@ -50,16 +50,20 @@ def public_status(root=ROOT):
     for name in SERVICES:
         raw=data.get(name,{})
         if not isinstance(raw,dict): raw={}
-        rows[name]={k:raw.get(k) for k in ("status","failures","checked_at","last_success","recovered","last_recovered")}
-        if rows[name]["status"] not in ("normal","retrying"): rows[name]["status"]="unverified"
+        rows[name]={k:raw.get(k) if type(raw.get(k)) is int else None for k in ("failures","checked_at","last_success","recovered","last_recovered")}
+        rows[name]["status"]=raw.get("status") if raw.get("status") in ("normal","retrying") else "unverified"
+        checked=rows[name]["checked_at"]
+        if checked is None or not 0<=now-checked<=STALE_SECONDS[name]: rows[name]["status"]="unverified"
     disk=shutil.disk_usage(root)
-    return {"checked_at":now,"services":rows,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+    from resource_guard import memory_pressure
+    mem=memory_pressure()
+    return {"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
 def backup_databases(root=ROOT):
     """Keep two verified generations; never delete source DBs or artwork."""
     root=Path(root)
     sources=[root/"archive_auth.sqlite3",root/"abyss_archive.sqlite3"]
     existing=[p for p in sources if p.is_file() and not p.is_symlink()]
-    if not existing: return False
+    if len(existing)!=len(sources): return False
     if shutil.disk_usage(root).free < 1024**3+sum(p.stat().st_size for p in existing)*3: return False
     dest=root/"private_backups"
     dest.mkdir(mode=0o700,exist_ok=True)
