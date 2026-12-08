@@ -225,9 +225,15 @@ def favorite_keys(root,owner=""):
 
 def set_favorite(root,key,enabled,owner=""):
     if not valid_owner(owner): return False
-    if enabled and key not in post_catalog(root): return False
     with closing(favorite_db(root)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         if enabled:
+            post=post_catalog(root).get(key)
+            if not post or not post.get("paths"): return False
+            base=(Path(root)/"creator_media").resolve()
+            for relative in post["paths"]:
+                path=base/relative
+                if not path.is_file() or not path.resolve().is_relative_to(base): return False
             db.execute("INSERT OR IGNORE INTO personal_favorites VALUES (?,?,?)",(token_digest(owner),key,int(time.time())))
         else:
             db.execute("DELETE FROM personal_favorites WHERE owner=? AND post_key=?",(token_digest(owner),key))

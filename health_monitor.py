@@ -54,6 +54,12 @@ def snapshot(*, quick=False):
     # actual disk files separately: a fresh queue timestamp alone does not
     # mean a successful new-art download.
     art_base = (ROOT / "creator_media").resolve()
+    try:
+        from fanart_weekly_cleanup import retired_candidates
+        retired_paths, _ = retired_candidates(ROOT)
+    except Exception:
+        retired_paths = set()
+    result["fanart"]["disk_retired_images"] = len(retired_paths)
     for group in ("hanayo", "sakihane"):
         safe_root = (art_base / "fanart_candidates" / group).resolve()
         valid, missing = 0, 0
@@ -62,6 +68,8 @@ def snapshot(*, quick=False):
                 continue
             files = item.get("cached_files")
             for value in files if isinstance(files, list) else []:
+                if isinstance(value,str) and value in retired_paths and not (art_base/value).is_file():
+                    continue  # Intentional storage reclaim, not cache corruption.
                 if not isinstance(value, str):
                     missing += 1
                     continue
