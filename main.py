@@ -307,6 +307,8 @@ def main():
         threading.Thread(target=start_banner_bookmark_interactions,
                          name='banner-bookmark-interactions', daemon=True).start()
     start_health_monitor()
+    from recovery_manager import run_backup_loop
+    threading.Thread(target=run_backup_loop, name='private-db-backup', daemon=True).start()
     if os.getenv("COMMUNITY_DASHBOARD_ENABLED", "0") == "1":
         from community_dashboard import run_scheduler as run_community_dashboard
         threading.Thread(target=run_community_dashboard,

@@ -397,6 +397,10 @@ def report_source(name, ok, reason=""):
     now = datetime.now(KST).isoformat(timespec="seconds")
     with _STATE_LOCK:
         _report_source_state(name, ok, reason, now)
+    from recovery_manager import observe
+    service = {'네이버 카페':'cafe','히요리 X':'x_hanayo','후야 X':'x_huya'}.get(name)
+    if service:
+        observe(service, ok, root=HEALTH_FILE.parent)
 
 
 def _report_source_state(name, ok, reason, now):

@@ -379,17 +379,24 @@ def _reconcile_loop():
 
 
 def _archive_loop():
+    failures = 0
     while True:
         try:
             from resource_guard import allow_background
             from archive_store import import_state, refresh_replays
             # Small network/SQLite replay refresh is independent of heavy media indexing.
-            refresh_replays()
+            from recovery_manager import observe
+            ok = refresh_replays()
+            observe('archive', ok)
+            failures = 0 if ok else failures+1
             if allow_background():
                 import_state()
         except Exception:
             logging.exception('ARCHIVE_REFRESH_FAILED')
-        time.sleep(900)
+            from recovery_manager import observe
+            observe('archive', False)
+            failures += 1
+        time.sleep(min(900, 30*2**min(failures-1,5)) if failures else 900)
 
 
 def run_scheduler():
@@ -403,6 +410,9 @@ def run_scheduler():
         try:
             result = sync_once(force=time.monotonic() >= next_full)
             status = result.get("status")
+            from recovery_manager import observe
+            if status != "up_to_date":
+                observe("hub", status == "updated")
             if status == "updated":
                 next_full = time.monotonic() + 3600
                 logging.info("COMMUNITY_DASHBOARD %s", result)
@@ -412,4 +422,6 @@ def run_scheduler():
         except Exception:
             delay = 30
             logging.exception("COMMUNITY_DASHBOARD_FAILED")
+            from recovery_manager import observe
+            observe("hub", False)
         time.sleep(delay)
