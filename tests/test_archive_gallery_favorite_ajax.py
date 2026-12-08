@@ -10,7 +10,10 @@ import archive_gallery as g
 
 class GalleryFavoriteAjaxTests(unittest.TestCase):
     def test_json_update_no_redirect_and_authenticated_script(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(g,"ROOT",Path(tmp)), patch.object(g,"auth_config",return_value={}), patch.object(g,"valid_session",side_effect=lambda root,token,config: token=="ok"), patch.object(g,"post_catalog",return_value={"x:123":{}}):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(g,"ROOT",Path(tmp)), patch.object(g,"auth_config",return_value={}), patch.object(g,"valid_session",side_effect=lambda root,token,config: token=="ok"), patch.object(g,"post_catalog",return_value={"x:123":{"paths":["test.jpg"]}}):
+            media=Path(tmp)/"creator_media"
+            media.mkdir()
+            (media/"test.jpg").write_bytes(b"test")
             server=g.ThreadingHTTPServer(("127.0.0.1",0),g.Handler)
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
