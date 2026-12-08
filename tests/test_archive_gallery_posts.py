@@ -16,6 +16,9 @@ class GalleryPostsTests(unittest.TestCase):
             variant="fanart_banners/hanayo/one.jpg"
             with closing(connect(root)) as db, db:
                 for p in (one,two,variant):
+                    actual=root/"creator_media"/p
+                    actual.parent.mkdir(parents=True,exist_ok=True)
+                    actual.write_bytes(b"test")
                     db.execute("INSERT INTO images VALUES (?,?,?,1)",(p,12,100))
                 for idx,item in enumerate((
                     {"post_url":"https://x.com/artist/status/123","group":"hanayo","artist":"@artist","cached_files":[one],"banner_path":variant},
