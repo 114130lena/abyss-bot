@@ -46,6 +46,9 @@ jobs:
           if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
           "$PY" -c 'import json; from archive_store import public_summary; print(json.dumps(public_summary(),ensure_ascii=False))'
           REMOTE
+          if ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'cd /home/ubuntu/chzzk-bot && python3 -c "import json; from recovery_manager import public_status; print(json.dumps(public_status()))"' > /tmp/recovery-summary.json; then
+            python -m json.tool /tmp/recovery-summary.json > recovery-summary.json.tmp && mv recovery-summary.json.tmp recovery-summary.json
+          fi
           python - <<'PY'
           import json
           from pathlib import Path
@@ -60,6 +63,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add archive-summary.json index.html
+          if [ -f recovery-summary.json ]; then git add recovery-summary.json; fi
           if ! git diff --cached --quiet; then
             git commit -m '아카이브 공개 집계 갱신'
             git pull --rebase origin gh-pages
