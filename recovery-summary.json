@@ -1,56 +1,56 @@
 {
-    "checked_at": 1796713630,
+    "checked_at": 1796745098,
     "services": {
         "cafe": {
             "failures": 0,
-            "checked_at": 1796713611,
-            "last_success": 1796713611,
+            "checked_at": 1796745078,
+            "last_success": 1796745078,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal"
         },
         "x_hanayo": {
             "failures": 0,
-            "checked_at": 1796713604,
-            "last_success": 1796713604,
+            "checked_at": 1796745092,
+            "last_success": 1796745092,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal"
         },
         "x_huya": {
             "failures": 0,
-            "checked_at": 1796713603,
-            "last_success": 1796713603,
+            "checked_at": 1796745087,
+            "last_success": 1796745087,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal"
         },
         "archive": {
             "failures": 0,
-            "checked_at": 1796713545,
-            "last_success": 1796713545,
+            "checked_at": 1796744284,
+            "last_success": 1796744284,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal"
         },
         "hub": {
             "failures": 0,
-            "checked_at": 1796713541,
-            "last_success": 1796713541,
+            "checked_at": 1796742001,
+            "last_success": 1796742001,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal"
         },
         "backup": {
             "failures": 0,
-            "checked_at": 1796713540,
-            "last_success": 1796713540,
+            "checked_at": 1796735140,
+            "last_success": 1796735140,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal"
         }
     },
-    "memory_percent": 55.7,
+    "memory_percent": 57.5,
     "disk_used_percent": 15.3,
-    "disk_free_bytes": 40069849088
+    "disk_free_bytes": 40053329920
 }
