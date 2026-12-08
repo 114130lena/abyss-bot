@@ -1,0 +1,56 @@
+{
+    "checked_at": 1796713630,
+    "services": {
+        "cafe": {
+            "failures": 0,
+            "checked_at": 1796713611,
+            "last_success": 1796713611,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal"
+        },
+        "x_hanayo": {
+            "failures": 0,
+            "checked_at": 1796713604,
+            "last_success": 1796713604,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal"
+        },
+        "x_huya": {
+            "failures": 0,
+            "checked_at": 1796713603,
+            "last_success": 1796713603,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal"
+        },
+        "archive": {
+            "failures": 0,
+            "checked_at": 1796713545,
+            "last_success": 1796713545,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal"
+        },
+        "hub": {
+            "failures": 0,
+            "checked_at": 1796713541,
+            "last_success": 1796713541,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal"
+        },
+        "backup": {
+            "failures": 0,
+            "checked_at": 1796713540,
+            "last_success": 1796713540,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal"
+        }
+    },
+    "memory_percent": 55.7,
+    "disk_used_percent": 15.3,
+    "disk_free_bytes": 40069849088
+}
