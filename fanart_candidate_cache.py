@@ -35,9 +35,23 @@ def retrieve(session,url):
             image.verify()
         raw.seek(0)
         with Image.open(raw) as image:
-            with ImageOps.exif_transpose(image) as oriented, oriented.convert("RGB") as rgb, io.BytesIO() as dest:
-                rgb.save(dest,format="JPEG",quality=93)
-                data=dest.getvalue()
+            with ImageOps.exif_transpose(image) as oriented:
+                alpha = "A" in oriented.getbands() or "transparency" in oriented.info
+                with oriented.convert("RGBA" if alpha else "RGB") as pixels:
+                    with io.BytesIO() as dest:
+                        pixels.save(dest,format="PNG" if alpha else "JPEG",**({} if alpha else {"quality":93}))
+                        data=dest.getvalue()
+                    try:
+                        with io.BytesIO() as dest:
+                            pixels.save(dest,format="WEBP",quality=90,method=3)
+                            webp=dest.getvalue()
+                        if len(webp)<len(data):
+                            with Image.open(io.BytesIO(webp)) as check:
+                                check.load()
+                                if check.size==pixels.size and (not alpha or "A" in check.getbands() or pixels.getextrema()[-1]==(255,255)):
+                                    data=webp
+                    except (OSError,ValueError,KeyError):
+                        logging.warning("FANART_WEBP_FALLBACK")
     return data,hashlib.sha256(data).hexdigest()
 
 def run(session=None):
@@ -73,7 +87,8 @@ def _run_locked(session,retired_paths,retired_posts):
             try:
                 if stored>=MAX_PER_RUN or shutil.disk_usage(BASE).free<MIN_FREE_BYTES or disk_percent(BASE)>=PRESSURE_PERCENT: break
                 data,digest=retrieve(session,url)
-                relative=Path("fanart_candidates")/item["group"]/(digest+".jpg")
+                extension=".webp" if data[:4]==b"RIFF" and data[8:12]==b"WEBP" else ".png" if data.startswith(b"\x89PNG") else ".jpg"
+                relative=Path("fanart_candidates")/item["group"]/(digest+extension)
                 if str(relative) in retired_paths: continue
                 destination=BASE/relative
                 destination.parent.mkdir(parents=True,exist_ok=True)
