@@ -75,7 +75,10 @@ class ArchiveTests(unittest.TestCase):
             first, second = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
             with closing(favorite_db(tmp)) as db, db:
                 db.execute("INSERT INTO favorites VALUES (?,?)", ("legacy", 1))
-            with patch("archive_gallery.post_catalog", return_value={"post": {}}):
+            media=Path(tmp)/"creator_media"
+            media.mkdir()
+            (media/"test.jpg").write_bytes(b"test")
+            with patch("archive_gallery.post_catalog", return_value={"post": {"paths":["test.jpg"]}}):
                 self.assertTrue(set_favorite(tmp, "post", True, first))
                 self.assertIn("post", favorite_keys(tmp, first))
                 self.assertEqual(favorite_keys(tmp, second), {})
