@@ -184,7 +184,12 @@ def _reclaim_locked(root,base,cache,result,now):
         if any(not isinstance(k,str) or k not in by_key for k in favorites):
             return dict(result,status="unresolved_favorite")
         protected=set()
-        for key in favorites: protected.update(by_key[key])
+        for key in favorites:
+            protected.update(by_key[key])
+            for relative in by_key[key]:
+                for linked in by_path.get(relative,()): protected.update(by_key[linked])
+        if any(not any((base/p).is_file() for p in by_key[key]) for key in favorites):
+            return dict(result,status="unresolved_favorite")
         # Also protect current guild artwork and explicit banner bookmarks.
         state=_read_strict(base/"guild_banner_rotation_state.json")
         bookmarks=_read_strict(base/"banner_bookmarks.json")
@@ -193,7 +198,9 @@ def _reclaim_locked(root,base,cache,result,now):
         entries=bookmarks.get("items",[])
         if not isinstance(entries,list) or any(not isinstance(x,dict) for x in entries):
             raise ValueError("invalid bookmarks")
-        hashes=set()
+        hashes={Path(p).stem.lower() for p in protected if len(Path(p).stem)==64}
+        if os.getenv("SERVER_BANNER_ENABLED","0")=="1" and not state:
+            return dict(result,status="banner_unverified")
         for item in [state,*entries]:
             source=item.get("post_url")
             key=post_key(source) if isinstance(source,str) else ""
@@ -240,6 +247,12 @@ def _reclaim_locked(root,base,cache,result,now):
             except OSError:
                 logging.warning("FANART_PRESSURE_FILE_SKIPPED")
         return dict(result,status="completed")
+
+def check_storage():
+    """Cheap hourly guard; full audit is manual unless pressure is high."""
+    if not CACHE.is_dir() or disk_percent(CACHE)<PRESSURE_PERCENT:
+        return {"status":"below_threshold","deleted_or_would_delete":0,"bytes":0}
+    return cleanup()
 
 def cleanup(now=None, dry_run=False):
     if CACHE.is_dir() and disk_percent(CACHE)>=PRESSURE_PERCENT:
