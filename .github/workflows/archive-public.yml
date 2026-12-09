@@ -11,13 +11,13 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: abyss-public-stats
+  group: archive-public-stats
   cancel-in-progress: false
 jobs:
   publish:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -179,9 +179,11 @@ jobs:
             const workflows=await github.paginate(github.rest.actions.listRepoWorkflows,{owner,repo,per_page:100});
             const rows=[];
             for(const w of workflows.filter(w=>w.state==='active')){
-              const r=await github.rest.actions.listWorkflowRuns({owner,repo,workflow_id:w.id,branch:'main',per_page:1});
-              const a=r.data.workflow_runs[0];
-              if(a) rows.push({workflow_id:w.id,path:w.path,name:w.name,status:a.status,conclusion:a.conclusion,created_at:a.created_at,html_url:a.html_url});
+              try{
+                const r=await github.rest.actions.listWorkflowRuns({owner,repo,workflow_id:w.id,branch:'main',per_page:1});
+                const a=r.data.workflow_runs[0];
+                if(a) rows.push({workflow_id:w.id,path:w.path,name:w.name,status:a.status,conclusion:a.conclusion,created_at:a.created_at,html_url:a.html_url});
+              }catch(e){core.warning('Workflow lookup unavailable: '+w.id);}
             }
             fs.writeFileSync('workflow-latest.json',JSON.stringify({checked_at:Math.floor(Date.now()/1000),runs:rows}));
       - name: Publish aggregate
