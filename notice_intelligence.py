@@ -179,6 +179,9 @@ def _analyze_primary(title, body, published, posted):
     if not kind:
         return None
     key = _event_key(title, body, published)
+    if kind not in ("🌙 휴방 안내", "🚫 방송 취소 안내"):
+        from notice_analyzer import scheduled_day
+        key = scheduled_day(title, body, posted, _event_key)
     # A dated title plus a local, undated break is authoritative once other
     # explicit schedule clauses have been separated. Personal dates are not events.
     if primary_key and kind == "🌙 휴방 안내" and re.search(r"휴방|방송을?\s*쉬", body):
