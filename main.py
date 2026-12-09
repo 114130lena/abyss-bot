@@ -229,6 +229,7 @@ def check_chzzk_once(state):
     channels = load_channels()
     if not channels:
         return
+    all_ok = True
     with ThreadPoolExecutor(max_workers=min(4, len(channels))) as pool:
         pending = {pool.submit(get_live_info, channel_id): channel_id
                    for channel_id in channels}
@@ -269,8 +270,11 @@ def check_chzzk_once(state):
                 _chzzk_failures[channel_id] = 0
                 logging.info("%s | 상태: %s | 제목: %s", live["name"], status, live["title"])
             except Exception as exc:
+                all_ok = False
                 _chzzk_failures[channel_id] = _chzzk_failures.get(channel_id, 0) + 1
                 warn_failure("치지직 " + channel_id, _chzzk_failures[channel_id], exc)
+    from recovery_manager import observe
+    observe("chzzk", all_ok)
 
 
 def run_worker(name, checker, interval):
