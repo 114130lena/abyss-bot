@@ -97,5 +97,15 @@ class DeliveryLatencyTests(unittest.TestCase):
             self.assertEqual(report["last_seconds"], 1.234)
 
 
+    def test_chzzk_local_timestamp_only_for_chzzk(self):
+        from datetime import datetime, timezone
+        moment = datetime(2026, 12, 9, 12, 1, tzinfo=timezone.utc)
+        with quality_test_directory() as directory, patch.object(
+                metrics, "SOURCE_STATE", Path(directory) / "source.json"):
+            for platform in ("chzzk-live", "chzzk-replay"):
+                self.assertEqual(metrics.record_source_lag(platform, "2026-12-09 21:00:00", moment), 60)
+            self.assertIsNone(metrics.record_source_lag("youtube", "2026-12-09 21:00:00", moment))
+            self.assertIsNone(metrics.record_source_lag("chzzk-live", "2026-12-09", moment))
+
 if __name__ == "__main__":
     unittest.main()

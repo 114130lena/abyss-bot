@@ -377,8 +377,9 @@ def main():
         )
         thread.start()
     logging.info("어비스봇 시작: 독립 알림 작업 5개 실행")
-    from recovery_manager import worker_event
+    from recovery_manager import worker_event, publish_worker_health
     failures = 0
+    last_worker_publish = -60
     while True:
         started = time.monotonic()
         worker_event('치지직', 'start')
@@ -390,6 +391,12 @@ def main():
             warn_failure("치지직", failures, exc)
         finally:
             worker_event("치지직", "finish")
+        if time.monotonic() - last_worker_publish >= 60:
+            last_worker_publish = time.monotonic()
+            try:
+                publish_worker_health()
+            except OSError:
+                logging.warning("WORKER_HEALTH_PUBLISH_FAILED")
         time.sleep(max(1, POLL_INTERVAL - (time.monotonic() - started)))
 
 

@@ -61,10 +61,10 @@ def public_status(root=ROOT):
     mem=memory_pressure()
     try:
         worker_report=json.loads((root/"worker-health.json").read_text())
-        if not 0<=now-int(worker_report["checked_at"])<=3600: worker_report={}
+        if not isinstance(worker_report,dict) or not isinstance(worker_report.get("workers"),dict) or not 0<=now-int(worker_report["checked_at"])<=3600: worker_report={}
     except (OSError,ValueError,KeyError,TypeError): worker_report={}
     workers={name:{"status":row.get("status"),"age_seconds":row.get("age_seconds")} for name,row in worker_report.get("workers",{}).items() if name in WATCHED and isinstance(row,dict) and row.get("status") in ("responsive","stalled") and type(row.get("age_seconds")) is int}
-    return {"workers":workers,"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+    return {"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
 def backup_databases(root=ROOT):
     """Keep two verified generations; never delete source DBs or artwork."""
     root=Path(root)
