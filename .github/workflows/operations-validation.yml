@@ -1,0 +1,39 @@
+name: 검증 · 운영센터 복구
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate recovery workflows and dashboard
+        run: |
+          python -m pip install pyyaml
+          python - <<'PY'
+          import pathlib, re, subprocess, yaml
+          for name in ('operations-watch','operations-recovery'):
+              d=yaml.safe_load(pathlib.Path('.github/workflows/'+name+'.yml').read_text())
+              for job in d['jobs'].values():
+                  for step in job['steps']:
+                      script=step.get('run')
+                      if script:
+                          subprocess.run(['bash','-n'],input=script,text=True,check=True)
+                          for remote in re.findall(r"<<'REMOTE'\n(.*?)\nREMOTE",script,re.S):
+                              subprocess.run(['bash','-n'],input=remote,text=True,check=True)
+                      js=step.get('with',{}).get('script')
+                      if js:
+                          subprocess.run(['node','--check','-'],input='async function validate(){\n'+js+'\n}',text=True,check=True)
+          html=pathlib.Path('site/index.html').read_text()
+          for script in re.findall(r'<script[^>]*>(.*?)</script>',html,re.S):
+              subprocess.run(['node','--check','-'],input=script,text=True,check=True)
+          assert 'operations-recovery.yml' in html and 'operations-watch.yml' in html
+          print('Recovery shell, issue automation and dashboard syntax OK')
+          PY
