@@ -1,11 +1,11 @@
 {
     "workers": {},
-    "checked_at": 1796818893,
+    "checked_at": 1796819059,
     "services": {
         "cafe": {
             "failures": 0,
-            "checked_at": 1796818888,
-            "last_success": 1796818888,
+            "checked_at": 1796819048,
+            "last_success": 1796819048,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -13,8 +13,8 @@
         },
         "x_hanayo": {
             "failures": 0,
-            "checked_at": 1796818884,
-            "last_success": 1796818884,
+            "checked_at": 1796819043,
+            "last_success": 1796819043,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -22,8 +22,8 @@
         },
         "x_huya": {
             "failures": 0,
-            "checked_at": 1796818884,
-            "last_success": 1796818884,
+            "checked_at": 1796819042,
+            "last_success": 1796819042,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -31,8 +31,8 @@
         },
         "archive": {
             "failures": 0,
-            "checked_at": 1796818821,
-            "last_success": 1796818821,
+            "checked_at": 1796818983,
+            "last_success": 1796818983,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -40,8 +40,8 @@
         },
         "hub": {
             "failures": 0,
-            "checked_at": 1796818826,
-            "last_success": 1796818826,
+            "checked_at": 1796818978,
+            "last_success": 1796818978,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -49,8 +49,8 @@
         },
         "backup": {
             "failures": 0,
-            "checked_at": 1796818818,
-            "last_success": 1796818818,
+            "checked_at": 1796818977,
+            "last_success": 1796818977,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -58,8 +58,8 @@
         },
         "chzzk": {
             "failures": 0,
-            "checked_at": 1796818888,
-            "last_success": 1796818888,
+            "checked_at": 1796819057,
+            "last_success": 1796819057,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -67,8 +67,8 @@
         },
         "youtube": {
             "failures": 0,
-            "checked_at": 1796818884,
-            "last_success": 1796818884,
+            "checked_at": 1796819043,
+            "last_success": 1796819043,
             "recovered": 8,
             "last_recovered": 1796803543,
             "status": "normal",
@@ -84,7 +84,7 @@
             "reason": null
         }
     },
-    "memory_percent": 54.8,
+    "memory_percent": 55.3,
     "disk_used_percent": 16.0,
-    "disk_free_bytes": 39750565888
+    "disk_free_bytes": 39749730304
 }
