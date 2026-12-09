@@ -1,0 +1,106 @@
+name: 운영 · 외부 생존 감시
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: chzzk-bot-deploy
+  cancel-in-progress: false
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 서버 및 서비스 외부 검증
+        id: probe
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          result=unreachable
+          if timeout 15 ssh-keyscan -H "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ]; then
+            result=service_unverified
+            for attempt in 1 2; do
+              if timeout 25 ssh -i ~/.ssh/key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'systemctl is-active --quiet chzzk-bot.service && systemctl is-active --quiet abyss-private-gallery.service'; then
+                result=normal
+                break
+              fi
+              sleep 10
+            done
+          fi
+          echo "status=$result" >> "$GITHUB_OUTPUT"
+          if [ "$result" = normal ]; then
+            bluebird=unverified
+            if timeout 90 ssh -i ~/.ssh/key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          docker info >/dev/null 2>&1
+          # Do not attempt a restart if the installation identity cannot be verified.
+          mapfile -t targets < <( { docker ps -aq --filter name='^/bluebird$'; docker ps -aq --filter label=com.docker.compose.service=bluebird; } | sort -u )
+          if [ "${#targets[@]}" -ne 1 ]; then echo 'Bluebird identity unverified'; exit 2; fi
+          target="${targets[0]}"
+          state() { docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$target"; }
+          first=$(state)
+          case "$first" in 'running healthy'|'running none') echo 'Bluebird container running'; exit 0;; 'running starting') exit 2;; esac
+          sleep 10
+          second=$(state)
+          [ "$first" = "$second" ] || exit 2
+          # Docker restart policy remains primary. Only stable stopped/unhealthy states are eligible.
+          case "$second" in 'exited '*|'running unhealthy') ;; *) exit 2;; esac
+          cd /home/ubuntu/chzzk-bot
+          # Private durable cooldown; fail closed when the lock or storage is unavailable.
+          umask 077
+          exec 9>.bluebird-recovery.lock
+          flock -n 9 || exit 2
+          now=$(date +%s)
+          last=0
+          if [ -f .bluebird-recovery-last ]; then read -r last < .bluebird-recovery-last; fi
+          [[ "$last" =~ ^[0-9]+$ ]] || exit 2
+          (( now - last >= 3600 )) || exit 2
+          printf '%s\n' "$now" > .bluebird-recovery-last
+          docker restart "$target" >/dev/null
+          sleep 15
+          case "$(state)" in 'running healthy'|'running none') echo 'Bluebird container recovered';; *) exit 2;; esac
+          REMOTE
+            then bluebird=normal; fi
+            echo "bluebird=$bluebird" >> "$GITHUB_OUTPUT"
+          else
+            echo 'bluebird=unverified' >> "$GITHUB_OUTPUT"
+          fi
+      - name: 장애 이슈 등록 및 복구 시 종료
+        uses: actions/github-script@v7
+        env:
+          PROBE_STATUS: ${{ steps.probe.outputs.status }}
+          BLUEBIRD_STATUS: ${{ steps.probe.outputs.bluebird }}
+        with:
+          script: |
+            const title = '[자동 운영] 서버 또는 서비스 연결 이상';
+            const marker = '<!-- abyss-operations-watch:v1 -->';
+            const {owner,repo} = context.repo;
+            const issues = await github.paginate(github.rest.issues.listForRepo,{owner,repo,state:'open',creator:'github-actions[bot]',per_page:100});
+            const existing=issues.filter(i=>!i.pull_request&&i.title===title&&i.body?.includes(marker));
+            const blueTitle='[자동 운영] Bluebird 상태 확인 필요';
+            const blueMarker='<!-- abyss-bluebird-watch:v1 -->';
+            const blueIssues=issues.filter(i=>!i.pull_request&&i.title===blueTitle&&i.body?.includes(blueMarker));
+            if(process.env.PROBE_STATUS==='normal'){
+              if(process.env.BLUEBIRD_STATUS==='normal'){
+                for(const i of blueIssues) await github.rest.issues.update({owner,repo,issue_number:i.number,state:'closed',state_reason:'completed'});
+              }else if(!blueIssues.length){
+                await github.rest.issues.create({owner,repo,title:blueTitle,body:blueMarker+'\n컨테이너 상태 또는 식별 미확인. 운영센터에서 점검하세요. 실제 X 수집 성공 여부와 별개입니다.'});
+              }
+              for(const i of existing){
+                await github.rest.issues.createComment({owner,repo,issue_number:i.number,body:'외부 연결 및 두 서비스의 실행 상태가 정상으로 확인되었습니다. 실제 게시물 전송 검증과는 별개입니다.'});
+                await github.rest.issues.update({owner,repo,issue_number:i.number,state:'closed',state_reason:'completed'});
+              }
+            }else if(!existing.length){
+              await github.rest.issues.create({owner,repo,title,body:marker+'\n외부 SSH 또는 서비스 실행 상태 확인 실패. 운영센터 관리자 복구 메뉴에서 점검하세요. 네트워크 장애 가능성이 있으므로 서버 종료로 단정하지 않습니다.'});
+            }
