@@ -225,6 +225,10 @@ def snapshot(*, quick=False):
 def health_warnings(report):
     """Only status and counts, not user text or secrets, enter admin alerts."""
     warnings = {}
+    if any(v.get("status")=="stalled" for v in report.get("workers",{}).values()):
+        warnings["worker_stalled"]="내부 작업 응답 지연: 중복 실행 없이 운영 점검 필요"
+    if report.get("backup_verified") and not all(report["backup_verified"].values()):
+        warnings["backup_integrity"]="검증된 DB 백업이 없는 항목이 있습니다."
     banner = report.get("banner", {})
     if any((report.get("fanart", {}).get(group, {}).get("missing_cached_images") or 0) > 0
            for group in ("hanayo", "sakihane")):
@@ -254,9 +258,20 @@ def health_warnings(report):
 
 def run():
     failures = {}
+    previous_stalled = set()
     while True:
         try:
-            report = snapshot()
+            from recovery_manager import (publish_worker_health, worker_health, verify_backup_generations,
+                                          watchdog_restart_needed, guard_restart)
+            restart, previous_stalled = watchdog_restart_needed(worker_health(), previous_stalled)
+            # Only exit under systemd, which owns restarting the process.
+            if restart and os.getenv("INVOCATION_ID") and guard_restart():
+                logging.error("WATCHDOG_RESTART_REQUESTED critical_worker_stalled")
+                os._exit(75)
+            publish_worker_health()
+            report = snapshot(quick=True)
+            report['workers'] = worker_health()
+            report['backup_verified'] = verify_backup_generations()
             logging.info("ABYSS_HEALTH_SNAPSHOT %s", json.dumps(report, ensure_ascii=False, separators=(",", ":")))
             warnings = health_warnings(report)
             for name in set(failures) | set(warnings):
