@@ -47,6 +47,70 @@ def _scope_personal_reason(line, confirmed_primary):
         return tail
     return line
 
+
+# Bind dates to event-bearing clauses, not to a priority list of words
+# found anywhere in the announcement. Date-only headings may carry forward
+# to the next event clause; personal appointments may not.
+_DATE_TOKEN = re.compile(
+    r"(?<![\d가-힣])(?:20\d{2}[./-]\d{1,2}[./-]\d{1,2}|"
+    r"\d{1,2}월\s*\d{1,2}일|\d{1,2}[./-]\d{1,2}(?![./\d])|"
+    r"\d{1,2}일|오늘|금일|내일|모레|다음\s*날)")
+_DATE_HEADING = re.compile(
+    r"^[\W_]*(?:오늘|금일|내일|모레|다음\s*날|"
+    r"\d{1,2}월\s*\d{1,2}일|\d{1,2}일)\s*(?:은|는|에|에는)?[\W_]*$")
+_PERSONAL_WORD = re.compile(r"일정|약속|병원|출근|등교|회사|미팅|회의|학교|시험|촬영|예약|식사|외출")
+def _date_candidates(text, posted, resolve_date):
+    days = set()
+    for m in _DATE_TOKEN.finditer(text):
+        token=m.group()
+        if re.fullmatch(r"다음\s*날",token):
+            day=(posted.date()+timedelta(days=1)).isoformat()
+        elif re.fullmatch(r"\d{1,2}일",token):
+            day=next((d.isoformat() for d in
+                      (posted.date()+timedelta(days=i) for i in range(31))
+                      if d.day==int(token[:-1])),None)
+        else:
+            day=resolve_date("",token,posted.isoformat())
+        if day is None:
+            return None
+        days.add(day)
+    return days
+
+def scheduled_day(title, body, posted, resolve_date):
+    title_days=_date_candidates(title,posted,resolve_date)
+    if title_days is None or len(title_days)>1:
+        return None
+    title_day=resolve_date(title,"",posted.isoformat())
+    days=set()
+    heading=set()
+    for line in split_clauses(body):
+        if _DATE_HEADING.fullmatch(line):
+            heading=_date_candidates(line,posted,resolve_date)
+            if heading is None or len(heading)>1: return None
+            continue
+        # Explicit announcement / content clauses only. Greetings are fallback
+        # evidence, and must not override a dated title or local event.
+        if not _LIVE_WORD.search(line):
+            if _PERSONAL_WORD.search(line): heading=set()
+            continue
+        if not _has_clock(line) and (_DURATION.search(line) or
+                re.search(r"만나|봐요|바요|보아요|뵈어요|방종|종료",line)):
+            continue
+        local=_date_candidates(line,posted,resolve_date)
+        if local is None or len(local)>1: return None
+        days.update(local or heading)
+        heading=set()
+    if len(days)>1: return None
+    if days:
+        day=next(iter(days))
+        return day if not title_day or title_day==day else None
+    if title_day: return title_day
+    # Same-day return greeting supports an otherwise undated clock; future
+    # personal dates never supply the missing date.
+    if re.search(r"오늘|금일|이따",body):
+        return posted.date().isoformat()
+    return None
+
 def analyze_notice(title, body, posted, resolve_date):
     source = str(title or "") + "\n" + str(body or "")
     space_only = bool(
@@ -68,6 +132,12 @@ def analyze_notice(title, body, posted, resolve_date):
         anchored = primary == posted.date().isoformat() or bool(re.search(r"오늘|금일|이따", earlier))
         confirmed = anchored and bool(_LIVE_WORD.search(earlier)) and _has_clock(earlier)
         line = _scope_personal_reason(line, confirmed)
+        # Pure personal obligations do not contribute either dates or clocks.
+        # Retain clauses with actual broadcast/return predicates.
+        if (_PERSONAL_WORD.search(line) and _DATE_TOKEN.search(line)
+                and not _LIVE_WORD.search(line)
+                and not re.search(r"찾아\s*올|찾아\s*오|다시\s*올|돌아\s*올|휴방|쉬겠|쉬어|쉽니다|스페",line)):
+            continue
         if re.search(r"(?:스페이스|스페로|스페를|스페는|스페\s)", line) and re.search(r"만나|진행|예정|시작|켜|합니다|해요", line):
             continue
         # Locate a date directly attached to a break predicate, rather than
@@ -95,7 +165,11 @@ def analyze_notice(title, body, posted, resolve_date):
         else:
             dated = re.match(r"\s*(?:(?:그리고|참고로|또한|아울러|아참|아 맞다)[,\s~:]*\s+)*(?:오늘|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)\s*(?:은|는|에)?", line)
             if dated and re.search(r"방송|생방|라이브|합방", line) and not re.search(r"휴방|어제|지난", line):
-                day = resolve_date("", line, posted.isoformat())
+                candidates = _date_candidates(line, posted, resolve_date)
+                if candidates is None or len(candidates)>1:
+                    kept.append(line)
+                    continue
+                day = next(iter(candidates), None)
                 if not day:
                     m = re.match(r"\s*(\d{1,2})일", line)
                     if m:
