@@ -9,6 +9,7 @@ on:
     branches: [main]
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: archive-public-stats
   cancel-in-progress: false
@@ -16,7 +17,7 @@ jobs:
   publish:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,6 +69,27 @@ jobs:
           except (OSError,subprocess.SubprocessError):
               pass
           report["bluebird_container"]=container
+          # The actual X source is the local Bluebird bridge, not a guessed
+          # Docker name. Report its own validated freshness independently.
+          from pathlib import Path
+          import os
+          bridge={"status":"unverified","checked_at":int(time.time()),"age_seconds":None}
+          try:
+              from x_fx_feed import BLUEBIRD_BRIDGE_PATH, _BLUEBIRD_MAX_STALENESS
+              if os.getenv("X_BLUEBIRD_BRIDGE_ENABLED","1").strip().lower() in {"0","false","off","no"}:
+                  bridge["status"]="disabled"
+              elif BLUEBIRD_BRIDGE_PATH.stat().st_size <= 1500000:
+                  raw=json.loads(BLUEBIRD_BRIDGE_PATH.read_text(encoding="utf-8"))
+                  updated=raw.get("updated_at")
+                  users=raw.get("users")
+                  if raw.get("version")==1 and type(updated) is int and isinstance(users,dict) and all(isinstance(users.get(k),list) for k in ("hanayohiyori","sakihanehuya")):
+                      age=int(time.time())-updated
+                      if age>=0:
+                          bridge["age_seconds"]=age
+                          bridge["status"]="fresh" if age<=_BLUEBIRD_MAX_STALENESS else "stale"
+          except (OSError,ValueError,TypeError,AttributeError):
+              pass
+          report["bluebird_bridge"]=bridge
           def number(v):
               return v if type(v) is int and v>=0 else None
           try:
@@ -99,11 +121,77 @@ jobs:
           assert all(set(v)=={"group","id","title","category","thumbnail","url","date","broadcast_date"} for v in d["replays"])
           Path("archive-summary.json").write_text(json.dumps(d,ensure_ascii=False)+"\n")
           PY
+      - name: Refresh resource and log-power aggregates
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          if timeout 25 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'python3 -' > /tmp/resources.json <<'REMOTE'
+          import json,time,shutil
+          def cpu():
+              a=list(map(int,open("/proc/stat").readline().split()[1:9]))
+              return sum(a),a[3]+a[4]
+          a,b=cpu()
+          time.sleep(2)
+          c,d=cpu()
+          m={k:int(v.split()[0])*1024 for k,v in (line.split(":",1) for line in open("/proc/meminfo")) if k in {"MemTotal","MemAvailable","SwapTotal","SwapFree"}}
+          disk=shutil.disk_usage("/")
+          print(json.dumps(dict(checked_at=int(time.time()),cpu_percent=round(100*(1-(d-b)/(c-a)),1),ram_total=m["MemTotal"],ram_used=m["MemTotal"]-m["MemAvailable"],swap_total=m["SwapTotal"],swap_used=m["SwapTotal"]-m["SwapFree"],disk_total=disk.total,disk_used=disk.used,disk_free=disk.free)))
+          REMOTE
+          then
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("/tmp/resources.json").read_text())
+          keys={"checked_at","cpu_percent","ram_total","ram_used","swap_total","swap_used","disk_total","disk_used","disk_free"}
+          assert set(d)==keys and all(type(v) in (int,float) and v>=0 for v in d.values())
+          assert d["cpu_percent"]<=100 and all(d[k+"_used"]<=d[k+"_total"] for k in ("ram","swap","disk"))
+          Path("server-resources.json").write_text(json.dumps(d)+"\n")
+          PY
+          fi
+          if timeout 35 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/lp-stats.json <<'REMOTE'
+          set -eu
+          cd /home/ubuntu/abyss-log-power
+          .venv/bin/python - <<'PY'
+          import json,subprocess
+          from log_power.public_stats import snapshot
+          d=snapshot("data/points.sqlite3")
+          d["service_active"]=subprocess.run(["systemctl","is-active","--quiet","abyss-log-power"]).returncode==0
+          print(json.dumps(d))
+          PY
+          REMOTE
+          then
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("/tmp/lp-stats.json").read_text())
+          keys={"checked_at","users","balance","held","circulation","ledger_total","attendance_today","active_predictions","finished_predictions","ledger_consistent","db_integrity","backup_age_seconds","service_active"}
+          assert set(d)==keys and all(v is None or type(v) in (int,bool) for v in d.values())
+          Path("log-power-stats.json").write_text(json.dumps(d)+"\n")
+          PY
+          fi
+      - name: Retrieve last run of each active workflow
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs=require('fs');
+            const {owner,repo}=context.repo;
+            const workflows=await github.paginate(github.rest.actions.listRepoWorkflows,{owner,repo,per_page:100});
+            const rows=[];
+            for(const w of workflows.filter(w=>w.state==='active')){
+              try{
+                const r=await github.rest.actions.listWorkflowRuns({owner,repo,workflow_id:w.id,branch:'main',per_page:1});
+                const a=r.data.workflow_runs[0];
+                if(a) rows.push({workflow_id:w.id,path:w.path,name:w.name,status:a.status,conclusion:a.conclusion,created_at:a.created_at,html_url:a.html_url});
+              }catch(e){core.warning('Workflow lookup unavailable: '+w.id);}
+            }
+            fs.writeFileSync('workflow-latest.json',JSON.stringify({checked_at:Math.floor(Date.now()/1000),runs:rows}));
       - name: Publish aggregate
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add archive-summary.json index.html
+          for f in server-resources.json log-power-stats.json workflow-latest.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           if [ -f recovery-summary.json ]; then git add recovery-summary.json; fi
           if ! git diff --cached --quiet; then
             git commit -m '아카이브 공개 집계 갱신'

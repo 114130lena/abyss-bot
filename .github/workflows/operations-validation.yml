@@ -26,8 +26,13 @@ jobs:
                       script=step.get('run')
                       if script:
                           subprocess.run(['bash','-n'],input=script,text=True,check=True)
-                          for remote in re.findall(r"<<'REMOTE'\n(.*?)\nREMOTE",script,re.S):
-                              subprocess.run(['bash','-n'],input=remote,text=True,check=True)
+                          for command, remote in re.findall(r"([^\n]*?)<<'REMOTE'\n(.*?)\nREMOTE(?:\n|$)",script,re.S):
+                              if "'python3 -'" in command:
+                                  compile(remote,name,'exec')
+                              elif "bash -s" in command:
+                                  subprocess.run(['bash','-n'],input=remote,text=True,check=True)
+                              else:
+                                  raise ValueError("Unknown remote interpreter: "+name)
                           for py in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)",script,re.S):
                               compile(py,name,'exec')
                       js=step.get('with',{}).get('script')
