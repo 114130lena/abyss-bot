@@ -10,6 +10,8 @@ on:
           - check
           - restart_bot
           - restart_gallery
+          - check_bluebird
+          - restart_bluebird
           - verify_backups
           - prepare_restore
         default: check
@@ -32,7 +34,7 @@ jobs:
           ACTION: ${{ inputs.action }}
         run: |
           set -euo pipefail
-          case "$ACTION" in check|restart_bot|restart_gallery|verify_backups|prepare_restore) ;; *) exit 2;; esac
+          case "$ACTION" in check|restart_bot|restart_gallery|check_bluebird|restart_bluebird|verify_backups|prepare_restore) ;; *) exit 2;; esac
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/key
@@ -57,6 +59,25 @@ jobs:
               sudo systemctl restart abyss-private-gallery.service
               sleep 3
               systemctl is-active --quiet abyss-private-gallery.service
+              ;;
+            check_bluebird|restart_bluebird)
+              # Only one explicitly identified Bluebird container; never restart arbitrary containers.
+              mapfile -t containers < <(docker ps -a --format '{{.Names}}' | grep -Ei '^(bluebird|bluebird[-_][a-z0-9]+[-_]?[0-9]*)
+              "$PY" -c 'from recovery_manager import verify_backup_generations; r=verify_backup_generations(); print(r); raise SystemExit(0 if all(r.values()) else 1)'
+              ;;
+            prepare_restore)
+              "$PY" -c 'from recovery_manager import stage_verified_restore; r=[stage_verified_restore(n) for n in ("archive_auth.sqlite3","abyss_archive.sqlite3")]; print("private recovery copies:",r); raise SystemExit(0 if all(r) else 1)'
+              ;;
+            *) exit 2 ;;
+          esac
+          REMOTE
+ || true)
+              if [ "${#containers[@]}" -ne 1 ]; then echo 'Bluebird container identity unverified'; exit 1; fi
+              target="${containers[0]}"
+              if [ "$1" = restart_bluebird ]; then docker restart "$target" >/dev/null; sleep 10; fi
+              docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$target"
+              test "$(docker inspect --format '{{.State.Running}}' "$target")" = true
+              test "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}' "$target")" != unhealthy
               ;;
             verify_backups)
               "$PY" -c 'from recovery_manager import verify_backup_generations; r=verify_backup_generations(); print(r); raise SystemExit(0 if all(r.values()) else 1)'
