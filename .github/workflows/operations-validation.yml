@@ -41,6 +41,18 @@ jobs:
           html=pathlib.Path('site/index.html').read_text()
           for script in re.findall(r'<script[^>]*>(.*?)</script>',html,re.S):
               subprocess.run(['node','--check','-'],input=script,text=True,check=True)
+          scope=re.search(r'const historicalWorkflows=new Set\(.*?\);\s*function operationalRun\(r\)\{.*?\n\}',html,re.S).group()
+          subprocess.run(['node','-'],input=scope+"""
+          const assert=require('assert');
+          for (const f of ['bluebird-auth-shadow-test','media-sync','test-image-card','all-platform-self-heal-deploy']){
+            assert(!operationalRun({path:'.github/workflows/'+f+'.yml',conclusion:'success'}));
+            assert(!operationalRun({path:'.github/workflows/'+f+'.yml@refs/heads/main',conclusion:'skipped'}));
+          }
+          for (const f of ['deploy','operations-watch','operations-recovery','archive-public','log-power-stats','server-resources','clip-schedule-health','operational-audit']){
+            assert(operationalRun({path:'.github/workflows/'+f+'.yml',conclusion:'failure'}));
+            assert(operationalRun({path:'.github/workflows/'+f+'.yml',conclusion:'skipped'}));
+          }
+          """,text=True,check=True)
           assert 'operations-recovery.yml' in html and 'operations-watch.yml' in html
           print('Recovery shell, issue automation and dashboard syntax OK')
           PY
