@@ -109,6 +109,16 @@ def record_source_lag(platform, source_time, now=None):
                         "chzzk-live", "chzzk-replay"):
         return None
     published = parse_source_time(source_time)
+    # CHZZK's openDate/publishDate are Korean local timestamps, as in the
+    # existing alert parser. Never apply this convention to other platforms.
+    if published is None and platform in ("chzzk-live", "chzzk-replay") and isinstance(source_time,str):
+        import re
+        from zoneinfo import ZoneInfo
+        if re.fullmatch(r"20\d{2}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?",source_time.strip()):
+            try:
+                published=datetime.fromisoformat(source_time.strip()).replace(tzinfo=ZoneInfo("Asia/Seoul")).astimezone(timezone.utc)
+            except ValueError:
+                pass
     if published is None:
         return None
     current = now or datetime.now(timezone.utc)
