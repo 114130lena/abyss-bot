@@ -1,56 +1,90 @@
 {
-    "checked_at": 1796779745,
+    "workers": {},
+    "checked_at": 1796786982,
     "services": {
         "cafe": {
             "failures": 0,
-            "checked_at": 1796779732,
-            "last_success": 1796779732,
+            "checked_at": 1796786966,
+            "last_success": 1796786966,
             "recovered": 0,
             "last_recovered": null,
-            "status": "normal"
+            "status": "normal",
+            "reason": null
         },
         "x_hanayo": {
             "failures": 0,
-            "checked_at": 1796779729,
-            "last_success": 1796779729,
+            "checked_at": 1796786961,
+            "last_success": 1796786961,
             "recovered": 0,
             "last_recovered": null,
-            "status": "normal"
+            "status": "normal",
+            "reason": null
         },
         "x_huya": {
             "failures": 0,
-            "checked_at": 1796779729,
-            "last_success": 1796779729,
+            "checked_at": 1796786959,
+            "last_success": 1796786959,
             "recovered": 0,
             "last_recovered": null,
-            "status": "normal"
+            "status": "normal",
+            "reason": null
         },
         "archive": {
             "failures": 0,
-            "checked_at": 1796779546,
-            "last_success": 1796779546,
+            "checked_at": 1796786899,
+            "last_success": 1796786899,
             "recovered": 0,
             "last_recovered": null,
-            "status": "normal"
+            "status": "normal",
+            "reason": null
         },
         "hub": {
             "failures": 0,
-            "checked_at": 1796778039,
-            "last_success": 1796778039,
+            "checked_at": 1796786896,
+            "last_success": 1796786896,
             "recovered": 0,
             "last_recovered": null,
-            "status": "normal"
+            "status": "normal",
+            "reason": null
         },
         "backup": {
             "failures": 0,
-            "checked_at": 1796778341,
-            "last_success": 1796778341,
+            "checked_at": 1796786895,
+            "last_success": 1796786895,
             "recovered": 0,
             "last_recovered": null,
-            "status": "normal"
+            "status": "normal",
+            "reason": null
+        },
+        "chzzk": {
+            "failures": 0,
+            "checked_at": 1796786976,
+            "last_success": 1796786976,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal",
+            "reason": null
+        },
+        "youtube": {
+            "failures": 0,
+            "checked_at": 1796786956,
+            "last_success": 1796786956,
+            "recovered": 0,
+            "last_recovered": null,
+            "status": "normal",
+            "reason": null
+        },
+        "bluebird": {
+            "failures": null,
+            "checked_at": null,
+            "last_success": null,
+            "recovered": null,
+            "last_recovered": null,
+            "status": "unverified",
+            "reason": null
         }
     },
-    "memory_percent": 62.5,
+    "memory_percent": 70.5,
     "disk_used_percent": 15.5,
-    "disk_free_bytes": 39988187136
+    "disk_free_bytes": 39986335744
 }
