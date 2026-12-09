@@ -258,11 +258,18 @@ def health_warnings(report):
 
 def run():
     failures = {}
+    previous_stalled = set()
     while True:
         try:
-            from recovery_manager import publish_worker_health, worker_health, verify_backup_generations
+            from recovery_manager import (publish_worker_health, worker_health, verify_backup_generations,
+                                          watchdog_restart_needed, guard_restart)
+            restart, previous_stalled = watchdog_restart_needed(worker_health(), previous_stalled)
+            # Only exit under systemd, which owns restarting the process.
+            if restart and os.getenv("INVOCATION_ID") and guard_restart():
+                logging.error("WATCHDOG_RESTART_REQUESTED critical_worker_stalled")
+                os._exit(75)
             publish_worker_health()
-            report = snapshot()
+            report = snapshot(quick=True)
             report['workers'] = worker_health()
             report['backup_verified'] = verify_backup_generations()
             logging.info("ABYSS_HEALTH_SNAPSHOT %s", json.dumps(report, ensure_ascii=False, separators=(",", ":")))
