@@ -274,9 +274,11 @@ def check_chzzk_once(state):
 
 
 def run_worker(name, checker, interval):
+    from recovery_manager import worker_event, classify_failure
     failures = 0
     while True:
         started = time.monotonic()
+        worker_event(name, 'start')
         try:
             checker()
             failures = 0
@@ -288,7 +290,10 @@ def run_worker(name, checker, interval):
                     report_source("네이버 카페", False, str(exc))
                 except Exception:
                     logging.exception("카페 수집 장애 기록 실패")
+            logging.warning('WORKER_FAILURE_CLASS name=%s category=%s',name,classify_failure(exc))
             warn_failure(name, failures, exc)
+        finally:
+            worker_event(name, 'finish')
         time.sleep(max(1, interval - (time.monotonic() - started)))
 
 
@@ -368,15 +373,19 @@ def main():
         )
         thread.start()
     logging.info("어비스봇 시작: 독립 알림 작업 5개 실행")
+    from recovery_manager import worker_event
     failures = 0
     while True:
         started = time.monotonic()
+        worker_event('치지직', 'start')
         try:
             check_chzzk_once(state)
             failures = 0
         except Exception as exc:
             failures += 1
             warn_failure("치지직", failures, exc)
+        finally:
+            worker_event("치지직", "finish")
         time.sleep(max(1, POLL_INTERVAL - (time.monotonic() - started)))
 
 
