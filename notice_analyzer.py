@@ -19,6 +19,34 @@ class NoticeAnalysis:
     secondary_broadcasts: tuple = ()
 
 
+
+# Dates attached to personal obligations explain broadcast duration; they
+# are not necessarily dates of a new broadcast.
+_PERSONAL_DATE = re.compile(
+    r"^\s*(?:(?:그리고|참고로|또한)[,\s]+)?"
+    r"(?:내일|모레|다음\s*날|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)"
+    r"\s*(?:은|는|에|에는)?\s*"
+    r"(?P<reason>.*?(?:일정|약속|병원|출근|등교|회사|미팅|회의|학교|시험|촬영).*?)"
+    r"(?:때문에|이라서|라서|있어서|있으니|있어가지고|있기\s*때문에)"
+    r"(?P<tail>.*)$")
+_DURATION = re.compile(r"짧방|짧은\s*방송|짧게|일찍\s*(?:방종|종료|끝|자)|방송\s*시간을?\s*줄")
+_LIVE_WORD = re.compile(r"방송|생방|라이브|합방")
+def _has_clock(text):
+    from notice_time_roles import CLOCK
+    return bool(re.search(CLOCK,text))
+def _scope_personal_reason(line, confirmed_primary):
+    match = _PERSONAL_DATE.match(line)
+    if not match:
+        return line
+    tail = match.group("tail").strip()
+    # An explicit date in the actual announcement wins over the reason.
+    if re.search(r"오늘|금일|이따",tail) and _LIVE_WORD.search(tail) and _has_clock(tail):
+        return tail
+    # Do not erase a real future start time just because it has a reason.
+    if confirmed_primary and _DURATION.search(tail) and not _has_clock(tail):
+        return tail
+    return line
+
 def analyze_notice(title, body, posted, resolve_date):
     source = str(title or "") + "\n" + str(body or "")
     space_only = bool(
@@ -36,6 +64,10 @@ def analyze_notice(title, body, posted, resolve_date):
         line = line.strip()
         if not line:
             continue
+        earlier = "\n".join(kept)
+        anchored = primary == posted.date().isoformat() or bool(re.search(r"오늘|금일|이따", earlier))
+        confirmed = anchored and bool(_LIVE_WORD.search(earlier)) and _has_clock(earlier)
+        line = _scope_personal_reason(line, confirmed)
         if re.search(r"(?:스페이스|스페로|스페를|스페는|스페\s)", line) and re.search(r"만나|진행|예정|시작|켜|합니다|해요", line):
             continue
         # Locate a date directly attached to a break predicate, rather than
