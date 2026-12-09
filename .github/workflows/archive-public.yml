@@ -46,7 +46,48 @@ jobs:
           if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
           "$PY" -c 'import json; from archive_store import public_summary; print(json.dumps(public_summary(),ensure_ascii=False))'
           REMOTE
-          if ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'cd /home/ubuntu/chzzk-bot && python3 -c "import json; from recovery_manager import public_status; print(json.dumps(public_status()))"' > /tmp/recovery-summary.json; then
+          if timeout 100 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/recovery-summary.json <<'REMOTE'
+          set -eu
+          cd /home/ubuntu/chzzk-bot
+          if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
+          "$PY" - <<'PY'
+          import json, subprocess, time
+          from dotenv import load_dotenv
+          load_dotenv(".env")
+          from recovery_manager import public_status
+          report=public_status()
+          def docker(*args):
+              return subprocess.check_output(["docker",*args],stderr=subprocess.DEVNULL,text=True,timeout=5).strip()
+          container={"status":"unverified","checked_at":int(time.time())}
+          try:
+              ids=set(docker("ps","-aq","--filter","name=^/bluebird$").split())
+              ids.update(docker("ps","-aq","--filter","label=com.docker.compose.service=bluebird").split())
+              if len(ids)==1:
+                  state=docker("inspect","--format","{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",next(iter(ids)))
+                  container["status"]={"running healthy":"healthy","running none":"running","running starting":"starting","running unhealthy":"unhealthy"}.get(state,"stopped" if state.startswith("exited ") else "unverified")
+          except (OSError,subprocess.SubprocessError):
+              pass
+          report["bluebird_container"]=container
+          def number(v):
+              return v if type(v) is int and v>=0 else None
+          try:
+              from fanart_public_stats import snapshot
+              raw=snapshot()
+              fields=("posts","cached_images","notification_posts","notification_total","notification_reusable")
+              inventory={"available":raw.get("available") is True,"checked_at":int(time.time()),"groups":{}}
+              for name in ("hanayo","sakihane"):
+                  row=raw.get("groups",{}).get(name,{})
+                  inventory["groups"][name]={k:number(row.get(k)) for k in fields}
+                  inventory["groups"][name]["server_banner_unused"]=number(raw.get("server_banner_by_group",{}).get(name))
+              for k in ("server_banner_total","server_banner_images","server_banner_used"):
+                  inventory[k]=number(raw.get(k))
+              report["fanart_inventory"]=inventory
+          except Exception:
+              report["fanart_inventory"]={"available":False,"checked_at":int(time.time()),"groups":{}}
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+          REMOTE
+          then
             python -m json.tool /tmp/recovery-summary.json > recovery-summary.json.tmp && mv recovery-summary.json.tmp recovery-summary.json
           fi
           python - <<'PY'
