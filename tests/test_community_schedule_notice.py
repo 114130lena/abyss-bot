@@ -240,5 +240,34 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertTrue(self.state.exists())
 
 
+    def test_personal_next_day_reason_is_not_broadcast_date(self):
+        published = "2026-12-09T17:50:00+09:00"
+        body = ("하요링!! 오늘은! 오후 9시 방송이에요!👻 "
+                "내일은 오전 일정이 잇는 날이라서 평소보다는 짧방이 됩니닷🥲 "
+                "이따 저녁밥도 맛있게 먹구 방도 따뜻하게 하구! 방송에서 만나요 도리이!!")
+        notice._save(self.state, {"hanayo:2026-12-10:unspecified": {
+            "status":"scheduled", "time":"21:00", "source":URL, "published_at":published}})
+        result = notice.record_schedule("hanayo", "수요일 ! !", body, published, URL)
+        self.assertEqual(result["time"], "21:00")
+        self.assertEqual(result["play_type"], "짧은 방송")
+        state = notice._read(self.state)
+        self.assertIn("hanayo:2026-12-09:unspecified", state)
+        self.assertNotIn("hanayo:2026-12-10:unspecified", state)
+
+    def test_personal_reason_does_not_hide_real_future_broadcast(self):
+        published = "2026-12-09T17:50:00+09:00"
+        events = notice.analyze_schedule("내일 방송 일정", "내일 오전 일정이 있어서 오후 9시 방송 예정", published)
+        self.assertEqual([(e["date"],e["time"]) for e in events], [("2026-12-10","21:00")])
+
+    def test_personal_reason_with_separate_clock_is_ignored(self):
+        published = "2026-12-09T17:50:00+09:00"
+        for reason in ("내일 오전 8시 병원 일정 때문에 짧은 방송이 됩니다",
+                       "모레 출근 때문에 일찍 끝낼게요",
+                       "내일 회사 약속이 있어서 짧방이에요"):
+            with self.subTest(reason=reason):
+                events = notice.analyze_schedule("수요일 ! !", "오늘 오후 9시 방송입니다! "+reason, published)
+                self.assertEqual([(e["date"],e["time"]) for e in events], [("2026-12-09","21:00")])
+
+
 if __name__ == "__main__":
     unittest.main()
