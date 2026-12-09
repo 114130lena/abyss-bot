@@ -23,7 +23,7 @@ class NoticeAnalysis:
 # Dates attached to personal obligations explain broadcast duration; they
 # are not necessarily dates of a new broadcast.
 _PERSONAL_DATE = re.compile(
-    r"^\s*(?:(?:그리고|참고로|또한)[,\s]+)?"
+    r"^[\W_]*(?:(?:그리고|참고로|또한)[,\s]+)?"
     r"(?:내일|모레|다음\s*날|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)"
     r"\s*(?:은|는|에|에는)?\s*"
     r"(?P<reason>.*?(?:일정|약속|병원|출근|등교|회사|미팅|회의|학교|시험|촬영).*?)"
