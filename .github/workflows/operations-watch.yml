@@ -31,7 +31,7 @@ jobs:
           if timeout 15 ssh-keyscan -H "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ]; then
             result=service_unverified
             for attempt in 1 2; do
-              if ssh -i ~/.ssh/key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'systemctl is-active --quiet chzzk-bot.service && systemctl is-active --quiet abyss-private-gallery.service'; then
+              if timeout 25 ssh -i ~/.ssh/key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'systemctl is-active --quiet chzzk-bot.service && systemctl is-active --quiet abyss-private-gallery.service'; then
                 result=normal
                 break
               fi
@@ -41,9 +41,10 @@ jobs:
           echo "status=$result" >> "$GITHUB_OUTPUT"
           if [ "$result" = normal ]; then
             bluebird=unverified
-            if ssh -i ~/.ssh/key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+            if timeout 90 ssh -i ~/.ssh/key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           docker info >/dev/null 2>&1
+          # Do not attempt a restart if the installation identity cannot be verified.
           mapfile -t targets < <( { docker ps -aq --filter name='^/bluebird$'; docker ps -aq --filter label=com.docker.compose.service=bluebird; } | sort -u )
           if [ "${#targets[@]}" -ne 1 ]; then echo 'Bluebird identity unverified'; exit 2; fi
           target="${targets[0]}"
