@@ -269,5 +269,27 @@ class CafeScheduleTimeTests(unittest.TestCase):
                 self.assertEqual([(e["date"],e["time"]) for e in events], [("2026-12-09","21:00")])
 
 
+    def test_scope_pure_personal_appointment_and_clock(self):
+        published="2026-12-09T17:50:00+09:00"
+        for reason in ("내일 오전 8시 병원 예약이 있어요", "모레 회사 일정이 있어요",
+                       "내일 오전 7시 출근해요"):
+            with self.subTest(reason=reason):
+                events=notice.analyze_schedule("방송 공지", "오늘 오후 9시 방송입니다! "+reason,published)
+                self.assertEqual([(e["date"],e["time"]) for e in events],[("2026-12-09","21:00")])
+
+    def test_conflicting_relative_dates_refuse_to_guess(self):
+        published="2026-12-09T17:50:00+09:00"
+        events=notice.analyze_schedule("방송 공지", "오늘 또는 내일 오후 9시 방송입니다",published)
+        self.assertEqual(events,[])
+
+    def test_separate_dated_broadcasts_keep_separate_times(self):
+        published="2026-12-09T17:50:00+09:00"
+        events=notice.analyze_schedule("방송 공지", "오늘 오후 9시 방송입니다! 내일 오후 8시 방송 예정입니다",published)
+        self.assertEqual([(e["date"],e["time"]) for e in events],[("2026-12-09","21:00"),("2026-12-10","20:00")])
+
+    def test_undated_broadcast_cannot_borrow_personal_date(self):
+        published="2026-12-09T17:50:00+09:00"
+        self.assertEqual(notice.analyze_schedule("안내", "내일 오전 병원 예약이 있어요! 오후 9시 방송입니다",published),[])
+
 if __name__ == "__main__":
     unittest.main()
