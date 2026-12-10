@@ -2,36 +2,36 @@
     "workers": {
         "\ub124\uc774\ubc84 \uce74\ud398": {
             "status": "responsive",
-            "age_seconds": 0
+            "age_seconds": 2
         },
         "X RSS": {
             "status": "responsive",
-            "age_seconds": 1
+            "age_seconds": 3
         },
         "\ud6c4\uc57c X RSS": {
             "status": "responsive",
-            "age_seconds": 1
+            "age_seconds": 2
         },
         "\uc720\ud29c\ube0c": {
             "status": "responsive",
-            "age_seconds": 1
+            "age_seconds": 0
         },
         "\uce58\uc9c0\uc9c1 \ub2e4\uc2dc\ubcf4\uae30": {
             "status": "responsive",
-            "age_seconds": 0
+            "age_seconds": 4
         },
         "\uce58\uc9c0\uc9c1": {
             "status": "responsive",
             "age_seconds": 0
         }
     },
-    "workers_checked_at": 1796876972,
-    "checked_at": 1796877000,
+    "workers_checked_at": 1796933066,
+    "checked_at": 1796933075,
     "services": {
         "cafe": {
             "failures": 0,
-            "checked_at": 1796876972,
-            "last_success": 1796876972,
+            "checked_at": 1796933049,
+            "last_success": 1796933049,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -39,8 +39,8 @@
         },
         "x_hanayo": {
             "failures": 0,
-            "checked_at": 1796876977,
-            "last_success": 1796876977,
+            "checked_at": 1796933054,
+            "last_success": 1796933054,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -48,8 +48,8 @@
         },
         "x_huya": {
             "failures": 0,
-            "checked_at": 1796876973,
-            "last_success": 1796876973,
+            "checked_at": 1796933051,
+            "last_success": 1796933051,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -57,8 +57,8 @@
         },
         "archive": {
             "failures": 0,
-            "checked_at": 1796876721,
-            "last_success": 1796876721,
+            "checked_at": 1796932763,
+            "last_success": 1796932763,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -66,8 +66,8 @@
         },
         "hub": {
             "failures": 0,
-            "checked_at": 1796873461,
-            "last_success": 1796873461,
+            "checked_at": 1796932824,
+            "last_success": 1796932824,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -75,8 +75,8 @@
         },
         "backup": {
             "failures": 0,
-            "checked_at": 1796872920,
-            "last_success": 1796872920,
+            "checked_at": 1796916121,
+            "last_success": 1796916121,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -84,8 +84,8 @@
         },
         "chzzk": {
             "failures": 0,
-            "checked_at": 1796876992,
-            "last_success": 1796876992,
+            "checked_at": 1796933066,
+            "last_success": 1796933066,
             "recovered": 0,
             "last_recovered": null,
             "status": "normal",
@@ -93,8 +93,8 @@
         },
         "youtube": {
             "failures": 0,
-            "checked_at": 1796876997,
-            "last_success": 1796876997,
+            "checked_at": 1796933016,
+            "last_success": 1796933016,
             "recovered": 8,
             "last_recovered": 1796803543,
             "status": "normal",
@@ -110,41 +110,41 @@
             "reason": null
         }
     },
-    "memory_percent": 64.6,
-    "disk_used_percent": 16.1,
-    "disk_free_bytes": 39671373824,
+    "memory_percent": 59.5,
+    "disk_used_percent": 15.8,
+    "disk_free_bytes": 39810953216,
     "bluebird_container": {
         "status": "unverified",
-        "checked_at": 1796877000
+        "checked_at": 1796933075
     },
     "bluebird_bridge": {
         "status": "fresh",
-        "checked_at": 1796877000,
-        "age_seconds": 59
+        "checked_at": 1796933076,
+        "age_seconds": 26
     },
     "fanart_inventory": {
         "available": true,
-        "checked_at": 1796877012,
+        "checked_at": 1796933087,
         "groups": {
             "hanayo": {
                 "posts": 798,
                 "cached_images": 999,
-                "notification_posts": 572,
-                "notification_total": 712,
-                "notification_reusable": 140,
-                "server_banner_unused": 485
+                "notification_posts": 569,
+                "notification_total": 711,
+                "notification_reusable": 142,
+                "server_banner_unused": 483
             },
             "sakihane": {
-                "posts": 698,
-                "cached_images": 861,
-                "notification_posts": 540,
-                "notification_total": 649,
-                "notification_reusable": 109,
+                "posts": 701,
+                "cached_images": 864,
+                "notification_posts": 539,
+                "notification_total": 652,
+                "notification_reusable": 113,
                 "server_banner_unused": 105
             }
         },
         "server_banner_total": 814,
-        "server_banner_images": 590,
-        "server_banner_used": 224
+        "server_banner_images": 588,
+        "server_banner_used": 226
     }
 }
