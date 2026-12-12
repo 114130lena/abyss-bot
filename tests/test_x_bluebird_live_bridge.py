@@ -29,6 +29,26 @@ def post(username, sid, created_at, *, repost_of=None, reply=False, media=()):
 
 
 class BluebirdLiveBridgeTests(unittest.TestCase):
+    def test_cli_parses_before_validating(self):
+        import sys
+        import contextlib
+        import io
+        with mock.patch.object(sys,"argv",["collector","--help"]),contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as exc:
+                producer.main()
+            self.assertEqual(exc.exception.code,0)
+        with mock.patch.object(sys,"argv",["collector","--healthy-interval","1"]):
+            with self.assertRaisesRegex(SystemExit,"Safe healthy interval"):
+                producer.main()
+
+    def test_safe_diagnostic_categories(self):
+        for message,expected in (("HTTP 401 Unauthorized","authentication"),
+                                 ("HTTP 429 Too Many Requests","rate_limit"),
+                                 ("connection error","network"),
+                                 ("HTTP 403 Forbidden","unknown"),
+                                 ("Profile lookup returned no response",None)):
+            self.assertEqual(producer._diagnostic_reason({"message":message}),expected)
+
     def test_producer_first_scan_baselines_with_zero_events_and_persists_seen(self):
         now=1794333000
         state={"version": 1, "users": {}}
