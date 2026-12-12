@@ -231,7 +231,8 @@ INCIDENT_ACTIONS={
     "unknown":("원인 미확인","실제 요청의 HTTP 상태, 예외 및 응답 형식 확인","diagnose"),
     "unavailable":("원본 수집 실패","라이브러리 버전, 실제 HTTP 응답 및 수집 예외 점검","diagnose"),
     "stale":("집계 갱신 지연","최근 실행 기록과 작업 상태 확인; 정상으로 간주하지 않음","diagnose"),
-    "resource":("자원 부족","선택적 작업 제한, 원본 자동 삭제 금지","review"),
+    "resource":("자원 부족","선택적 작업 제한 여부 및 여유 공간 확인, 원본 자동 삭제 금지","review"),
+    "resource_protect":("자원 보호 작동","선택 작업 제한, 안정 수치 3회 연속 확인 후 재개","automatic"),
     "backup_retry":("백업 실패","안전한 백업 재시도 1회; 원본 DB 변경 금지","automatic"),
 }
 def incident_plan(report, previous=None, now=None):
@@ -281,21 +282,29 @@ def incident_plan(report, previous=None, now=None):
         add("bridge",reason or "unavailable","원본 계정 "+str(len(failed))+"개 수집 실패 또는 일부 수집",bool(failed))
     elif b.get("status")!="disabled":
         add("bridge","stale","원본 수집 성공 여부 미검증",False)
-    for key,field,limit in (("disk","disk_used_percent",80),("memory","memory_percent",85)):
-        value=report.get(field)
-        if type(value) in (float,int) and 0<=value<=100:
-            if value>=limit: add(key,"resource","사용률 "+str(round(value,1))+"%",True)
-            else: result["verified_normal"].append(key)
     resource=report.get("resource_control") or {}
-    if resource.get("state") in ("normal","warning","limited","critical"):
-        sample=resource.get("sample") or {}
-        for key,limit in (("cpu",70),("inode",80)):
+    sample=resource.get("sample") or {}
+    guard_stamp=resource.get("checked_at")
+    guard_fresh=(resource.get("state") in ("normal","warning","limited","critical")
+                 and type(guard_stamp) is int and 0<=now-guard_stamp<=180)
+    if guard_fresh:
+        for key in ("cpu","memory","disk","inode"):
             value=sample.get(key)
-            if type(value) in (int,float) and 0<=value<=100:
-                if key in resource.get("reasons",[]) and resource["state"] in ("limited","critical"):
-                    add(key,"resource","사용률 "+str(value)+"% · 선택 작업 보호 모드",True,3)
-                elif value<limit and resource["state"]=="normal":
-                    result["verified_normal"].append(key)
+            if type(value) not in (int,float) or not 0<=value<=100: continue
+            if key in (resource.get("reasons") or []):
+                guarded=resource["state"] in ("limited","critical")
+                add(key,"resource_protect" if guarded else "resource",
+                    "사용률 "+str(value)+"% · "+("선택 작업 제한" if guarded else "연속 관측"),
+                    True,3 if guarded else 1)
+            elif resource["state"]=="normal":
+                result["verified_normal"].append(key)
+    else:
+        for key,field,limit in (("disk","disk_used_percent",80),("memory","memory_percent",85)):
+            value=report.get(field)
+            if type(value) in (float,int) and 0<=value<=100:
+                if value>=limit: add(key,"resource","사용률 "+str(round(value,1))+"%",True)
+                # Without the absolute-free-space/available-RAM sample a low
+                # percentage alone cannot close a previously observed incident.
     result["incidents"].sort(key=lambda x:(not x["confirmed"],not x["persistent"],x["key"]))
     return result
 
