@@ -190,9 +190,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=90)
     parser.add_argument("--healthy-interval", type=int, default=60)
+    args = parser.parse_args()
     if not 60 <= args.healthy_interval <= 1800:
         raise SystemExit("Safe healthy interval range: 60-1800s")
-    args = parser.parse_args()
     if args.interval < 60 or args.interval > 1800:
         raise SystemExit("Safe interval range: 60-1800s")
     os.umask(0o077)
