@@ -58,6 +58,12 @@ jobs:
           load_dotenv(".env")
           from recovery_manager import public_status
           report=public_status()
+          from pathlib import Path
+          import re
+          try:
+              revision=Path(".deployed_revision").read_text().strip()
+              report["deployed_revision"]=revision if re.fullmatch(r"[0-9a-f]{40}",revision) else None
+          except OSError: report["deployed_revision"]=None
           def docker(*args):
               try:
                   return subprocess.check_output(["docker",*args],stderr=subprocess.DEVNULL,text=True,timeout=5).strip()
@@ -70,7 +76,18 @@ jobs:
                   ids=set(docker("ps","-aq","--filter","name=^/bluebird$").split())
                   ids.update(docker("ps","-aq","--filter","label=com.docker.compose.service=bluebird").split())
               if len(ids)==1:
-                  state=docker("inspect","--format","{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",next(iter(ids)))
+                  target=next(iter(ids))
+                  state=docker("inspect","--format","{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",target)
+                  try:
+                      image=docker("inspect","--format","{{.Image}}",target)
+                      if re.fullmatch(r"sha256:[0-9a-f]{64}",image):
+                          container["image_id"]=image
+                          container["image_created"]=docker("image","inspect","--format","{{.Created}}",image)
+                      if state.startswith("running "):
+                          version=docker("exec",target,"sh","-c",'for p in /bluebird/.venv/lib/python*/site-packages/twscrape-*.dist-info; do [ -d "$p" ] && basename "$p"; done')
+                          match=re.fullmatch(r"twscrape-([0-9]+\.[0-9]+\.[0-9]+)\.dist-info",version)
+                          if match: container["twscrape_version"]=match.group(1)
+                  except (OSError,subprocess.SubprocessError): pass
                   container["status"]={"running healthy":"healthy","running none":"running","running starting":"starting","running unhealthy":"unhealthy"}.get(state,"stopped" if state.startswith("exited ") else "unverified")
           except (OSError,subprocess.SubprocessError):
               pass
@@ -133,12 +150,16 @@ jobs:
             PYTHONPATH=source python - <<'DIAG'
           import json
           from pathlib import Path
-          from recovery_manager import incident_plan
+          from recovery_manager import incident_plan,incident_history
           target=Path("recovery-summary.json")
-          try: previous=json.loads(target.read_text()).get("diagnosis",{})
+          try: previous=json.loads(target.read_text())
           except (OSError,ValueError,AttributeError): previous={}
           data=json.loads(Path("/tmp/recovery-summary.json").read_text())
-          data["diagnosis"]=incident_plan(data,previous)
+          data["diagnosis"]=incident_plan(data,previous.get("diagnosis",{}))
+          data["incident_history"]=incident_history(data["diagnosis"],previous.get("incident_history"))
+          import subprocess,re
+          revision=subprocess.check_output(["git","-C","source","rev-parse","HEAD"],text=True).strip()
+          data["repository_revision"]=revision if re.fullmatch(r"[0-9a-f]{40}",revision) else None
           tmp=target.with_suffix(".json.tmp")
           tmp.write_text(json.dumps(data,ensure_ascii=False)+"\n")
           tmp.replace(target)
@@ -218,6 +239,21 @@ jobs:
               }catch(e){core.warning('Workflow lookup unavailable: '+w.id);}
             }
             fs.writeFileSync('workflow-latest.json',JSON.stringify({checked_at:Math.floor(Date.now()/1000),runs:rows}));
+      - name: Check upstream dependency release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs=require('fs');
+            if(!fs.existsSync('recovery-summary.json')) return;
+            const d=JSON.parse(fs.readFileSync('recovery-summary.json','utf8'));
+            if(!Number.isInteger(d.checked_at)||Math.abs(Date.now()/1000-d.checked_at)>2700) return;
+            try{
+              const {data}=await github.rest.repos.getLatestRelease({owner:'vladkens',repo:'twscrape'});
+              if(/^v?\d+\.\d+\.\d+$/.test(data.tag_name)){
+                d.dependency={checked_at:Math.floor(Date.now()/1000),twscrape_latest:data.tag_name.replace(/^v/,''),published_at:data.published_at};
+                fs.writeFileSync('recovery-summary.json',JSON.stringify(d));
+              }
+            }catch(e){core.warning('Dependency release lookup unavailable');}
       - name: Consolidate persistent source incidents
         uses: actions/github-script@v7
         with:
@@ -232,7 +268,7 @@ jobs:
             const marker='<!-- abyss-incident-engine:v1 -->';
             const issues=await github.paginate(github.rest.issues.listForRepo,{owner,repo,state:'open',creator:'github-actions[bot]',per_page:100});
             const existing=issues.find(i=>!i.pull_request&&i.title===title&&i.body?.includes(marker));
-            const allowed=new Set(['cafe','x_hanayo','x_huya','archive','hub','backup','chzzk','youtube','disk','memory']);
+            const allowed=new Set(['cafe','x_hanayo','x_huya','archive','hub','backup','chzzk','youtube','disk','memory','cpu','inode']);
             const rows=d.incidents.filter(i=>allowed.has(i.key)&&i.confirmed&&i.persistent);
             let prior=[];
             if(existing){try{prior=JSON.parse(existing.body.match(/<!-- keys:(.*?) -->/)?.[1]||'[]').filter(k=>allowed.has(k));}catch{ return; }}
