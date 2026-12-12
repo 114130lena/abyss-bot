@@ -201,9 +201,53 @@ def _diagnostic_reason(record):
         return "authentication"
     if re.search(r"\b403\b|forbidden", message):
         return "unknown"
+    if re.search(r"xclidparseerror|signing script|could not be parsed|malformed|jsondecodeerror", message):
+        return "compatibility"
     if re.search(r"timeout|deadline|connecterror|connection error|network error", message):
         return "network"
     return None
+
+
+def _apply_upstream_asset_url_fix(module):
+    """Backport twscrape upstream #386 to the released 0.21.1 parser only."""
+    import re
+    pattern = getattr(module, "RESPONSIVE_WEB_URL_RE", None)
+    original = r"https://[\w.-]+/responsive-web/client-web/[\w./-]+\.js"
+    corrected = r"https://[\w.-]+/responsive-web/client-web/[\w./~-]+\.js"
+    if getattr(pattern, "pattern", None) != original:
+        return False
+    module.RESPONSIVE_WEB_URL_RE = re.compile(corrected, pattern.flags)
+    return True
+
+
+def _bounded_cursor(stored, now, cursor_type):
+    """Do not paginate into history that the existing event policy cannot deliver."""
+    if not isinstance(stored, dict):
+        return None
+    created_at, post_id = int(stored["created_at"]), str(stored["post_id"])
+    # Keep the on-disk cursor and seen IDs untouched; only bound this request.
+    # The extra second includes every event at the oldest eligible second.
+    floor = int(now) - EVENT_MAX_AGE - 1
+    if created_at < floor:
+        return cursor_type(floor, "0")
+    return cursor_type(created_at, post_id)
+
+
+def _observe_runtime(runtime, diagnostic):
+    """Keep the upstream deadline/cancellation policy; retain actual exception categories."""
+    original = runtime.run
+    def observed(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        except Exception as exc:
+            # Runtime exceptions are otherwise collapsed into a None feed by the adapter.
+            import types
+            reason = _diagnostic_reason({"exception": types.SimpleNamespace(value=exc)})
+            if reason:
+                diagnostic.append(reason)
+            print("X_RUNTIME_FETCH_EXCEPTION type="+type(exc).__name__+" reason="+(reason or "unknown"), flush=True)
+            raise
+    runtime.run = observed
 
 
 def _response_metadata(response):
@@ -242,13 +286,13 @@ def _observe_requests(module):
         print("X_HTTP_OBSERVER unavailable", flush=True)
         return
     @functools.wraps(method)
-    async def observed(self, response, *args, **kwargs):
+    async def observed(self, rep, *args, **kwargs):
         try:
-            metadata = _response_metadata(response)
+            metadata = _response_metadata(rep)
             print("X_HTTP_RESPONSE "+json.dumps(metadata,separators=(",",":")), flush=True)
         except Exception:
             print("X_HTTP_OBSERVER metadata_unavailable", flush=True)
-        return await method(self, response, *args, **kwargs)
+        return await method(self, rep, *args, **kwargs)
     queue._check_rep = observed
     print("X_HTTP_OBSERVER enabled", flush=True)
 
@@ -283,6 +327,8 @@ def main():
                 error = getattr(error, "__cause__", None)
             print("X_ADAPTER_EXCEPTION types="+",".join(chain)+" reason="+(reason or "unknown"), flush=True)
     logger.add(safe_sink, level="WARNING", backtrace=False, diagnose=False, catch=True)
+    from twscrape import xclid
+    print("X_LIBRARY_ASSET_URL_FIX", "applied" if _apply_upstream_asset_url_fix(xclid) else "not_needed", flush=True)
     import core.twscraper as adapter
     from core.twscraper import Twscraper, TwscraperRuntime, validate_cookies
     _observe_requests(adapter)
@@ -309,6 +355,7 @@ def main():
         print("X_BRIDGE_DISABLED unreadable_checkpoint", flush=True)
         return 3
     runtime = TwscraperRuntime(DB_FILE)
+    _observe_runtime(runtime, diagnostic)
     try:
         try:
             runtime.start(cookies)
@@ -334,17 +381,20 @@ def main():
                 cursor = None
                 if isinstance(stored, dict):
                     try:
-                        cursor = XCursor(int(stored["created_at"]), str(stored["post_id"]))
+                        cursor = _bounded_cursor(stored, int(time.time()), XCursor)
+                        if cursor.created_at != int(stored["created_at"]):
+                            print("X_BRIDGE_CURSOR_BOUNDED creator="+username, flush=True)
                     except (KeyError, ValueError, TypeError):
                         print("X_BRIDGE_CHECKPOINT_INVALID creator="+username, flush=True)
                         return 5
                 started = time.monotonic()
                 diagnostic.clear()
                 try:
+                    print("X_BRIDGE_FETCH_BEGIN creator="+username, flush=True)
                     feed = source.fetch_user(username, cursor)
                     if feed is None:
                         all_healthy = False
-                        reason = next((x for x in ("authentication", "rate_limit", "network", "unknown") if x in diagnostic), "unavailable")
+                        reason = next((x for x in ("authentication", "rate_limit", "compatibility", "network", "unknown") if x in diagnostic), "unavailable")
                         _health(state, username, int(time.time()), "failed", reason)
                         print("X_BRIDGE_FETCH_UNAVAILABLE creator="+username+" reason="+reason, flush=True)
                     else:

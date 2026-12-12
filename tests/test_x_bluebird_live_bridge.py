@@ -29,6 +29,48 @@ def post(username, sid, created_at, *, repost_of=None, reply=False, media=()):
 
 
 class BluebirdLiveBridgeTests(unittest.TestCase):
+    def test_upstream_asset_url_fix_is_narrow_and_idempotent(self):
+        import re
+        old = r"https://[\w.-]+/responsive-web/client-web/[\w./-]+\.js"
+        module = types.SimpleNamespace(RESPONSIVE_WEB_URL_RE=re.compile(old))
+        normal = "https://abs.twimg.com/responsive-web/client-web/main.abcdef12.js"
+        shared = "https://abs.twimg.com/responsive-web/client-web/shared~feature.0badca4a.js"
+        self.assertFalse(module.RESPONSIVE_WEB_URL_RE.fullmatch(shared))
+        self.assertTrue(producer._apply_upstream_asset_url_fix(module))
+        self.assertIsNotNone(module.RESPONSIVE_WEB_URL_RE.fullmatch(normal))
+        self.assertIsNotNone(module.RESPONSIVE_WEB_URL_RE.fullmatch(shared))
+        self.assertFalse(producer._apply_upstream_asset_url_fix(module))
+        unrelated = types.SimpleNamespace(RESPONSIVE_WEB_URL_RE=re.compile("unknown"))
+        self.assertFalse(producer._apply_upstream_asset_url_fix(unrelated))
+
+    def test_recovery_cursor_bounds_only_expired_history(self):
+        now=1794334000
+        def cursor(created_at,post_id):
+            return types.SimpleNamespace(created_at=created_at,post_id=post_id)
+        stored={"created_at":now-86400,"post_id":"123"}
+        bounded=producer._bounded_cursor(stored,now,cursor)
+        self.assertEqual(bounded.created_at,now-producer.EVENT_MAX_AGE-1)
+        self.assertEqual(bounded.post_id,"0")
+        self.assertEqual(stored,{"created_at":now-86400,"post_id":"123"})
+        recent={"created_at":now-60,"post_id":"456"}
+        self.assertEqual(producer._bounded_cursor(recent,now,cursor).post_id,"456")
+        boundary={"created_at":now-producer.EVENT_MAX_AGE,"post_id":"789"}
+        self.assertEqual(producer._bounded_cursor(boundary,now,cursor).post_id,"789")
+        self.assertIsNone(producer._bounded_cursor(None,now,cursor))
+        with self.assertRaises(KeyError):
+            producer._bounded_cursor({"created_at":now},now,cursor)
+
+    def test_runtime_exception_reason_preserved(self):
+        def fail(*args, **kwargs):
+            raise TimeoutError("request deadline")
+        runtime=types.SimpleNamespace(run=fail)
+        diagnostic=[]
+        producer._observe_runtime(runtime,diagnostic)
+        with self.assertRaises(TimeoutError):
+            runtime.run(lambda:None)
+        self.assertEqual(diagnostic,["network"])
+        self.assertEqual(producer._diagnostic_reason({"message":"XClIdParseError: Signing script not found"}),"compatibility")
+
     def test_response_diagnostics_exclude_payload_and_credentials(self):
         response=types.SimpleNamespace(status_code=401,
             headers={"content-type":"application/json","authorization":"DO_NOT_PRINT"},
