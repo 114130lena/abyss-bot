@@ -5,6 +5,9 @@ on:
 permissions:
   contents: read
   issues: read
+concurrency:
+  group: chzzk-bot-deploy
+  cancel-in-progress: false
 jobs:
   bridge:
     if: ${{ github.event.issue.title == '[abyss-activate] bluebird-x-bridge' && github.event.issue.user.login == github.repository_owner }}
@@ -50,10 +53,10 @@ jobs:
           fi
           IMAGE=ghcr.io/ethanc/bluebird:latest
           OLD_IMAGE=$(sudo docker inspect --format '{{.Image}}' abyss-bluebird-x-bridge)
-          sudo docker image tag "$OLD_IMAGE" abyss-bluebird:rollback-before-0211
-          echo X_BRIDGE_IMAGE_PULL
-          sudo docker pull "$IMAGE"
-          CANDIDATE=$(sudo docker image inspect --format '{{.Id}}' "$IMAGE")
+          sudo docker image tag "$OLD_IMAGE" abyss-bluebird:rollback-before-live-recovery
+          # Use the already installed and validated 0.21.1 image for script recovery.
+          # Do not introduce another unverified image or reset persistent rate locks.
+          CANDIDATE="$OLD_IMAGE"
           echo X_BRIDGE_IMAGE_CANDIDATE "$CANDIDATE"
           # Validate the image offline before replacing the running collector.
           sudo docker run --rm --network none --memory 320m --cpus 0.5 --entrypoint python "$CANDIDATE" -c 'from importlib.metadata import version; import re; from core.twscraper import Twscraper,TwscraperRuntime,validate_cookies; from core.service import ServiceCircuitBreaker; from core.state import XCursor; v=version("twscrape"); print("X_BRIDGE_CANDIDATE_TWSCRAPE",v); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) and tuple(map(int,v.split("."))) >= (0,21,1), "Twscrape fix unavailable"'
@@ -84,7 +87,7 @@ jobs:
             "$CANDIDATE" \
             /probe/bluebird_live_collector.py --interval 90
           echo X_BRIDGE_WAIT_FIRST_BASELINE
-          for attempt in $(seq 1 42); do
+          for attempt in $(seq 1 60); do
             if python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); h=p.get("health",{}); assert all(h.get(k,{}).get("checked_at",0)>=int(sys.argv[2])-2 for k in ("hanayohiyori","sakihanehuya"))' "$BASE/data/bluebird_bridge_events.json" "$STARTED" 2>/dev/null; then break; fi
             sleep 5
           done
@@ -107,7 +110,7 @@ jobs:
               print("X_NETWORK_PUBLIC_HTTP unavailable",type(exc).__name__)
           NET
           echo X_BRIDGE_SAFE_DIAGNOSTICS
-          sudo docker logs --tail 60 abyss-bluebird-x-bridge 2>&1 | grep -E '^X_(BRIDGE_(STARTED|FETCH|SNAPSHOT|DISABLED|CHECKPOINT)|HTTP_(RESPONSE|OBSERVER)|LIBRARY_VERSION|ADAPTER_EXCEPTION)' || true
+          sudo docker logs --tail 180 abyss-bluebird-x-bridge 2>&1 | grep -E '^X_(BRIDGE_(STARTED|FETCH|SNAPSHOT|DISABLED|CHECKPOINT|CURSOR)|HTTP_(RESPONSE|OBSERVER)|LIBRARY_(VERSION|ASSET_URL_FIX)|ADAPTER_EXCEPTION|RUNTIME_FETCH_EXCEPTION)' || true
           echo X_BRIDGE_INITIAL_SNAPSHOT
           python3 - "$STARTED" <<'PY'
           import json, time, sys
@@ -131,7 +134,7 @@ jobs:
               raise SystemExit('X_BRIDGE_NO_FRESH_CANDIDATE_RESULT')
           for account in ('hanayohiyori','sakihanehuya'):
               item=health.get(account,{})
-              print('X_BRIDGE_ACCOUNT_HEALTH',account,item.get('status','unknown'),item.get('reason'))
+              print('X_BRIDGE_ACCOUNT_HEALTH',account,item.get('status','unknown'),item.get('reason'),'last_success',item.get('last_success'))
           if not all(health.get(account,{}).get('status')=='normal' for account in ('hanayohiyori','sakihanehuya')):
               raise SystemExit('X_BRIDGE_SOURCE_NOT_RECOVERED')
           print('X_BRIDGE_BASELINE_READY true')
