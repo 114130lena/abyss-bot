@@ -7,6 +7,10 @@ from datetime import datetime, timezone
 
 
 def check_fanart():
+    from resource_guard import defer_optional
+    if defer_optional():
+        logging.info("FANART_DISCOVERY_DEFERRED_RESOURCE_PRESSURE")
+        return
     started = time.monotonic()
     from fanart_fx_rss import run as fetch_profile_feeds
     results = fetch_profile_feeds()
