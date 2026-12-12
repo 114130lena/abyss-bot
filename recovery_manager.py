@@ -57,14 +57,15 @@ def public_status(root=ROOT):
         checked=rows[name]["checked_at"]
         if checked is None or not 0<=now-checked<=STALE_SECONDS[name]: rows[name]["status"]="unverified"
     disk=shutil.disk_usage(root)
-    from resource_guard import memory_pressure
+    from resource_guard import memory_pressure, public_resource_state
     mem=memory_pressure()
+    resource=public_resource_state(root)
     try:
         worker_report=json.loads((root/"worker-health.json").read_text())
         if not isinstance(worker_report,dict) or not isinstance(worker_report.get("workers"),dict) or not 0<=now-int(worker_report["checked_at"])<=3600: worker_report={}
     except (OSError,ValueError,KeyError,TypeError): worker_report={}
     workers={name:{"status":row.get("status"),"age_seconds":row.get("age_seconds")} for name,row in worker_report.get("workers",{}).items() if name in WATCHED and isinstance(row,dict) and row.get("status") in ("responsive","stalled") and type(row.get("age_seconds")) is int}
-    return {"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+    return {"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
 def backup_databases(root=ROOT):
     """Keep two verified generations; never delete source DBs or artwork."""
     root=Path(root)
@@ -220,7 +221,7 @@ def stage_verified_restore(name,root=ROOT):
 
 # A policy decision is evidence-based, not proof that a recovery ran.
 # Fixed identifiers/actions only: no raw errors, commands, secrets or dynamic code.
-INCIDENT_LABELS={"cafe":"네이버 카페","x_hanayo":"히요리 X 알림","x_huya":"후야 X 알림","archive":"방송 다시보기","hub":"정보 패널","backup":"DB 백업","chzzk":"치지직","youtube":"유튜브","bridge":"Bluebird 원본 수집","disk":"저장 공간","memory":"메모리"}
+INCIDENT_LABELS={"cafe":"네이버 카페","x_hanayo":"히요리 X 알림","x_huya":"후야 X 알림","archive":"방송 다시보기","hub":"정보 패널","backup":"DB 백업","chzzk":"치지직","youtube":"유튜브","bridge":"Bluebird 원본 수집","disk":"저장 공간","memory":"메모리","cpu":"CPU","inode":"디스크 파일 수용량"}
 INCIDENT_ACTIONS={
     "authentication":("인증 오류","로그인 상태 확인 및 필요시 관리자 인증 갱신","review"),
     "permission":("권한 오류","기존 권한 확인 및 관리자 수정","review"),
@@ -285,6 +286,16 @@ def incident_plan(report, previous=None, now=None):
         if type(value) in (float,int) and 0<=value<=100:
             if value>=limit: add(key,"resource","사용률 "+str(round(value,1))+"%",True)
             else: result["verified_normal"].append(key)
+    resource=report.get("resource_control") or {}
+    if resource.get("state") in ("normal","warning","limited","critical"):
+        sample=resource.get("sample") or {}
+        for key,limit in (("cpu",70),("inode",80)):
+            value=sample.get(key)
+            if type(value) in (int,float) and 0<=value<=100:
+                if key in resource.get("reasons",[]) and resource["state"] in ("limited","critical"):
+                    add(key,"resource","사용률 "+str(value)+"% · 선택 작업 보호 모드",True,3)
+                elif value<limit and resource["state"]=="normal":
+                    result["verified_normal"].append(key)
     result["incidents"].sort(key=lambda x:(not x["confirmed"],not x["persistent"],x["key"]))
     return result
 
@@ -294,3 +305,24 @@ def backup_retry_delay(root=ROOT):
         return 900 if shutil.disk_usage(root).free>=1024**3 else None
     except OSError:
         return None
+
+def incident_history(plan,previous=None,now=None):
+    """Record observed transitions only; unknown cannot close an incident."""
+    now=int(time.time() if now is None else now)
+    previous=previous or {}
+    states=dict(previous.get("active",{}))
+    events=[x for x in previous.get("events",[]) if isinstance(x,dict)
+            and type(x.get("at")) is int and 0<=now-x["at"]<=7*86400][-300:]
+    stamp=plan.get("checked_at")
+    if type(stamp) is int and -60<=now-stamp<=2700:
+        for row in plan.get("incidents",[]):
+            if not row.get("confirmed"): continue
+            key=row["key"]; old=states.get(key)
+            if not old or old.get("reason")!=row["reason"]:
+                events.append({"at":stamp,"key":key,"kind":"detected" if not old else "changed","reason":row["reason"]})
+                states[key]={"since":old["since"] if old else stamp,"reason":row["reason"]}
+        for key in plan.get("verified_normal",[]):
+            if key in states:
+                old=states.pop(key)
+                events.append({"at":stamp,"key":key,"kind":"recovered","duration":max(0,stamp-old["since"])})
+    return {"active":states,"events":events[-300:]}
