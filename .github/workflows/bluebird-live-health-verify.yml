@@ -59,9 +59,9 @@ jobs:
                       else:
                           active,locks,error=row
                           error=str(error or '').lower()
-                          if re.search(r'could not authenticate|expired|missing authentication|unauthorized|\\b401\\b|\\(32\\)',error): reason='authentication'
-                          elif re.search(r'suspend|authorization: denied|\\(64\\)|\\(326\\)',error): reason='account_restricted'
-                          elif re.search(r'rate.limit|\\b429\\b|\\(88\\)',error): reason='rate_limit'
+                          if re.search(r'could not authenticate|expired|missing authentication|unauthorized|\b401\b|\(32\)',error): reason='authentication'
+                          elif re.search(r'suspend|authorization: denied|\(64\)|\(326\)',error): reason='account_restricted'
+                          elif re.search(r'rate.limit|\b429\b|\(88\)',error): reason='rate_limit'
                           elif error: reason='other'
                           else: reason='none'
                           pending=[]
