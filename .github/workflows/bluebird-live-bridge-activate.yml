@@ -48,7 +48,16 @@ jobs:
             echo X_BRIDGE_NOT_ENOUGH_DISK
             exit 1
           fi
-          sudo docker image inspect ghcr.io/ethanc/bluebird:latest >/dev/null
+          IMAGE=ghcr.io/ethanc/bluebird:latest
+          OLD_IMAGE=$(sudo docker inspect --format '{{.Image}}' abyss-bluebird-x-bridge)
+          sudo docker image tag "$OLD_IMAGE" abyss-bluebird:rollback-before-0211
+          echo X_BRIDGE_IMAGE_PULL
+          sudo docker pull "$IMAGE"
+          CANDIDATE=$(sudo docker image inspect --format '{{.Id}}' "$IMAGE")
+          echo X_BRIDGE_IMAGE_CANDIDATE "$CANDIDATE"
+          # Validate the image offline before replacing the running collector.
+          sudo docker run --rm --network none --memory 320m --cpus 0.5 --entrypoint python "$CANDIDATE" -c 'from importlib.metadata import version; import re; from core.twscraper import Twscraper,TwscraperRuntime,validate_cookies; from core.service import ServiceCircuitBreaker; from core.state import XCursor; v=version("twscrape"); print("X_BRIDGE_CANDIDATE_TWSCRAPE",v); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) and tuple(map(int,v.split("."))) >= (0,21,1), "Twscrape fix unavailable"'
+          echo X_BRIDGE_IMAGE_READY
           mkdir -p "$BASE/private" "$BASE/data" "$BASE/scripts"
           chmod 700 "$BASE/private" "$BASE/data"
           install -m 0644 /tmp/abyss-bluebird-live-collector.py "$BASE/scripts/bluebird_live_collector.py"
@@ -57,6 +66,7 @@ jobs:
             echo X_BRIDGE_REPLACE_ONLY_SIDE_CONTAINER
             sudo docker rm -f abyss-bluebird-x-bridge
           fi
+          STARTED=$(date +%s)
           echo X_BRIDGE_START
           sudo docker run -d \
             --name abyss-bluebird-x-bridge \
@@ -71,10 +81,9 @@ jobs:
             -e PYTHONPATH=/bluebird -e PYTHONDONTWRITEBYTECODE=1 -e TWS_TELEMETRY=0 \
             --log-opt max-size=1m --log-opt max-file=2 \
             --entrypoint python \
-            ghcr.io/ethanc/bluebird:latest \
+            "$CANDIDATE" \
             /probe/bluebird_live_collector.py --interval 90
           echo X_BRIDGE_WAIT_FIRST_BASELINE
-          STARTED=$(date +%s)
           for attempt in $(seq 1 42); do
             if python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); h=p.get("health",{}); assert all(h.get(k,{}).get("checked_at",0)>=int(sys.argv[2])-2 for k in ("hanayohiyori","sakihanehuya"))' "$BASE/data/bluebird_bridge_events.json" "$STARTED" 2>/dev/null; then break; fi
             sleep 5
@@ -100,8 +109,8 @@ jobs:
           echo X_BRIDGE_SAFE_DIAGNOSTICS
           sudo docker logs --tail 60 abyss-bluebird-x-bridge 2>&1 | grep -E '^X_(BRIDGE_(STARTED|FETCH|SNAPSHOT|DISABLED|CHECKPOINT)|HTTP_(RESPONSE|OBSERVER)|LIBRARY_VERSION|ADAPTER_EXCEPTION)' || true
           echo X_BRIDGE_INITIAL_SNAPSHOT
-          python3 - <<'PY'
-          import json, time
+          python3 - "$STARTED" <<'PY'
+          import json, time, sys
           from pathlib import Path
           base=Path('/home/ubuntu/bluebird-shadow')
           snapshot=base/'data/bluebird_bridge_events.json'
@@ -118,6 +127,8 @@ jobs:
               print('X_BRIDGE_ACCOUNT_BASELINE',account,'seen_ids',len(meta['seen']),
                     'new_events',len(value['users'][account]),'has_cursor',bool(meta.get('cursor')))
           health=value.get('health',{})
+          if not all(health.get(k,{}).get('checked_at',0)>=int(sys.argv[1]) for k in ('hanayohiyori','sakihanehuya')):
+              raise SystemExit('X_BRIDGE_NO_FRESH_CANDIDATE_RESULT')
           for account in ('hanayohiyori','sakihanehuya'):
               item=health.get(account,{})
               print('X_BRIDGE_ACCOUNT_HEALTH',account,item.get('status','unknown'),item.get('reason'))
