@@ -31,6 +31,140 @@ jobs:
           cat /home/ubuntu/chzzk-bot/.deployed_revision || true
           echo X_BRIDGE_CONTAINER_STATUS
           sudo docker inspect --format 'running={{.State.Running}} oom={{.State.OOMKilled}} restart={{.RestartCount}}' abyss-bluebird-x-bridge
+          echo X_RUNTIME_INSTALLED
+          sudo docker inspect --format 'X_IMAGE id={{.Image}}' abyss-bluebird-x-bridge
+          image=$(sudo docker inspect --format '{{.Image}}' abyss-bluebird-x-bridge)
+          sudo docker image inspect --format 'X_IMAGE_CREATED {{.Created}}' "$image"
+          sudo docker exec -i abyss-bluebird-x-bridge python - <<'RUNTIME' || true
+          import hashlib,sys,inspect,importlib.metadata,os
+          from pathlib import Path
+          from loguru import logger
+          logger.remove()
+          print('X_RUNTIME_PYTHON',sys.version.split()[0],flush=True)
+          for package in ('twscrape','httpx','curl_cffi','loguru'):
+              try: print('X_RUNTIME_PACKAGE',package,importlib.metadata.version(package),flush=True)
+              except importlib.metadata.PackageNotFoundError: print('X_RUNTIME_PACKAGE',package,'missing',flush=True)
+          path=Path('/probe/bluebird_live_collector.py')
+          raw=path.read_bytes()
+          print('X_RUNTIME_SCRIPT_GIT_BLOB',hashlib.sha1(('blob '+str(len(raw))+'\0').encode()+raw).hexdigest(),flush=True)
+          print('X_RUNTIME_OBSERVER_PRESENT',b'_observe_requests(adapter)' in raw,flush=True)
+          try:
+              import core.twscraper as m
+              print('X_RUNTIME_ADAPTER_SHA256',hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest(),flush=True)
+              for name in ('Twscraper','TwscraperRuntime','_TwscraperQueueClient','QueueClient'):
+                  cls=getattr(m,name,None)
+                  print('X_RUNTIME_SYMBOL',name,cls is not None,flush=True)
+              print('X_RUNTIME_FETCH_IMPL',hasattr(m.Twscraper,'_fetch_user'),flush=True)
+          except Exception as exc:
+              print('X_RUNTIME_IMPORT_ERROR',type(exc).__name__,flush=True)
+          RUNTIME
+          echo X_RUNTIME_SINGLE_AUTH_CHECK
+          # One existing shadow session request only, never clear locks or change the live DB.
+          # Do not run it if the server is low on memory or either pool is cooling down.
+          if [ "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -ge 180000 ]; then
+            timeout 80 sudo docker exec -i abyss-bluebird-x-bridge python - <<'DIRECT' || true
+          import os,sqlite3,json,time,datetime,functools,inspect
+          from pathlib import Path
+          from loguru import logger
+          logger.remove()
+          os.environ['TWS_TELEMETRY']='0'
+          base=Path('/private')
+          shadow=base/'twscraper.db'
+          def check_pool(path):
+              with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=3) as db:
+                  row=db.execute('SELECT active,locks FROM accounts WHERE username=?',('bluebird',)).fetchone()
+              if not row or not row[0]: return False
+              for v in json.loads(row[1] or '{}').values():
+                  dt=datetime.datetime.fromisoformat(v.replace('Z','+00:00'))
+                  if dt.tzinfo is None: dt=dt.replace(tzinfo=datetime.timezone.utc)
+                  if dt.timestamp()>time.time(): return False
+              return True
+          def classify(value):
+              text=str(value).lower()
+              if any(x in text for x in ('429','rate limit','cooldown','locked until')): return 'rate_limit'
+              if any(x in text for x in ('401','could not authenticate','expired','unauthorized','inactive')): return 'authentication'
+              if any(x in text for x in ('403','forbidden')): return 'forbidden'
+              if any(x in text for x in ('404','not found')): return 'not_found'
+              if any(x in text for x in ('could not be parsed','parse','malformed','json','schema','keyerror','validationerror')): return 'parse'
+              if any(x in text for x in ('timeout','connect','network','ssl','dns')): return 'network'
+              if any(x in text for x in ('no response','unavailable')): return 'no_response'
+              return 'other'
+          def error_info(exc):
+              seen=set()
+              while exc is not None and id(exc) not in seen and len(seen)<5:
+                  seen.add(id(exc))
+                  print('X_DIRECT_EXCEPTION',type(exc).__name__,classify(type(exc).__name__+' '+str(exc)),flush=True)
+                  exc=getattr(exc,'__cause__',None) or getattr(exc,'__context__',None)
+          def safe_log(message):
+              rec=message.record
+              exc=getattr(rec.get('exception'),'value',None)
+              if exc is not None: error_info(exc)
+              category=classify(rec.get('message',''))
+              if category!='other': print('X_DIRECT_LOG_CATEGORY',category,flush=True)
+          logger.add(safe_log,level='DEBUG',backtrace=False,diagnose=False,catch=True)
+          def report(response):
+              status=getattr(response,'status_code',None)
+              if type(status) is not int: return
+              kind=str(getattr(response,'headers',{}).get('content-type','')).lower()
+              kind='json' if 'json' in kind else 'html' if 'html' in kind else 'other'
+              codes=[]; data=None
+              if kind=='json':
+                  try:
+                      b=response.json()
+                      if isinstance(b,dict):
+                          data=isinstance(b.get('data'),dict)
+                          codes=[x['code'] for x in (b.get('errors') or [])[:5] if isinstance(x,dict) and type(x.get('code')) is int]
+                  except Exception: kind='invalid_json'
+              print('X_DIRECT_HTTP',status,kind,'data',data,'codes',codes,flush=True)
+          def observe(cls,method):
+              original=getattr(cls,method,None)
+              if original is None or not inspect.iscoroutinefunction(original): return
+              @functools.wraps(original)
+              async def wrapped(self,*args,**kwargs):
+                  try:
+                      result=await original(self,*args,**kwargs)
+                      report(result)
+                      return result
+                  except Exception as exc:
+                      error_info(exc)
+                      raise
+              setattr(cls,method,wrapped)
+          try:
+              if not check_pool(base/'twscraper_live.db') or not check_pool(shadow):
+                  print('X_DIRECT_SKIPPED account_inactive_or_locked',flush=True)
+                  raise SystemExit(0)
+              import core.twscraper as m
+              from core.service import ServiceCircuitBreaker
+              try:
+                  import httpx
+                  observe(httpx.AsyncClient,'send')
+              except ImportError: pass
+              try:
+                  from curl_cffi.requests import AsyncSession
+                  observe(AsyncSession,'request')
+              except ImportError: pass
+              runtime=m.TwscraperRuntime(shadow)
+              try:
+                  runtime.start((base/'x.cookies').read_text().strip())
+                  original=runtime.run
+                  def observed_run(*args,**kwargs):
+                      try: return original(*args,**kwargs)
+                      except Exception as exc:
+                          error_info(exc)
+                          raise
+                  runtime.run=observed_run
+                  source=m.Twscraper(ServiceCircuitBreaker('AbyssDiagnostic',3,1800,10),runtime)
+                  source.retries=0
+                  source.retry_delay=0
+                  result=source.fetch_user('HanayoHiyori',None)
+                  print('X_DIRECT_RESULT',result is not None,'posts',len(result.posts) if result is not None else -1,flush=True)
+              finally: runtime.close()
+          except Exception as exc:
+              error_info(exc)
+          DIRECT
+          else
+            echo X_DIRECT_SKIPPED low_memory
+          fi
           cd /home/ubuntu/chzzk-bot
           if [ -x .venv/bin/python ]; then BOT_PY=.venv/bin/python
           else BOT_PY=.venv-test/bin/python; fi
