@@ -31,7 +31,7 @@ def observe(name,ok,root=ROOT,now=None,reason=None):
             row={"status":"normal" if ok else "retrying","failures":0 if ok else min(100000,int(old.get("failures",0))+1),"checked_at":now,"last_success":now if ok else old.get("last_success"),"recovered":int(old.get("recovered",0))+int(ok and old.get("status")=="retrying")}
             if ok and old.get("status")=="retrying": row["last_recovered"]=now
             elif old.get("last_recovered"): row["last_recovered"]=old["last_recovered"]
-            if reason in ("authentication","permission","rate_limit","upstream","network","unknown"): row["reason"]=reason
+            if reason in ("authentication","permission","rate_limit","upstream","network","unknown","backup_retry"): row["reason"]=reason
             state[name]=row
             root.mkdir(parents=True,exist_ok=True)
             fd,tmp=tempfile.mkstemp(dir=root,prefix=".recovery-")
@@ -53,7 +53,7 @@ def public_status(root=ROOT):
         if not isinstance(raw,dict): raw={}
         rows[name]={k:raw.get(k) if type(raw.get(k)) is int else None for k in ("failures","checked_at","last_success","recovered","last_recovered")}
         rows[name]["status"]=raw.get("status") if raw.get("status") in ("normal","retrying") else "unverified"
-        rows[name]["reason"]=raw.get("reason") if raw.get("reason") in ("authentication","permission","rate_limit","upstream","network","unknown") else None
+        rows[name]["reason"]=raw.get("reason") if raw.get("reason") in ("authentication","permission","rate_limit","upstream","network","unknown","backup_retry") else None
         checked=rows[name]["checked_at"]
         if checked is None or not 0<=now-checked<=STALE_SECONDS[name]: rows[name]["status"]="unverified"
     disk=shutil.disk_usage(root)
@@ -66,6 +66,14 @@ def public_status(root=ROOT):
     except (OSError,ValueError,KeyError,TypeError): worker_report={}
     workers={name:{"status":row.get("status"),"age_seconds":row.get("age_seconds")} for name,row in worker_report.get("workers",{}).items() if name in WATCHED and isinstance(row,dict) and row.get("status") in ("responsive","stalled") and type(row.get("age_seconds")) is int}
     return {"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+def _valid_backup(path):
+    if not path.is_file() or path.is_symlink(): return False
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
+            return db.execute("PRAGMA quick_check").fetchone()==("ok",)
+    except (OSError,sqlite3.Error):
+        return False
+
 def backup_databases(root=ROOT):
     """Keep two verified generations; never delete source DBs or artwork."""
     root=Path(root)
@@ -86,8 +94,23 @@ def backup_databases(root=ROOT):
                 if dst.execute("PRAGMA quick_check").fetchone()!=("ok",): raise ValueError("backup integrity")
             current=dest/(source.name+".latest")
             previous=dest/(source.name+".previous")
-            if current.is_file(): os.replace(current,previous)
+            # Never displace the last verified previous generation with a
+            # damaged latest file. Keep latest in place until the new copy is ready.
+            with open(tmp,"rb") as verified:
+                os.fsync(verified.fileno())
+            if _valid_backup(current):
+                fd,link=tempfile.mkstemp(dir=dest,prefix=".previous-")
+                os.close(fd)
+                os.unlink(link)
+                try:
+                    os.link(current,link,follow_symlinks=False)
+                    os.replace(link,previous)
+                finally:
+                    if os.path.exists(link): os.unlink(link)
             os.replace(tmp,current)
+            dirfd=os.open(dest,os.O_RDONLY|os.O_DIRECTORY)
+            try: os.fsync(dirfd)
+            finally: os.close(dirfd)
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
     return True
@@ -98,7 +121,7 @@ def run_backup_loop():
         except Exception:
             logging.warning("RECOVERY_BACKUP_FAILED")
             ok=False
-        observe("backup",ok,reason=None if ok else "unknown")
+        observe("backup",ok,reason=None if ok else "backup_retry")
         return ok
     while True:
         if not attempt():
@@ -230,6 +253,7 @@ INCIDENT_ACTIONS={
     "network":("연결 오류","기존 제한 재시도, DNS·HTTPS 연결 점검","automatic"),
     "unknown":("원인 미확인","실제 요청의 HTTP 상태, 예외 및 응답 형식 확인","diagnose"),
     "unavailable":("원본 수집 실패","라이브러리 버전, 실제 HTTP 응답 및 수집 예외 점검","diagnose"),
+    "compatibility":("라이브러리 또는 응답 호환성 오류","실제 설치 버전 및 공식 수정 내역 확인; 격리 검증 전 자동 업데이트 금지","diagnose"),
     "stale":("집계 갱신 지연","최근 실행 기록과 작업 상태 확인; 정상으로 간주하지 않음","diagnose"),
     "resource":("자원 부족","선택적 작업 제한 여부 및 여유 공간 확인, 원본 자동 삭제 금지","review"),
     "resource_protect":("자원 보호 작동","선택 작업 제한, 안정 수치 3회 연속 확인 후 재개","automatic"),
@@ -335,3 +359,49 @@ def incident_history(plan,previous=None,now=None):
                 old=states.pop(key)
                 events.append({"at":stamp,"key":key,"kind":"recovered","duration":max(0,stamp-old["since"])})
     return {"active":states,"events":events[-300:]}
+
+# One observation per 15-minute UTC bucket; 30-day bounded history.
+# Counts are observation outcomes, never a claim of continuous uptime.
+RELIABILITY_KEYS=("bridge","cafe","x_hanayo","x_huya","archive","hub","backup","chzzk","youtube")
+def reliability_history(plan, previous=None, now=None):
+    now=int(time.time() if now is None else now)
+    previous=previous if isinstance(previous,dict) else {}
+    current=now//900
+    floor=current-30*96+1
+    days={}
+    for raw_day,row in (previous.get("days") or {}).items():
+        if not isinstance(row,dict) or not str(raw_day).isdigit(): continue
+        day=int(raw_day)
+        if floor//96<=day<=current//96:
+            days[str(day)]=row
+    last=previous.get("last_slot")
+    first=previous.get("first_slot")
+    stamp=plan.get("checked_at")
+    if type(stamp) is int and -60<=now-stamp<=2700:
+        slot=stamp//900
+        if slot<=current and (type(last) is not int or slot>last):
+            day=str(slot//96)
+            row=days.setdefault(day,{"slots":0,"counts":{}})
+            row["slots"]+=1
+            verified=set(plan.get("verified_normal",[]))
+            failed={i.get("key") for i in plan.get("incidents",[]) if i.get("confirmed")}
+            for key in RELIABILITY_KEYS:
+                counts=row["counts"].setdefault(key,{"normal":0,"failed":0,"unknown":0})
+                status="failed" if key in failed else "normal" if key in verified else "unknown"
+                counts[status]+=1
+            last=slot
+            if type(first) is not int: first=slot
+    result={"version":1,"first_slot":first,"last_slot":last,"days":days}
+    # Use seven UTC calendar days, from first actual observation if newer.
+    # Missing collection slots remain separate from observed unknown outcomes.
+    if type(first) is int and type(last) is int and last>=first:
+        start=max(first,(current//96-6)*96)
+        expected=max(0,current-start+1)
+        rows=[v for k,v in days.items() if int(k)>=current//96-6]
+        slots=sum(v["slots"] for v in rows)
+        summary={}
+        for key in RELIABILITY_KEYS:
+            summary[key]={status:sum(v["counts"].get(key,{}).get(status,0) for v in rows)
+                          for status in ("normal","failed","unknown")}
+        result["week"]={"expected":expected,"observed":slots,"missing":max(0,expected-slots),"services":summary}
+    return result
