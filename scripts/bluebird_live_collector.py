@@ -157,6 +157,8 @@ def _update(state, username, feed, now):
         key=lambda x: (x["created_at"], int(x["id"])),
     )[-MAX_EVENTS:]
     state["users"][key] = account
+    _health(state, username, now, "normal" if feed.complete else "partial",
+            None if feed.complete else "unavailable")
     return first, new_events
 
 
@@ -255,8 +257,6 @@ def main():
                         first, new_count = _update(state, username, feed, int(time.time()))
                         complete = bool(feed.complete)
                         all_healthy = all_healthy and complete
-                        _health(state, username, int(time.time()), "normal" if complete else "partial",
-                                None if complete else "unavailable")
                         _atomic_json(STATE_FILE, state)
                         print(
                             "X_BRIDGE_FETCH creator={} seconds={:.2f} posts={} new={} baseline={} complete={}".format(
