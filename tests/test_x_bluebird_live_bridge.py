@@ -29,6 +29,20 @@ def post(username, sid, created_at, *, repost_of=None, reply=False, media=()):
 
 
 class BluebirdLiveBridgeTests(unittest.TestCase):
+    def test_upstream_asset_url_fix_is_narrow_and_idempotent(self):
+        import re
+        old = r"https://[\w.-]+/responsive-web/client-web/[\w./-]+\.js"
+        module = types.SimpleNamespace(RESPONSIVE_WEB_URL_RE=re.compile(old))
+        normal = "https://abs.twimg.com/responsive-web/client-web/main.abcdef12.js"
+        shared = "https://abs.twimg.com/responsive-web/client-web/shared~feature.0badca4a.js"
+        self.assertFalse(module.RESPONSIVE_WEB_URL_RE.fullmatch(shared))
+        self.assertTrue(producer._apply_upstream_asset_url_fix(module))
+        self.assertIsNotNone(module.RESPONSIVE_WEB_URL_RE.fullmatch(normal))
+        self.assertIsNotNone(module.RESPONSIVE_WEB_URL_RE.fullmatch(shared))
+        self.assertFalse(producer._apply_upstream_asset_url_fix(module))
+        unrelated = types.SimpleNamespace(RESPONSIVE_WEB_URL_RE=re.compile("unknown"))
+        self.assertFalse(producer._apply_upstream_asset_url_fix(unrelated))
+
     def test_response_diagnostics_exclude_payload_and_credentials(self):
         response=types.SimpleNamespace(status_code=401,
             headers={"content-type":"application/json","authorization":"DO_NOT_PRINT"},
