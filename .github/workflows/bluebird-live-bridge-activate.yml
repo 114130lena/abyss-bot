@@ -81,6 +81,24 @@ jobs:
           done
           echo X_BRIDGE_STATUS
           sudo docker ps --filter name=abyss-bluebird-x-bridge --format '{{.Names}} {{.Status}} {{.Image}}'
+          echo X_BRIDGE_NETWORK_CHECK
+          sudo docker exec -i abyss-bluebird-x-bridge python - <<'NET' || true
+          import socket, urllib.request, urllib.error
+          try:
+              socket.getaddrinfo("x.com",443,type=socket.SOCK_STREAM)
+              print("X_NETWORK_DNS success")
+          except OSError as exc:
+              print("X_NETWORK_DNS failed",type(exc).__name__)
+          try:
+              with urllib.request.urlopen(urllib.request.Request("https://x.com/",method="HEAD"),timeout=8) as result:
+                  print("X_NETWORK_PUBLIC_HTTP",result.status)
+          except urllib.error.HTTPError as exc:
+              print("X_NETWORK_PUBLIC_HTTP",exc.code)
+          except Exception as exc:
+              print("X_NETWORK_PUBLIC_HTTP unavailable",type(exc).__name__)
+          NET
+          echo X_BRIDGE_SAFE_DIAGNOSTICS
+          sudo docker logs --tail 60 abyss-bluebird-x-bridge 2>&1 | grep -E '^X_(BRIDGE_(STARTED|FETCH|SNAPSHOT|DISABLED|CHECKPOINT)|HTTP_(RESPONSE|OBSERVER)|LIBRARY_VERSION|ADAPTER_EXCEPTION)' || true
           echo X_BRIDGE_INITIAL_SNAPSHOT
           python3 - <<'PY'
           import json, time
@@ -101,7 +119,8 @@ jobs:
                     'new_events',len(value['users'][account]),'has_cursor',bool(meta.get('cursor')))
           health=value.get('health',{})
           for account in ('hanayohiyori','sakihanehuya'):
-              print('X_BRIDGE_ACCOUNT_HEALTH',account,health.get(account,{}).get('status','unknown'))
+              item=health.get(account,{})
+              print('X_BRIDGE_ACCOUNT_HEALTH',account,item.get('status','unknown'),item.get('reason'))
           if not all(health.get(account,{}).get('status')=='normal' for account in ('hanayohiyori','sakihanehuya')):
               raise SystemExit('X_BRIDGE_SOURCE_NOT_RECOVERED')
           print('X_BRIDGE_BASELINE_READY true')

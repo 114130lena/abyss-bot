@@ -29,6 +29,15 @@ def post(username, sid, created_at, *, repost_of=None, reply=False, media=()):
 
 
 class BluebirdLiveBridgeTests(unittest.TestCase):
+    def test_response_diagnostics_exclude_payload_and_credentials(self):
+        response=types.SimpleNamespace(status_code=401,
+            headers={"content-type":"application/json","authorization":"DO_NOT_PRINT"},
+            json=lambda:{"data":None,"errors":[{"code":32,"message":"PRIVATE"}]})
+        info=producer._response_metadata(response)
+        self.assertEqual(info,{"status":401,"kind":"json","data":False,"errors":True,"codes":[32]})
+        self.assertNotIn("PRIVATE",str(info))
+        self.assertNotIn("DO_NOT_PRINT",str(info))
+
     def test_cli_parses_before_validating(self):
         import sys
         import contextlib
