@@ -206,6 +206,18 @@ def _diagnostic_reason(record):
     return None
 
 
+def _apply_upstream_asset_url_fix(module):
+    """Backport twscrape upstream #386 to the released 0.21.1 parser only."""
+    import re
+    pattern = getattr(module, "RESPONSIVE_WEB_URL_RE", None)
+    original = r"https://[\w.-]+/responsive-web/client-web/[\w./-]+\.js"
+    corrected = r"https://[\w.-]+/responsive-web/client-web/[\w./~-]+\.js"
+    if getattr(pattern, "pattern", None) != original:
+        return False
+    module.RESPONSIVE_WEB_URL_RE = re.compile(corrected, pattern.flags)
+    return True
+
+
 def _response_metadata(response):
     """Bounded diagnostics only: no URL, headers containing credentials, or body."""
     status = getattr(response, "status_code", None)
@@ -283,6 +295,11 @@ def main():
                 error = getattr(error, "__cause__", None)
             print("X_ADAPTER_EXCEPTION types="+",".join(chain)+" reason="+(reason or "unknown"), flush=True)
     logger.add(safe_sink, level="WARNING", backtrace=False, diagnose=False, catch=True)
+    # Upstream #386 landed after v0.21.1; apply its exact URL parser correction
+    # only if the installed release still contains the old pattern.
+    from twscrape import xclid
+    patched = _apply_upstream_asset_url_fix(xclid)
+    print("X_LIBRARY_ASSET_URL_FIX", "applied" if patched else "not_needed", flush=True)
     import core.twscraper as adapter
     from core.twscraper import Twscraper, TwscraperRuntime, validate_cookies
     _observe_requests(adapter)
