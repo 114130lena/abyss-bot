@@ -137,3 +137,26 @@ class ResourceControlTests(unittest.TestCase):
         hist=incident_history(p,hist,now=1100)
         self.assertEqual(hist["events"][-1]["duration"],100)
         self.assertNotIn("bridge",hist["active"])
+
+    def test_absolute_disk_pressure_not_closed_on_low_percentage(self):
+        from resource_guard import evaluate
+        from recovery_manager import incident_plan
+        now=100000
+        report={"checked_at":now,"disk_used_percent":40,"memory_percent":40,
+                "resource_control":evaluate(self.point(now,free=100))}
+        plan=incident_plan(report,now=now)
+        self.assertNotIn("disk",plan["verified_normal"])
+        item=next(i for i in plan["incidents"] if i["key"]=="disk")
+        self.assertEqual(item["reason"],"resource_protect")
+        self.assertTrue(item["persistent"])
+        report["resource_control"]={"state":"unverified"}
+        self.assertNotIn("disk",incident_plan(report,now=now)["verified_normal"])
+
+    def test_public_collection_python_blocks_compile(self):
+        from pathlib import Path
+        import re, textwrap
+        source=(Path(__file__).resolve().parents[1]/".github/workflows/archive-public.yml").read_text()
+        blocks=re.findall(r"<<'(PY|DIAG)'[^\n]*\n(.*?)\n          \1\s*\n",source,re.S)
+        self.assertGreaterEqual(len(blocks),3)
+        for label,body in blocks:
+            compile(textwrap.dedent(body),label,"exec")
