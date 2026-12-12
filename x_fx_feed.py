@@ -214,4 +214,10 @@ def fetch_bluebird_events(username, now=None):
             "repost": repost, "reply": False,
         })
     logging.info("X_BRIDGE_READ creator=%s events=%d", account, len(result))
+    health = payload.get("health")
+    account_health = health.get(account) if isinstance(health, dict) else None
+    # Keep valid buffered events for delivery, but an empty failed source is
+    # not a successful poll. Legacy snapshots remain readable during rollout.
+    if not result and isinstance(account_health, dict) and account_health.get("status") != "normal":
+        return None
     return sorted(result, key=lambda item: int(item["id"]))

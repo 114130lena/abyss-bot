@@ -160,6 +160,17 @@ def _update(state, username, feed, now):
     return first, new_events
 
 
+def _health(state, username, now, status, reason=None):
+    health = state.setdefault("health", {})
+    key = username.casefold()
+    previous = health.get(key, {})
+    health[key] = {
+        "checked_at": now, "status": status, "reason": reason,
+        "last_success": now if status == "normal" else previous.get("last_success"),
+        "failures": 0 if status == "normal" else int(previous.get("failures", 0)) + 1,
+    }
+
+
 def _snapshot(state, now):
     users = {}
     for username in USERS:
@@ -167,13 +178,18 @@ def _snapshot(state, now):
         if not item:
             return None
         users[username.casefold()] = list(item["events"])
-    return {"version": 1, "updated_at": now, "users": users}
+    return {"version": 1, "updated_at": now, "users": users,
+            "health": {key: state.get("health", {}).get(key, {"status": "unknown"})
+                       for key in users}}
 
 
 def main():
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=90)
+    parser.add_argument("--healthy-interval", type=int, default=60)
+    if not 60 <= args.healthy_interval <= 1800:
+        raise SystemExit("Safe healthy interval range: 60-1800s")
     args = parser.parse_args()
     if args.interval < 60 or args.interval > 1800:
         raise SystemExit("Safe interval range: 60-1800s")
@@ -215,6 +231,7 @@ def main():
         print("X_BRIDGE_STARTED accounts=2 interval={} discord=false paid_api=false".format(args.interval), flush=True)
         while not STOP:
             cycle_started = time.monotonic()
+            all_healthy = True
             for username in USERS:
                 if STOP:
                     break
@@ -231,18 +248,34 @@ def main():
                 try:
                     feed = source.fetch_user(username, cursor)
                     if feed is None:
+                        all_healthy = False
+                        _health(state, username, int(time.time()), "failed", "unavailable")
                         print("X_BRIDGE_FETCH_UNAVAILABLE creator="+username, flush=True)
-                        continue
-                    first, new_count = _update(state, username, feed, int(time.time()))
-                    _atomic_json(STATE_FILE, state)
-                    print(
-                        "X_BRIDGE_FETCH creator={} seconds={:.2f} posts={} new={} baseline={} complete={}".format(
-                            username, time.monotonic()-started, len(feed.posts), new_count, first, feed.complete
-                        ),
-                        flush=True,
-                    )
+                    else:
+                        first, new_count = _update(state, username, feed, int(time.time()))
+                        complete = bool(feed.complete)
+                        all_healthy = all_healthy and complete
+                        _health(state, username, int(time.time()), "normal" if complete else "partial",
+                                None if complete else "unavailable")
+                        _atomic_json(STATE_FILE, state)
+                        print(
+                            "X_BRIDGE_FETCH creator={} seconds={:.2f} posts={} new={} baseline={} complete={}".format(
+                                username, time.monotonic()-started, len(feed.posts), new_count, first, feed.complete
+                            ),
+                            flush=True,
+                        )
                 except Exception as exc:
+                    all_healthy = False
+                    _health(state, username, int(time.time()), "failed", "unavailable")
                     print("X_BRIDGE_FETCH_ERROR creator={} type={}".format(username, type(exc).__name__), flush=True)
+                # Publish each account as soon as possible; the other account's
+                # slow request must not hold successful events until cycle end.
+                output = _snapshot(state, int(time.time()))
+                if output is not None:
+                    try:
+                        _atomic_json(SNAPSHOT_FILE, output)
+                    except OSError as exc:
+                        print("X_BRIDGE_SNAPSHOT_ERROR type="+type(exc).__name__, flush=True)
             now = int(time.time())
             output = _snapshot(state, now)
             if output is not None:
@@ -253,7 +286,8 @@ def main():
                     ), flush=True)
                 except OSError as exc:
                     print("X_BRIDGE_SNAPSHOT_ERROR type="+type(exc).__name__, flush=True)
-            remaining = max(0, args.interval - (time.monotonic()-cycle_started))
+            interval = min(args.interval, args.healthy_interval) if all_healthy else args.interval
+            remaining = max(0, interval - (time.monotonic()-cycle_started))
             while not STOP and remaining > 0:
                 delay = min(1.0, remaining)
                 time.sleep(delay)
