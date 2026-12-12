@@ -91,12 +91,22 @@ def backup_databases(root=ROOT):
             if os.path.exists(tmp): os.unlink(tmp)
     return True
 def run_backup_loop():
-    while True:
-        try: observe("backup",backup_databases())
+    def attempt():
+        try:
+            ok=backup_databases()
         except Exception:
-            logging.exception("RECOVERY_BACKUP_FAILED")
-            observe("backup",False)
+            logging.warning("RECOVERY_BACKUP_FAILED")
+            ok=False
+        observe("backup",ok,reason=None if ok else "unknown")
+        return ok
+    while True:
+        if not attempt():
+            delay=backup_retry_delay()
+            if delay is not None:
+                time.sleep(delay)
+                attempt()
         time.sleep(21600)
+
 
 # In-process liveness: a completed callback is NOT proof of source success.
 # Keep this separate from the actual source results published above.
@@ -207,3 +217,80 @@ def stage_verified_restore(name,root=ROOT):
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
     return False
+
+# A policy decision is evidence-based, not proof that a recovery ran.
+# Fixed identifiers/actions only: no raw errors, commands, secrets or dynamic code.
+INCIDENT_LABELS={"cafe":"네이버 카페","x_hanayo":"히요리 X 알림","x_huya":"후야 X 알림","archive":"방송 다시보기","hub":"정보 패널","backup":"DB 백업","chzzk":"치지직","youtube":"유튜브","bridge":"Bluebird 원본 수집","disk":"저장 공간","memory":"메모리"}
+INCIDENT_ACTIONS={
+    "authentication":("인증 오류","로그인 상태 확인 및 필요시 관리자 인증 갱신","review"),
+    "permission":("권한 오류","기존 권한 확인 및 관리자 수정","review"),
+    "rate_limit":("호출 제한","서버가 지정한 제한 시간 준수, 기존 보조 경로 유지","automatic"),
+    "upstream":("원본 서버 오류","기존 제한 재시도 및 보조 경로 유지","automatic"),
+    "network":("연결 오류","기존 제한 재시도, DNS·HTTPS 연결 점검","automatic"),
+    "unknown":("원인 미확인","실제 요청의 HTTP 상태, 예외 및 응답 형식 확인","diagnose"),
+    "unavailable":("원본 수집 실패","라이브러리 버전, 실제 HTTP 응답 및 수집 예외 점검","diagnose"),
+    "stale":("집계 갱신 지연","최근 실행 기록과 작업 상태 확인; 정상으로 간주하지 않음","diagnose"),
+    "resource":("자원 부족","선택적 작업 제한, 원본 자동 삭제 금지","review"),
+    "backup_retry":("백업 실패","안전한 백업 재시도 1회; 원본 DB 변경 금지","automatic"),
+}
+def incident_plan(report, previous=None, now=None):
+    """Return only redacted, fixed-policy diagnoses; stale/missing is not failure."""
+    now=int(time.time() if now is None else now)
+    previous=previous if isinstance(previous,dict) else {}
+    report=report if isinstance(report,dict) else {}
+    stamp=report.get("checked_at")
+    fresh=type(stamp) is int and -60<=now-stamp<=2700
+    result={"version":1,"checked_at":stamp if fresh else None,"incidents":[],"verified_normal":[]}
+    if not fresh: return result
+    prior={x.get("key"):x for x in previous.get("incidents",[]) if isinstance(x,dict)}
+    def add(key,reason,evidence,confirmed=True,failures=1):
+        reason=reason if reason in INCIDENT_ACTIONS else "unknown"
+        cause,action,mode=INCIDENT_ACTIONS[reason]
+        old=prior.get(key,{})
+        prev_stamp=old.get("evidence_at")
+        consecutive=confirmed and old.get("confirmed") is True and type(prev_stamp) is int and 0<=stamp-prev_stamp<=2700
+        repeated=consecutive and stamp>prev_stamp
+        old_count=old.get("observations",1)
+        old_count=old_count if type(old_count) is int and 1<=old_count<=10000 else 1
+        count=min(10000,old_count+int(repeated)) if consecutive else 1
+        result["incidents"].append({"key":key,"label":INCIDENT_LABELS[key],"reason":reason,"cause":cause,"action":action,"mode":mode,"evidence":evidence,"confirmed":confirmed,"observations":count,"persistent":confirmed and (failures>=3 or count>=2),"evidence_at":stamp})
+    services=report.get("services") or {}
+    for key in ("cafe","x_hanayo","x_huya","archive","hub","backup","chzzk","youtube"):
+        v=services.get(key) or {}
+        checked=v.get("checked_at")
+        valid=type(checked) is int and 0<=now-checked<=STALE_SECONDS[key]
+        if valid and v.get("status")=="normal" and type(v.get("last_success")) is int and 0<=now-v["last_success"]<=STALE_SECONDS[key]:
+            result["verified_normal"].append(key)
+        elif valid and v.get("status")=="retrying":
+            count=v.get("failures")
+            count=count if type(count) is int and count>0 else 1
+            reason=v.get("reason") or ("backup_retry" if key=="backup" else "unknown")
+            add(key,reason,"실제 작업 연속 실패 "+str(count)+"회",True,count)
+        else:
+            add(key,"stale","최근 실제 성공 또는 실패 기록 부족",False)
+    b=report.get("bluebird_bridge") or {}
+    accounts=b.get("accounts") or {}
+    values=[accounts.get(k) or {} for k in ("hanayohiyori","sakihanehuya")]
+    if b.get("status")=="fresh" and all(v.get("status")=="normal" and type(v.get("last_success")) is int and 0<=now-v["last_success"]<=2400 for v in values):
+        result["verified_normal"].append("bridge")
+    elif b.get("status") in ("failed","degraded"):
+        failed=[v for v in values if v.get("status") in ("failed","partial")]
+        reasons={v.get("reason") for v in failed}
+        reason=next(iter(reasons)) if len(reasons)==1 else "unavailable"
+        add("bridge",reason or "unavailable","원본 계정 "+str(len(failed))+"개 수집 실패 또는 일부 수집",bool(failed))
+    elif b.get("status")!="disabled":
+        add("bridge","stale","원본 수집 성공 여부 미검증",False)
+    for key,field,limit in (("disk","disk_used_percent",80),("memory","memory_percent",85)):
+        value=report.get(field)
+        if type(value) in (float,int) and 0<=value<=100:
+            if value>=limit: add(key,"resource","사용률 "+str(round(value,1))+"%",True)
+            else: result["verified_normal"].append(key)
+    result["incidents"].sort(key=lambda x:(not x["confirmed"],not x["persistent"],x["key"]))
+    return result
+
+def backup_retry_delay(root=ROOT):
+    """One bounded retry after a failed backup; never retry under low disk pressure."""
+    try:
+        return 900 if shutil.disk_usage(root).free>=1024**3 else None
+    except OSError:
+        return None
