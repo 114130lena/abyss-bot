@@ -10,6 +10,7 @@ on:
 permissions:
   contents: write
   actions: read
+  issues: write
 concurrency:
   group: archive-public-stats
   cancel-in-progress: false
@@ -58,7 +59,10 @@ jobs:
           from recovery_manager import public_status
           report=public_status()
           def docker(*args):
-              return subprocess.check_output(["docker",*args],stderr=subprocess.DEVNULL,text=True,timeout=5).strip()
+              try:
+                  return subprocess.check_output(["docker",*args],stderr=subprocess.DEVNULL,text=True,timeout=5).strip()
+              except subprocess.CalledProcessError:
+                  return subprocess.check_output(["sudo","-n","docker",*args],stderr=subprocess.DEVNULL,text=True,timeout=5).strip()
           container={"status":"unverified","checked_at":int(time.time())}
           try:
               ids=set(docker("ps","-aq","--filter","name=^/abyss-bluebird-x-bridge$").split())
@@ -126,7 +130,19 @@ jobs:
           PY
           REMOTE
           then
-            python -m json.tool /tmp/recovery-summary.json > recovery-summary.json.tmp && mv recovery-summary.json.tmp recovery-summary.json
+            PYTHONPATH=source python - <<'DIAG'
+          import json
+          from pathlib import Path
+          from recovery_manager import incident_plan
+          target=Path("recovery-summary.json")
+          try: previous=json.loads(target.read_text()).get("diagnosis",{})
+          except (OSError,ValueError,AttributeError): previous={}
+          data=json.loads(Path("/tmp/recovery-summary.json").read_text())
+          data["diagnosis"]=incident_plan(data,previous)
+          tmp=target.with_suffix(".json.tmp")
+          tmp.write_text(json.dumps(data,ensure_ascii=False)+"\n")
+          tmp.replace(target)
+          DIAG
           fi
           python - <<'PY'
           import json
@@ -202,6 +218,33 @@ jobs:
               }catch(e){core.warning('Workflow lookup unavailable: '+w.id);}
             }
             fs.writeFileSync('workflow-latest.json',JSON.stringify({checked_at:Math.floor(Date.now()/1000),runs:rows}));
+      - name: Consolidate persistent source incidents
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs=require('fs');
+            if(!fs.existsSync('recovery-summary.json')) return;
+            const report=JSON.parse(fs.readFileSync('recovery-summary.json','utf8'));
+            const d=report.diagnosis, now=Math.floor(Date.now()/1000);
+            if(!d||!Number.isInteger(d.checked_at)||now-d.checked_at>2700||now-d.checked_at< -60) return;
+            const {owner,repo}=context.repo;
+            const title='[자동 운영] 서비스 장애 통합 추적';
+            const marker='<!-- abyss-incident-engine:v1 -->';
+            const issues=await github.paginate(github.rest.issues.listForRepo,{owner,repo,state:'open',creator:'github-actions[bot]',per_page:100});
+            const existing=issues.find(i=>!i.pull_request&&i.title===title&&i.body?.includes(marker));
+            const allowed=new Set(['cafe','x_hanayo','x_huya','archive','hub','backup','chzzk','youtube','disk','memory']);
+            const rows=d.incidents.filter(i=>allowed.has(i.key)&&i.confirmed&&i.persistent);
+            let prior=[];
+            if(existing){try{prior=JSON.parse(existing.body.match(/<!-- keys:(.*?) -->/)?.[1]||'[]').filter(k=>allowed.has(k));}catch{ return; }}
+            const keys=[...new Set([...prior.filter(k=>!d.verified_normal.includes(k)),...rows.map(i=>i.key)])].sort();
+            if(!keys.length){
+              if(existing) await github.rest.issues.update({owner,repo,issue_number:existing.number,state:'closed',state_reason:'completed'});
+              return;
+            }
+            const lines=keys.map(k=>{const row=d.incidents.find(i=>i.key===k);return row?' - '+row.label+' · '+row.cause+' · '+row.action:' - '+k+' · 성공 재검증 필요';});
+            const body=marker+'\n<!-- keys:'+JSON.stringify(keys)+' -->\n실제 실패가 반복된 서비스만 추적합니다. 확인되지 않은 상태는 정상으로 처리하지 않습니다.\n\n'+lines.join('\n')+'\n\nBluebird 원본은 기존 자동 감시 이슈에서 별도 추적합니다.';
+            if(existing){if(existing.body!==body) await github.rest.issues.update({owner,repo,issue_number:existing.number,body});}
+            else await github.rest.issues.create({owner,repo,title,body});
       - name: Publish aggregate
         run: |
           git config user.name 'github-actions[bot]'
