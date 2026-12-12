@@ -74,8 +74,9 @@ jobs:
             ghcr.io/ethanc/bluebird:latest \
             /probe/bluebird_live_collector.py --interval 90
           echo X_BRIDGE_WAIT_FIRST_BASELINE
+          STARTED=$(date +%s)
           for attempt in $(seq 1 42); do
-            if [ -s "$BASE/data/bluebird_bridge_events.json" ]; then break; fi
+            if python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); h=p.get("health",{}); assert all(h.get(k,{}).get("checked_at",0)>=int(sys.argv[2])-2 for k in ("hanayohiyori","sakihanehuya"))' "$BASE/data/bluebird_bridge_events.json" "$STARTED" 2>/dev/null; then break; fi
             sleep 5
           done
           echo X_BRIDGE_STATUS
@@ -98,6 +99,11 @@ jobs:
               meta=state['users'][account]
               print('X_BRIDGE_ACCOUNT_BASELINE',account,'seen_ids',len(meta['seen']),
                     'new_events',len(value['users'][account]),'has_cursor',bool(meta.get('cursor')))
+          health=value.get('health',{})
+          for account in ('hanayohiyori','sakihanehuya'):
+              print('X_BRIDGE_ACCOUNT_HEALTH',account,health.get(account,{}).get('status','unknown'))
+          if not all(health.get(account,{}).get('status')=='normal' for account in ('hanayohiyori','sakihanehuya')):
+              raise SystemExit('X_BRIDGE_SOURCE_NOT_RECOVERED')
           print('X_BRIDGE_BASELINE_READY true')
           PY
           echo X_BRIDGE_LOG_EVENTS_ONLY

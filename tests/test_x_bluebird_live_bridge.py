@@ -134,6 +134,25 @@ class BluebirdLiveBridgeTests(unittest.TestCase):
                 target.write_text(json.dumps(snap),encoding="utf-8")
                 self.assertEqual(x_fx_feed.fetch_bluebird_events("HanayoHiyori",now=now),[])
 
+    def test_failed_account_does_not_look_healthy(self):
+        import x_fx_feed
+        now=1794334000
+        state={"version":1,"users":{}}
+        for name in producer.USERS:
+            producer._update(state,name,types.SimpleNamespace(posts=[],complete=True),now)
+            producer._health(state,name,now,"normal")
+        producer._health(state,"HanayoHiyori",now+90,"failed","unavailable")
+        snap=producer._snapshot(state,now+90)
+        self.assertEqual(snap["health"]["hanayohiyori"]["last_success"],now)
+        self.assertEqual(snap["health"]["hanayohiyori"]["failures"],1)
+        self.assertEqual(snap["health"]["sakihanehuya"]["status"],"normal")
+        with tempfile.TemporaryDirectory() as folder:
+            target=Path(folder)/"bridge.json"
+            target.write_text(json.dumps(snap),encoding="utf-8")
+            with mock.patch.object(x_fx_feed,"BLUEBIRD_BRIDGE_PATH",target),mock.patch.dict(os.environ,{"X_BLUEBIRD_BRIDGE_ENABLED":"1"}):
+                self.assertIsNone(x_fx_feed.fetch_bluebird_events("HanayoHiyori",now=now+90))
+                self.assertEqual(x_fx_feed.fetch_bluebird_events("SakihaneHuya",now=now+90),[])
+
     def test_authenticated_media_avoids_public_lookup(self):
         from x_post_media import resolve_media
         with mock.patch("x_post_media.requests.get",side_effect=AssertionError("network blocked")):

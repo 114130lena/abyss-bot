@@ -61,8 +61,10 @@ jobs:
               return subprocess.check_output(["docker",*args],stderr=subprocess.DEVNULL,text=True,timeout=5).strip()
           container={"status":"unverified","checked_at":int(time.time())}
           try:
-              ids=set(docker("ps","-aq","--filter","name=^/bluebird$").split())
-              ids.update(docker("ps","-aq","--filter","label=com.docker.compose.service=bluebird").split())
+              ids=set(docker("ps","-aq","--filter","name=^/abyss-bluebird-x-bridge$").split())
+              if not ids:
+                  ids=set(docker("ps","-aq","--filter","name=^/bluebird$").split())
+                  ids.update(docker("ps","-aq","--filter","label=com.docker.compose.service=bluebird").split())
               if len(ids)==1:
                   state=docker("inspect","--format","{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",next(iter(ids)))
                   container["status"]={"running healthy":"healthy","running none":"running","running starting":"starting","running unhealthy":"unhealthy"}.get(state,"stopped" if state.startswith("exited ") else "unverified")
@@ -86,7 +88,21 @@ jobs:
                       age=int(time.time())-updated
                       if age>=0:
                           bridge["age_seconds"]=age
-                          bridge["status"]="fresh" if age<=_BLUEBIRD_MAX_STALENESS else "stale"
+                          bridge["status"]="stale" if age>_BLUEBIRD_MAX_STALENESS else "unverified"
+                          health=raw.get("health")
+                          if isinstance(health,dict):
+                              accounts={}
+                              for key in ("hanayohiyori","sakihanehuya"):
+                                  value=health.get(key)
+                                  value=value if isinstance(value,dict) else {}
+                                  stamp=value.get("checked_at")
+                                  status=value.get("status")
+                                  status=status if status in ("normal","failed","partial") and type(stamp) is int and 0<=int(time.time())-stamp<=_BLUEBIRD_MAX_STALENESS else "unknown"
+                                  accounts[key]={"status":status,"last_success":value.get("last_success") if type(value.get("last_success")) is int else None,"reason":value.get("reason") if value.get("reason") in ("authentication","rate_limit","network","unavailable","unknown") else None}
+                              bridge["accounts"]=accounts
+                              states=[v["status"] for v in accounts.values()]
+                              if age<=_BLUEBIRD_MAX_STALENESS:
+                                  bridge["status"]="fresh" if all(v=="normal" for v in states) else "failed" if all(v=="failed" for v in states) else "degraded" if any(v in ("failed","partial") for v in states) else "unverified"
           except (OSError,ValueError,TypeError,AttributeError):
               pass
           report["bluebird_bridge"]=bridge
