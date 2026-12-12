@@ -206,6 +206,19 @@ def _diagnostic_reason(record):
     return None
 
 
+def _bounded_cursor(stored, now, cursor_type):
+    """Do not paginate into history that the existing event policy cannot deliver."""
+    if not isinstance(stored, dict):
+        return None
+    created_at, post_id = int(stored["created_at"]), str(stored["post_id"])
+    # Keep the on-disk cursor and seen IDs untouched; only bound this request.
+    # The extra second includes every event at the oldest eligible second.
+    floor = int(now) - EVENT_MAX_AGE - 1
+    if created_at < floor:
+        return cursor_type(floor, "0")
+    return cursor_type(created_at, post_id)
+
+
 def _response_metadata(response):
     """Bounded diagnostics only: no URL, headers containing credentials, or body."""
     status = getattr(response, "status_code", None)
@@ -334,7 +347,9 @@ def main():
                 cursor = None
                 if isinstance(stored, dict):
                     try:
-                        cursor = XCursor(int(stored["created_at"]), str(stored["post_id"]))
+                        cursor = _bounded_cursor(stored, int(time.time()), XCursor)
+                        if cursor.created_at != int(stored["created_at"]):
+                            print("X_BRIDGE_CURSOR_BOUNDED creator="+username, flush=True)
                     except (KeyError, ValueError, TypeError):
                         print("X_BRIDGE_CHECKPOINT_INVALID creator="+username, flush=True)
                         return 5
