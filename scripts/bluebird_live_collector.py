@@ -185,6 +185,27 @@ def _snapshot(state, now):
                        for key in users}}
 
 
+def _diagnostic_reason(record):
+    """Classify upstream messages without printing their contents."""
+    import re
+    message = str(record.get("message", "")).casefold()
+    value = getattr(record.get("exception"), "value", None)
+    seen = set()
+    while value is not None and id(value) not in seen:
+        seen.add(id(value))
+        message += " " + type(value).__name__.casefold() + " " + str(value).casefold()
+        value = getattr(value, "__cause__", None)
+    if re.search(r"\b429\b|rate.limit|too many requests", message):
+        return "rate_limit"
+    if re.search(r"\b401\b|unauthorized|could not authenticate|invalid or expired token|authentication failed|login required|account.*(?:banned|suspended|locked)", message):
+        return "authentication"
+    if re.search(r"\b403\b|forbidden", message):
+        return "unknown"
+    if re.search(r"timeout|deadline|connecterror|connection error|network error", message):
+        return "network"
+    return None
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -199,6 +220,12 @@ def main():
     os.environ["TWS_TELEMETRY"] = "0"
     from loguru import logger
     logger.remove()
+    diagnostic = []
+    def safe_sink(message):
+        reason = _diagnostic_reason(message.record)
+        if reason:
+            diagnostic.append(reason)
+    logger.add(safe_sink, level="WARNING", backtrace=False, diagnose=False, catch=True)
     from core.twscraper import Twscraper, TwscraperRuntime, validate_cookies
     from core.service import ServiceCircuitBreaker
     from core.state import XCursor
@@ -247,12 +274,14 @@ def main():
                         print("X_BRIDGE_CHECKPOINT_INVALID creator="+username, flush=True)
                         return 5
                 started = time.monotonic()
+                diagnostic.clear()
                 try:
                     feed = source.fetch_user(username, cursor)
                     if feed is None:
                         all_healthy = False
-                        _health(state, username, int(time.time()), "failed", "unavailable")
-                        print("X_BRIDGE_FETCH_UNAVAILABLE creator="+username, flush=True)
+                        reason = next((x for x in ("authentication", "rate_limit", "network", "unknown") if x in diagnostic), "unavailable")
+                        _health(state, username, int(time.time()), "failed", reason)
+                        print("X_BRIDGE_FETCH_UNAVAILABLE creator="+username+" reason="+reason, flush=True)
                     else:
                         first, new_count = _update(state, username, feed, int(time.time()))
                         complete = bool(feed.complete)
