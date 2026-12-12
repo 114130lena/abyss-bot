@@ -206,6 +206,53 @@ def _diagnostic_reason(record):
     return None
 
 
+def _response_metadata(response):
+    """Bounded diagnostics only: no URL, headers containing credentials, or body."""
+    status = getattr(response, "status_code", None)
+    status = status if type(status) is int and 100 <= status <= 599 else None
+    headers = getattr(response, "headers", {})
+    content_type = str(headers.get("content-type", "")).lower()
+    kind = "json" if "json" in content_type else "html" if "html" in content_type else "other"
+    data_present = errors_present = None
+    codes = []
+    if kind == "json":
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                data_present = isinstance(body.get("data"), dict)
+                errors = body.get("errors")
+                errors_present = isinstance(errors, list) and bool(errors)
+                if errors_present:
+                    codes = [e["code"] for e in errors[:5] if isinstance(e, dict)
+                             and type(e.get("code")) is int and 0 <= e["code"] <= 9999]
+        except (ValueError, TypeError, AttributeError):
+            kind = "invalid_json"
+    return {"status": status, "kind": kind, "data": data_present,
+            "errors": errors_present, "codes": codes}
+
+
+def _observe_requests(module):
+    """Observe existing requests, without retrying or changing request behavior."""
+    import functools
+    queue = getattr(module, "_TwscraperQueueClient", None)
+    if queue is None:
+        queue = getattr(module, "QueueClient", None)
+    method = getattr(queue, "_check_rep", None)
+    if method is None:
+        print("X_HTTP_OBSERVER unavailable", flush=True)
+        return
+    @functools.wraps(method)
+    async def observed(self, response, *args, **kwargs):
+        try:
+            metadata = _response_metadata(response)
+            print("X_HTTP_RESPONSE "+json.dumps(metadata,separators=(",",":")), flush=True)
+        except Exception:
+            print("X_HTTP_OBSERVER metadata_unavailable", flush=True)
+        return await method(self, response, *args, **kwargs)
+    queue._check_rep = observed
+    print("X_HTTP_OBSERVER enabled", flush=True)
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -222,11 +269,29 @@ def main():
     logger.remove()
     diagnostic = []
     def safe_sink(message):
-        reason = _diagnostic_reason(message.record)
+        record = message.record
+        reason = _diagnostic_reason(record)
         if reason:
             diagnostic.append(reason)
+        error = getattr(record.get("exception"), "value", None)
+        if error is not None:
+            chain = []
+            visited = set()
+            while error is not None and id(error) not in visited and len(chain)<5:
+                visited.add(id(error))
+                chain.append(type(error).__name__)
+                error = getattr(error, "__cause__", None)
+            print("X_ADAPTER_EXCEPTION types="+",".join(chain)+" reason="+(reason or "unknown"), flush=True)
     logger.add(safe_sink, level="WARNING", backtrace=False, diagnose=False, catch=True)
+    import core.twscraper as adapter
     from core.twscraper import Twscraper, TwscraperRuntime, validate_cookies
+    _observe_requests(adapter)
+    from importlib.metadata import version, PackageNotFoundError
+    for package in ("twscrape", "httpx", "curl_cffi", "loguru"):
+        try:
+            print("X_LIBRARY_VERSION",package,version(package),flush=True)
+        except PackageNotFoundError:
+            print("X_LIBRARY_VERSION",package,"not_installed",flush=True)
     from core.service import ServiceCircuitBreaker
     from core.state import XCursor
     if not COOKIE_FILE.is_file():
