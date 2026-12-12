@@ -160,3 +160,58 @@ class ResourceControlTests(unittest.TestCase):
         self.assertGreaterEqual(len(blocks),3)
         for label,body in blocks:
             compile(textwrap.dedent(body),label,"exec")
+
+class LongTermStabilityTests(unittest.TestCase):
+    def test_backup_rotation_preserves_verified_previous_when_latest_corrupt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for name in ("archive_auth.sqlite3","abyss_archive.sqlite3"):
+                with closing(sqlite3.connect(root/name)) as db,db:
+                    db.execute("CREATE TABLE favorites(id TEXT)")
+                    db.execute("INSERT INTO favorites VALUES ('first')")
+            self.assertTrue(backup_databases(root))
+            self.assertTrue(backup_databases(root))
+            current=root/"private_backups"/"archive_auth.sqlite3.latest"
+            previous=root/"private_backups"/"archive_auth.sqlite3.previous"
+            before=previous.read_bytes()
+            current.write_bytes(b"damaged sqlite")
+            self.assertTrue(backup_databases(root))
+            self.assertEqual(previous.read_bytes(),before)
+            with closing(sqlite3.connect(current)) as db:
+                self.assertEqual(db.execute("PRAGMA quick_check").fetchone(),("ok",))
+                self.assertEqual(db.execute("SELECT count(*) FROM favorites").fetchone()[0],1)
+
+    def test_reliability_ignores_duplicate_slots_and_counts_gap(self):
+        from recovery_manager import reliability_history
+        stamp=86400*100
+        plan={"checked_at":stamp,"verified_normal":["bridge"],
+              "incidents":[{"key":"youtube","confirmed":True}]}
+        first=reliability_history(plan,now=stamp)
+        same=reliability_history(plan,first,now=stamp+10)
+        self.assertEqual(same["week"]["observed"],1)
+        plan["checked_at"]=stamp+1800
+        second=reliability_history(plan,same,now=stamp+1800)
+        self.assertEqual(second["week"]["observed"],2)
+        self.assertEqual(second["week"]["missing"],1)
+        self.assertEqual(second["week"]["services"]["bridge"]["normal"],2)
+        self.assertEqual(second["week"]["services"]["youtube"]["failed"],2)
+        self.assertEqual(second["week"]["services"]["cafe"]["unknown"],2)
+
+    def test_stale_and_old_samples_never_invent_normal(self):
+        from recovery_manager import reliability_history
+        stamp=86400*100
+        first=reliability_history({"checked_at":stamp,"verified_normal":["bridge"]},now=stamp)
+        second=reliability_history({"checked_at":stamp,"verified_normal":["bridge"]},first,now=stamp+86400*31)
+        self.assertEqual(second["week"]["observed"],0)
+        self.assertEqual(second["week"]["services"]["bridge"]["normal"],0)
+        self.assertGreater(second["week"]["missing"],0)
+        self.assertEqual(second["days"],{})
+
+    def test_compatibility_reason_is_actionable(self):
+        from recovery_manager import incident_plan
+        report={"checked_at":1000,"bluebird_bridge":{"status":"failed","accounts":{
+            "hanayohiyori":{"status":"failed","reason":"compatibility"},
+            "sakihanehuya":{"status":"failed","reason":"compatibility"}}}}
+        item=next(i for i in incident_plan(report,now=1000)["incidents"] if i["key"]=="bridge")
+        self.assertEqual(item["reason"],"compatibility")
+        self.assertEqual(item["mode"],"diagnose")

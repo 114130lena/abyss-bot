@@ -284,6 +284,17 @@ function renderIncidentTimeline(d,stale){
  const root=$('incidentTimeline');root.replaceChildren();
  const hist=d.incident_history,labels={cafe:'네이버 카페',x_hanayo:'히요리 X',x_huya:'후야 X',archive:'다시보기',hub:'정보 패널',backup:'백업',chzzk:'치지직',youtube:'YouTube',bridge:'Bluebird 원본',disk:'디스크',memory:'메모리',cpu:'CPU',inode:'파일 수용량'};
  if(stale||!hist){node('p','최신 장애 이력 미확인',root);return}
+ const week=d.reliability?.week;
+ if(week&&Number.isInteger(week.observed)&&week.observed>0){
+  node('h3','최근 7일 관측 안정성',root);
+  node('p','관측 '+week.observed+' / '+week.expected+'회 · 누락 '+week.missing+'회',root);
+  node('small','15분 단위 집계 기준 · 실제 연속 가동률이나 게시글 전송 성공률은 아닙니다. 미확인 기록은 정상으로 계산하지 않습니다.',root);
+  for(const [key,counts] of Object.entries(week.services||{})){
+   const row=node('div','',root);row.className='worker-line';
+   node('strong',labels[key]||key,row);
+   node('span','정상 '+counts.normal+' · 실패 '+counts.failed+' · 미확인 '+counts.unknown,row);
+  }
+ }else node('p','장기 관측 기록 수집 중',root);
  const active=Object.entries(hist.active||{});node('h3','아직 정상화 확인되지 않은 장애 '+active.length+'건',root);
  for(const [k,v] of active)node('p',(labels[k]||k)+' · 최초 관측 '+date(v.since*1000),root);
  const current=(d.diagnosis?.incidents||[]).filter(i=>i.confirmed);
