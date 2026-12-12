@@ -1,7 +1,6 @@
 name: 서버 자원 사용량 집계
 on:
-  schedule:
-    - cron: '7,22,37,52 * * * *'
+  # Scheduled collection is handled by archive-public.yml; manual check retained.
   workflow_dispatch:
 permissions:
   contents: write

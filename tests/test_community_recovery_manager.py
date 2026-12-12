@@ -83,3 +83,80 @@ class IncidentPolicyTests(unittest.TestCase):
             self.assertIsNone(backup_retry_delay())
             disk.return_value.free=2*1024**3
             self.assertEqual(backup_retry_delay(),900)
+
+class ResourceControlTests(unittest.TestCase):
+    def point(self,at,cpu=20,memory=40,disk=30,free=10*1024**3):
+        return {"at":at,"cpu":cpu,"memory":memory,"disk":disk,"disk_free":free,"memory_available":512*1024**2,"inode":10,"swap":0}
+
+    def test_pressure_hysteresis_and_recovery(self):
+        from resource_guard import evaluate
+        first=evaluate(self.point(100,cpu=90))
+        self.assertEqual(first["state"],"warning")
+        second=evaluate(self.point(160,cpu=90),first)
+        self.assertEqual(second["state"],"limited")
+        for stamp in (220,280):
+            second=evaluate(self.point(stamp),second)
+            self.assertEqual(second["state"],"limited")
+        self.assertEqual(evaluate(self.point(340),second)["state"],"normal")
+
+    def test_emergency_disk_and_stale_samples(self):
+        from resource_guard import evaluate
+        self.assertEqual(evaluate(self.point(100,free=100))["state"],"critical")
+        first=evaluate(self.point(100,cpu=95))
+        self.assertEqual(evaluate(self.point(160,cpu=95),first)["state"],"critical")
+        self.assertEqual(evaluate(self.point(1000,cpu=95),first)["state"],"warning")
+
+    def test_bounded_history_and_no_duplicate_sample(self):
+        from resource_guard import append_history
+        first=append_history([],self.point(1000000))
+        self.assertEqual(len(append_history(first,self.point(1000060))),1)
+        self.assertEqual(len(append_history(first,self.point(1000300))),2)
+        self.assertEqual(len(append_history(first,self.point(2000000))),1)
+
+    def test_stale_guard_and_optional_policy(self):
+        from resource_guard import public_resource_state, defer_optional, _write, evaluate
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(public_resource_state(folder)["state"],"unverified")
+            self.assertFalse(defer_optional(folder))
+            stamp=int(time.time())
+            _write(folder,evaluate(self.point(stamp,free=100)))
+            self.assertTrue(defer_optional(folder))
+            self.assertEqual(public_resource_state(folder,stamp+181)["state"],"unverified")
+
+    def test_incident_timeline_only_verified_recovery(self):
+        from recovery_manager import incident_history
+        p={"checked_at":1000,"incidents":[{"key":"bridge","confirmed":True,"reason":"unknown"}],"verified_normal":[]}
+        hist=incident_history(p,now=1000)
+        self.assertEqual(len(hist["events"]),1)
+        self.assertIn("bridge",hist["active"])
+        p={"checked_at":1100,"incidents":[],"verified_normal":[]}
+        hist=incident_history(p,hist,now=1100)
+        self.assertIn("bridge",hist["active"])
+        p["verified_normal"]=["bridge"]
+        hist=incident_history(p,hist,now=1100)
+        self.assertEqual(hist["events"][-1]["duration"],100)
+        self.assertNotIn("bridge",hist["active"])
+
+    def test_absolute_disk_pressure_not_closed_on_low_percentage(self):
+        from resource_guard import evaluate
+        from recovery_manager import incident_plan
+        now=100000
+        report={"checked_at":now,"disk_used_percent":40,"memory_percent":40,
+                "resource_control":evaluate(self.point(now,free=100))}
+        plan=incident_plan(report,now=now)
+        self.assertNotIn("disk",plan["verified_normal"])
+        item=next(i for i in plan["incidents"] if i["key"]=="disk")
+        self.assertEqual(item["reason"],"resource_protect")
+        self.assertTrue(item["persistent"])
+        report["resource_control"]={"state":"unverified"}
+        self.assertNotIn("disk",incident_plan(report,now=now)["verified_normal"])
+
+    def test_public_collection_python_blocks_compile(self):
+        from pathlib import Path
+        import re, textwrap
+        source=(Path(__file__).resolve().parents[1]/".github/workflows/archive-public.yml").read_text()
+        blocks=re.findall(r"<<'(PY|DIAG)'[^\n]*\n(.*?)\n          \1\s*\n",source,re.S)
+        self.assertGreaterEqual(len(blocks),3)
+        for label,body in blocks:
+            compile(textwrap.dedent(body),label,"exec")

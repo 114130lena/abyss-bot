@@ -34,12 +34,19 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(result['p95'],100)
             self.assertEqual(result['p99'],100)
     def test_resource_limits(self):
-        with patch.object(r,'memory_pressure',return_value=90),patch.object(r,'cpu_pressure',return_value=10):
+        from types import SimpleNamespace
+        gib=1024**3
+        with patch.object(r,'defer_optional',return_value=False),patch.object(r.shutil,'disk_usage',return_value=SimpleNamespace(total=20*gib,used=5*gib,free=15*gib)):
+            with patch.object(r,'memory_pressure',return_value=90),patch.object(r,'cpu_pressure',return_value=10):
+                self.assertFalse(r.allow_background())
+            with patch.object(r,'memory_pressure',return_value=30),patch.object(r,'cpu_pressure',return_value=90):
+                self.assertFalse(r.allow_background())
+            with patch.object(r,'memory_pressure',return_value=30),patch.object(r,'cpu_pressure',return_value=10):
+                self.assertTrue(r.allow_background())
+        with patch.object(r,'defer_optional',return_value=False),patch.object(r.shutil,'disk_usage',return_value=SimpleNamespace(total=20*gib,used=19*gib,free=512*1024**2)):
             self.assertFalse(r.allow_background())
-        with patch.object(r,'memory_pressure',return_value=30),patch.object(r,'cpu_pressure',return_value=90):
+        with patch.object(r,'defer_optional',return_value=True):
             self.assertFalse(r.allow_background())
-        with patch.object(r,'memory_pressure',return_value=30),patch.object(r,'cpu_pressure',return_value=10):
-            self.assertTrue(r.allow_background())
     def test_public_summary_excludes_private_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             a.put_record('replay','1',{'title':'test','private_path':'secret'},tmp)

@@ -316,6 +316,8 @@ def main():
         threading.Thread(target=start_banner_bookmark_interactions,
                          name='banner-bookmark-interactions', daemon=True).start()
     start_health_monitor()
+    from resource_guard import monitor as monitor_resources, guarded_optional
+    threading.Thread(target=monitor_resources,name="resource-control",daemon=True).start()
     from recovery_manager import run_backup_loop
     threading.Thread(target=run_backup_loop, name='private-db-backup', daemon=True).start()
     if os.getenv("COMMUNITY_DASHBOARD_ENABLED", "0") == "1":
@@ -333,7 +335,7 @@ def main():
     from fanart_vision import enabled as banner_vision_enabled, scan as scan_banner_vision
     if banner_vision_enabled():
         threading.Thread(target=run_worker,
-                         args=("히요리 이미지 분석", scan_banner_vision, 1800),
+                         args=("히요리 이미지 분석", lambda: guarded_optional(scan_banner_vision), 1800),
                          name="banner-vision", daemon=True).start()
     # Check public profile feeds every 2 hours. Entries enter a private review
     # queue and can never become public fanart without explicit permission.
