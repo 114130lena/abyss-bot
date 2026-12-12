@@ -39,11 +39,43 @@ jobs:
           echo X_BRIDGE_BOT_CAN_READ
           read_status=0
           "$BOT_PY" - <<'PY' || read_status=$?
-          import json,time,os
+          import json,time,os,sqlite3,re
           from pathlib import Path
+          from datetime import datetime,timezone
           from dotenv import load_dotenv
           load_dotenv('/home/ubuntu/chzzk-bot/.env')
           from x_fx_feed import fetch_bluebird_events
+          # Inspect only non-secret status fields, never account cookies or raw errors.
+          db=Path('/home/ubuntu/bluebird-shadow/private/twscraper_live.db')
+          try:
+              with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=3) as conn:
+                  columns={r[1] for r in conn.execute('PRAGMA table_info(accounts)')}
+                  if not {'active','locks','error_msg','username'}<=columns:
+                      print('X_SESSION_STATE schema_unrecognized')
+                  else:
+                      row=conn.execute("SELECT active, locks, error_msg FROM accounts WHERE username=?",('bluebird',)).fetchone()
+                      if row is None:
+                          print('X_SESSION_STATE missing')
+                      else:
+                          active,locks,error=row
+                          error=str(error or '').lower()
+                          if re.search(r'could not authenticate|expired|missing authentication|unauthorized|\\b401\\b|\\(32\\)',error): reason='authentication'
+                          elif re.search(r'suspend|authorization: denied|\\(64\\)|\\(326\\)',error): reason='account_restricted'
+                          elif re.search(r'rate.limit|\\b429\\b|\\(88\\)',error): reason='rate_limit'
+                          elif error: reason='other'
+                          else: reason='none'
+                          pending=[]
+                          try:
+                              for value in json.loads(locks or '{}').values():
+                                  if not isinstance(value,str): continue
+                                  dt=datetime.fromisoformat(value.replace('Z','+00:00'))
+                                  if dt.tzinfo is None: dt=dt.replace(tzinfo=timezone.utc)
+                                  remaining=int(dt.timestamp()-time.time())
+                                  if remaining>0: pending.append(remaining)
+                          except (TypeError,ValueError,AttributeError): pass
+                          print('X_SESSION_STATE', 'active',bool(active),'reason',reason,'locked_queues',len(pending),'next_unlock_seconds',min(pending) if pending else 0)
+          except (sqlite3.Error,OSError,ValueError) as exc:
+              print('X_SESSION_STATE read_failed',type(exc).__name__)
           snapshot=Path('/home/ubuntu/bluebird-shadow/data/bluebird_bridge_events.json')
           data=json.loads(snapshot.read_text(encoding='utf-8'))
           age=int(time.time())-int(data['updated_at'])
