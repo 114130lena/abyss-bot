@@ -148,26 +148,30 @@ def _frame_action(text, clocks, has_broadcast_context):
         return "scheduled","tentative" if _TENTATIVE.search(text) else "contextual","return"
     return "other","excluded","no_action"
 
-def schedule_frames(title,body,posted,resolve):
+def schedule_frames(title,body,posted,resolve,group=None):
     """Extract dated frames, carrying only an explicit date heading forward.
     Keep local uncertainty and personal clauses separate from confirmed events.
     """
     from notice_time_roles import CLOCK
+    from notice_normalizer import normalize_creator
     from notice_analyzer import rest_range, _DATE_TOKEN
     context=bool(re.search(r"방송|생방|라이브|휴방|스페이스",normalize(title)))
     week_match=_WEEK.search(normalize(title))
     week=week_match["week"] if week_match else None
     heading=()
     frames=[]
+    adjacent=False
     for original in clauses(body):
         # Avoid breaking a list of dates into independent clauses.
         parts=[original] if _DATE_LIST.match(original) else _NEXT_CLAUSE.split(original)
         for line in parts:
-            line=line.strip()
+            original_line=line.strip()
+            line=normalize_creator(original_line,group)
             local_week=_WEEK.search(line)
             use_week=local_week["week"] if local_week else week
             if rest_range(line,posted) is not None:
                 heading=()
+                adjacent=False
                 continue # the established interval parser remains authoritative
             dates=_DATE_LIST.match(line)
             match=_START_DATE.match(line) if not dates else None
@@ -186,25 +190,38 @@ def schedule_frames(title,body,posted,resolve):
                 source="heading"
             if (dates or match) and not tail.strip():
                 heading=days
+                adjacent=False
                 if local_week: week=use_week
                 continue
+            # A time-only continuation can refine the immediately preceding
+            # explicitly dated, clockless broadcast. Never cross another date,
+            # personal activity, rest or cancellation.
+            if not days and not (dates or match) and frames and adjacent:
+                prev=frames[-1]
+                continuation=re.fullmatch(r"(?:방송\s*)?시간(?:은|이|는)?\s*[:：]?\s*"+CLOCK+r"\s*(?:이에요|입니다|예정입니다|에요|쯤|전후)?",line)
+                if continuation and prev.action=="scheduled" and prev.certainty=="explicit" and not prev.clocks and len(prev.days)==1:
+                    frames[-1]=ScheduleFrame(prev.days,prev.action,prev.certainty,prev.text+"\n"+line,prev.predicate,"continuation",tuple(m.group() for m in re.finditer(CLOCK,line)),prev.evidence+"\n"+original_line)
+                    continue
             if not days:
                 # An unresolved date must not inherit a previous heading.
                 heading=()
+                adjacent=False
                 continue
             # Do not assign a later clause's action to the first date.
             # The legacy context parser retains cross-date return handling.
             if _DATE_TOKEN.search(tail) or _WEEKDAY.search(tail):
                 heading=()
+                adjacent=False
                 continue
             clocks=tuple(m.group() for m in re.finditer(CLOCK,tail))
             action,certainty,predicate=_frame_action(tail,clocks,context)
-            frames.append(ScheduleFrame(days,action,certainty,tail,predicate,source,clocks,line))
+            frames.append(ScheduleFrame(days,action,certainty,tail,predicate,source,clocks,original_line))
+            adjacent=True
             # A heading is scoped to the immediately following action.
             heading=()
     return frames
 
-def merge_schedule_frames(events,frames,published,posted,analyze_primary):
+def merge_schedule_frames(events,frames,published,posted,analyze_primary,diagnostics=None):
     """Conservative additive reconciliation with the established parser.
     A tentative or negated local event cannot become a confirmed schedule.
     Existing explicit times/content take priority; contradictory claims go
@@ -247,6 +264,11 @@ def merge_schedule_frames(events,frames,published,posted,analyze_primary):
     changed={e["date"] for e in events if e.get("kind")=="🔄 일정 변경 안내" and e.get("time")}
     conflicting={day for day,values in clocks.items()
                  if len({value[0] for value in values})>1 and day not in changed}
+    if diagnostics is not None:
+        diagnostics["frame_candidates"]=[dict(e) for e in candidates]
+        diagnostics["conflicting_days"]=sorted(conflicting)
+        diagnostics["tentative_count"]=sum(f.certainty=="tentative" for f in frames)
+        diagnostics["negated_count"]=sum(f.certainty=="negated" for f in frames)
     output=[e for e in events if (e["date"],e["status"]) not in rejected-positives
             and not (e["status"]=="scheduled" and e["date"] in conflicting)]
     for event in candidates:
@@ -262,6 +284,13 @@ def merge_schedule_frames(events,frames,published,posted,analyze_primary):
             # Distinct explicit clocks on one date are ambiguous, not separate
             # events. A local date heading cannot overrule existing evidence.
             if event["time"] and any(e.get("time") and e["time"]!=event["time"] for e in same):
+                if diagnostics is not None:
+                    diagnostics.setdefault("cross_conflicts",[]).append(event["date"])
+                # Preserve explicit reschedules only. Otherwise conflicting
+                # independent scopes are not safe to publish as a precise time.
+                if event["date"] not in changed:
+                    output=[e for e in output if not (e["date"]==event["date"] and e["status"]=="scheduled")]
+                    conflicting.add(event["date"])
                 continue
             if event["time"] and not any(e.get("time") or (e.get("time_note") and e["time_note"]!="시간 미정") for e in same):
                 output.extend([event])

@@ -408,5 +408,86 @@ class CafeScheduleTimeTests(unittest.TestCase):
             "2026-12-13T15:08:00+09:00")
         self.assertEqual(events,[])
 
+
+    def test_engine_scope_continuation_and_creator_dictionary(self):
+        from discord_v2 import _parse_korean_datetime
+        from notice_context import schedule_frames
+        from notice_normalizer import normalize_creator
+        published="2026-12-13T15:08:00+09:00"
+        self.assertEqual(normalize_creator("휴방입니당","sakihane"),"휴방입니다")
+        self.assertEqual(normalize_creator("휴방입니당","hanayo"),"휴방입니당")
+        frames=schedule_frames("방송 일정","내일 방송 예정입니다. 시간은 오후 8시입니다.",
+                              _parse_korean_datetime(published),notice._event_key,group="sakihane")
+        self.assertEqual(len(frames),1)
+        self.assertEqual(frames[0].date_source,"continuation")
+        self.assertEqual(frames[0].clocks,("오후 8시",))
+        events=notice.analyze_schedule("방송 일정","내일 방송 예정입니다. 시간은 오후 8시입니다.",published,group="sakihane")
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],[("2026-12-14","scheduled","20:00")])
+        frames=schedule_frames("방송 일정","내일 방송 예정입니다. 병원 예약이 있어요. 시간은 오후 8시입니다.",
+                              _parse_korean_datetime(published),notice._event_key)
+        self.assertEqual(frames[0].clocks,())
+
+    def test_engine_private_corpus_dedup_and_no_automatic_learning(self):
+        import json
+        from datetime import timedelta
+        now=datetime.now(KST)
+        published=(now-timedelta(minutes=1)).isoformat()
+        body="오늘 오후 11시 방송합니다!"
+        diag={}
+        events=notice.analyze_schedule("오늘 방송 일정",body,published,group="sakihane",diagnostics=diag)
+        self.assertTrue(events)
+        self.assertTrue(diag["legacy"])
+        self.assertTrue(diag["frame_candidates"])
+        notice.record_schedule("sakihane","오늘 방송 일정",body,published,URL,events=events,diagnostics=diag)
+        notice.record_schedule("sakihane","오늘 방송 일정",body,published,URL,events=events,diagnostics=diag)
+        path=notice._analysis_path(self.state)
+        data=json.loads(path.read_text())
+        self.assertEqual(len(data["notices"]),1)
+        self.assertEqual(data["notices"][0]["review"],"unreviewed")
+        self.assertEqual(len(data["history"]),1)
+        self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        quality=notice.public_analysis_quality(self.state.parent)
+        self.assertEqual(quality["notices"],1)
+        self.assertEqual(quality["reviewed"],0)
+        self.assertNotIn(body,str(quality))
+        self.assertNotIn(URL,str(quality))
+        data["notices"][0]["final"]=[{"date":"2099-01-01","time":"00:00","status":"break"}]
+        data["notices"][0]["review"]="verified"
+        path.write_text(json.dumps(data))
+        self.assertEqual(notice.analyze_schedule("오늘 방송 일정",body,published,group="sakihane"),events)
+
+    def test_engine_actual_comparison_uses_precise_api_and_prior_notice(self):
+        from datetime import timedelta
+        now=datetime.now(KST)
+        actual=(now-timedelta(days=1)).replace(hour=20,minute=10,second=0,microsecond=0)
+        published=actual.replace(hour=15).isoformat()
+        day=actual.date().isoformat()
+        title=day+" 방송 일정"
+        notice.record_schedule("sakihane",title,"오후 8시 방송합니다",published,URL)
+        notice._save(self.state.parent/"community_live_sessions.json",{"sessions":[
+          {"id":"real","group":"sakihane","started":actual.isoformat(),"start_source":"api_open_date"},
+          {"id":"estimate","group":"sakihane","started":actual.isoformat(),"start_source":"first_live_poll"}]})
+        quality=notice.public_analysis_quality(self.state.parent,now=now)
+        self.assertEqual(quality["actual_comparison"],{"samples":1,"early":0,"within_5min":0,"late":1})
+        # Later correction must not retroactively count as a prediction.
+        notice.record_schedule("sakihane",title,"오후 9시 방송합니다",
+            (actual+timedelta(minutes=1)).isoformat(),URL+"&new=1")
+        self.assertEqual(notice.public_analysis_quality(self.state.parent,now=now)["actual_comparison"]["late"],1)
+
+    def test_engine_conflict_and_unreviewed_case_observed(self):
+        from datetime import timedelta
+        now=datetime.now(KST)
+        published=(now-timedelta(minutes=1)).isoformat()
+        body="오늘 오후 7시 방송합니다! 오늘 오후 8시 방송합니다!"
+        diag={}
+        events=notice.analyze_schedule("오늘 방송 일정",body,published,diagnostics=diag)
+        self.assertEqual(events,[])
+        self.assertTrue(diag["conflicting_days"])
+        notice.record_schedule("sakihane","오늘 방송 일정",body,published,URL,events=events,diagnostics=diag)
+        quality=notice.public_analysis_quality(self.state.parent)
+        self.assertEqual(quality["comparison"]["conflict"],1)
+        self.assertEqual(quality["without_events"],1)
+        self.assertEqual(quality["reviewed"],0)
+
 if __name__ == "__main__":
     unittest.main()

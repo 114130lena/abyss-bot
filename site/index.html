@@ -299,6 +299,18 @@ function renderIncidentTimeline(d,stale){
    node('span','정상 '+counts.normal+' · 실패 '+counts.failed+' · 미확인 '+counts.unknown,row);
   }
  }else node('p','장기 관측 기록 수집 중',root);
+ const q=d.schedule_quality;
+ node('h3','방송 일정 분석 품질 · 최근 7일',root);
+ if(q?.status==='observed'&&Number.isInteger(q.notices)){
+  node('p','공지 분석 '+q.notices+'건 · 일정 추출 '+q.with_events+'건 · 추출 없음 '+q.without_events+'건',root);
+  const c=q.comparison||{};
+  node('p','규칙·문맥 결과 일부 일치 '+(c.agreement||0)+'건 · 시간 충돌 '+(c.conflict||0)+'건 · 문맥만 추출 '+(c.frame_only||0)+'건',root);
+  node('p','검토된 사례 '+q.reviewed+'건 · 변경 기록 '+q.changes+'건',root);
+  node('small','추출 없음이나 분석기 차이는 실제 오류로 단정하지 않습니다. 원문 및 검토 자료는 비공개 보관하며 자동 학습하지 않습니다.',root);
+  const a=q.actual_comparison||{};
+  node('p','실제 시작 시간 비교 '+(a.samples||0)+'건 · 5분 이내 '+(a.within_5min||0)+'건 · 일찍 시작 '+(a.early||0)+'건 · 늦게 시작 '+(a.late||0)+'건',root);
+  node('small','정확한 공지 시간과 치지직 API 시작 시간이 있는 종료 방송만 비교. 실제 시작 차이는 분석 오류의 증거가 아닙니다.',root);
+ }else node('p','일정 분석 관측 자료 없음 또는 집계 미확인',root);
  const active=Object.entries(hist.active||{});node('h3','아직 정상화 확인되지 않은 장애 '+active.length+'건',root);
  for(const [k,v] of active)node('p',(labels[k]||k)+' · 최초 관측 '+date(v.since*1000),root);
  const current=(d.diagnosis?.incidents||[]).filter(i=>i.confirmed);
