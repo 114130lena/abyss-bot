@@ -41,3 +41,213 @@ def contextual_events(title, body, posted, resolve):
             if day and day > posted.date().isoformat():
                 events.append({"date":day,"status":"scheduled","kind":"📺 방송 예고","topic":"unspecified","time":"","time_note":"시간 미정","confidence":"contextual","evidence":line[m.start():m.end()+len(tail)].strip()})
     return events
+
+
+# Structured clause analysis. Lexical patterns identify evidence, not entire
+# schedules. Dates, event intent, modality, and clocks are linked in a frame.
+# No state, external API, model, or new deployment dependency.
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class ScheduleFrame:
+    days: tuple
+    action: str
+    certainty: str
+    text: str
+    predicate: str
+    date_source: str
+    clocks: tuple
+    evidence: str
+
+_WEEK = re.compile(r"(?P<week>이번|다음)\s*주")
+_WEEKDAY = re.compile(r"(?<![가-힣])([월화수목금토일])요일")
+_START_DATE = re.compile(
+    r"^\s*(?:(?:그리고|참고로|또한|아참|아울러)[,\s]+)*"
+    r"(?:(?:이번|다음)\s*주\s*)?"
+    r"(?P<date>20\d{2}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}월\s*\d{1,2}일|"
+    r"\d{1,2}[./]\d{1,2}|\d{1,2}일|오늘|금일|내일|모레|[월화수목금토일]요일)"
+    r"\s*(?:에는|부터|은|는|에)?\s*[:：]?\s*")
+# Comma-separated calendar dates are one set if followed by a single
+# action, but independent clauses if each contains an action.
+_DATE_LIST = re.compile(
+    r"^\s*(?:(?:그리고|참고로|또한)[,\s]+)*"
+    r"(?P<list>(?:\d{1,2}월\s*)?\d{1,2}일"
+    r"(?:\s*(?:,|、|및|과|와)\s*\d{1,2}일){1,15})"
+    r"\s*(?:에는|은|는|에)?\s*")
+_NEXT_CLAUSE = re.compile(
+    r"[,;；]\s*(?=(?:(?:그리고|참고로|또한)\s+)?"
+    r"(?:(?:이번|다음)\s*주\s*)?"
+    r"(?:\d{1,2}월\s*\d{1,2}일|\d{1,2}일|오늘|금일|내일|모레|[월화수목금토일]요일))")
+_BROADCAST_INTENT = re.compile(
+    r"(?:방송|생방|라이브)(?:은|는|을|이|도)?\s*"
+    r"(?:예정|시작|합니다|해요|할게|할께|하겠습니다|켜|킵|킬|있습니다|있어요|이에요|입니다|시간\s*(?:은|이)?\s*미정)")
+_CANCEL_INTENT = re.compile(r"방송(?:을|은|이)?\s*(?:취소|안\s*해|하지\s*않)")
+_FRAME_REST = re.compile(r"휴방|방송(?:을|은)?\s*쉬|쉬어갑|쉬겠습니다|쉬도록|쉽니다")
+_NEGATED = re.compile(r"휴방\s*(?:이|은|가)?\s*(?:아니|아닙|아닌|취소|변경)|"
+                      r"(?:방송|생방|라이브)\s*(?:이|은|가)?\s*(?:아니|아닙|아닌)")
+_TENTATIVE = re.compile(r"가급적|가능하면|가능할지|아마|어쩌면|상황에\s*따라|"
+                        r"수\s*있(?:을|어요|습니다)|수도|할까|할지|같(?:아요|습니다)|"
+                        r"하고\s*싶|해보고\s*싶|예정\s*미정|여부|(?:오늘|내일|모레)\s*또는")
+_NON_BROADCAST = re.compile(r"병원|출근|퇴근|등교|회사|약속|예약|회의|촬영|시험|"
+                            r"식사|밥|게임\s*출시|출시일|할인|업로드|영상|유튜브|카페")
+_PAST = re.compile(r"어제|지난|변경\s*전|원래\s*시간|기존\s*시간|이전\s*시간")
+
+def _week_day(token, posted, week):
+    if week not in ("이번","다음"):
+        # Unqualified weekdays cannot silently roll into the next week.
+        return posted.date().isoformat() if "월화수목금토일"[posted.weekday()] == token[0] else None
+    monday=posted.date()-timedelta(days=posted.weekday())
+    day=monday+timedelta(days="월화수목금토일".index(token[0])+(7 if week=="다음" else 0))
+    return day.isoformat() if 0<=(day-posted.date()).days<=30 else None
+
+def _frame_day(token, posted, resolve, week):
+    if _WEEKDAY.fullmatch(token):
+        return _week_day(token,posted,week)
+    return day_for(token,posted,resolve)
+
+def _list_days(value,posted,resolve):
+    from datetime import date
+    tokens=list(re.finditer(r"(?:(\d{1,2})월\s*)?(\d{1,2})일",value))
+    if not tokens: return ()
+    first=day_for(tokens[0].group(),posted,resolve)
+    if not first: return ()
+    anchor=date.fromisoformat(first)
+    try:
+        days=tuple(date(anchor.year,anchor.month,int(t[2])) for t in tokens)
+    except ValueError:
+        return ()
+    if any(not 0<=(d-posted.date()).days<=30 for d in days): return ()
+    return tuple(dict.fromkeys(d.isoformat() for d in days))
+
+def _frame_action(text, clocks, has_broadcast_context):
+    # A content-only plan, appointment or past reference cannot be a broadcast.
+    if _PAST.search(text): return "other","excluded","past"
+    rest=_FRAME_REST.search(text)
+    cancel=_CANCEL_INTENT.search(text)
+    live=_BROADCAST_INTENT.search(text)
+    from notice_time_roles import START
+    # Explicitly identify the action before attaching a clock.
+    if rest and _NEGATED.search(text):
+        return "break","negated",rest.group()
+    if cancel:
+        return "cancelled","tentative" if _TENTATIVE.search(text) else "explicit",cancel.group()
+    if rest:
+        if not re.search(r"휴방|방송",text) and not has_broadcast_context:
+            return "other","excluded",rest.group()
+        return "break","tentative" if _TENTATIVE.search(text) else "explicit",rest.group()
+    if _NON_BROADCAST.search(text):
+        return "other","excluded","non_broadcast"
+    if re.search(r"스페이스|스페로|스페를|스페는",text):
+        return "other","excluded","space"
+    if _NEGATED.search(text): return "scheduled","negated","negation"
+    if live:
+        return "scheduled","tentative" if _TENTATIVE.search(text) else "explicit",live.group()
+    if clocks and re.search(r"방송|생방|라이브",text) and not re.search(r"방종|방송\s*(?:전|후)|끝낼|종료",text):
+        return "scheduled","tentative" if _TENTATIVE.search(text) else "explicit","broadcast_clock"
+    if has_broadcast_context and (RETURN.search(text) or (clocks and START.search(text))):
+        return "scheduled","tentative" if _TENTATIVE.search(text) else "contextual","return"
+    return "other","excluded","no_action"
+
+def schedule_frames(title,body,posted,resolve):
+    """Extract dated frames, carrying only an explicit date heading forward.
+    Keep local uncertainty and personal clauses separate from confirmed events.
+    """
+    from notice_time_roles import CLOCK
+    from notice_analyzer import rest_range
+    context=bool(re.search(r"방송|생방|라이브|휴방|스페이스",normalize(title)))
+    week_match=_WEEK.search(normalize(title))
+    week=week_match["week"] if week_match else None
+    heading=()
+    frames=[]
+    for original in clauses(body):
+        # Avoid breaking a list of dates into independent clauses.
+        parts=[original] if _DATE_LIST.match(original) else _NEXT_CLAUSE.split(original)
+        for line in parts:
+            line=line.strip()
+            local_week=_WEEK.search(line)
+            use_week=local_week["week"] if local_week else week
+            if rest_range(line,posted) is not None:
+                heading=()
+                continue # the established interval parser remains authoritative
+            dates=_DATE_LIST.match(line)
+            match=_START_DATE.match(line) if not dates else None
+            if dates:
+                days=_list_days(dates["list"],posted,resolve)
+                tail=line[dates.end():]
+                source="list"
+            elif match:
+                day=_frame_day(match["date"],posted,resolve,use_week)
+                days=(day,) if day else ()
+                tail=line[match.end():]
+                source="explicit"
+            else:
+                days=heading
+                tail=line
+                source="heading"
+            if (dates or match) and not tail.strip():
+                heading=days
+                if local_week: week=use_week
+                continue
+            if not days:
+                # An unresolved date must not inherit a previous heading.
+                heading=()
+                continue
+            clocks=tuple(m.group() for m in re.finditer(CLOCK,tail))
+            action,certainty,predicate=_frame_action(tail,clocks,context)
+            frames.append(ScheduleFrame(days,action,certainty,tail,predicate,source,clocks,line))
+            # A heading is scoped to the immediately following action.
+            heading=()
+    return frames
+
+def merge_schedule_frames(events,frames,published,posted,analyze_primary):
+    """Conservative additive reconciliation with the established parser.
+    A tentative or negated local event cannot become a confirmed schedule.
+    Existing explicit times/content take priority; contradictory claims go
+    through the common validator instead of choosing a winner.
+    """
+    positives=set()
+    rejected=set()
+    candidates=[]
+    for frame in frames:
+        if frame.action=="other": continue
+        for day in frame.days:
+            key=(day,frame.action)
+            if frame.certainty in ("negated","tentative"):
+                rejected.add(key)
+                continue
+            # Multiple dates may share a rest state but not one broadcast clock.
+            if len(frame.days)>1 and frame.action=="scheduled": continue
+            if frame.action=="scheduled":
+                if frame.clocks:
+                    event=analyze_primary(day+" 방송 일정",frame.text,published,posted)
+                    if not event or event["date"]!=day or event["status"]!="scheduled":
+                        continue
+                else:
+                    event={"date":day,"status":"scheduled","kind":"📺 방송 예고",
+                           "topic":"unspecified","time":"","time_note":"시간 미정"}
+            else:
+                event={"date":day,"status":frame.action,
+                       "kind":"🌙 휴방 안내" if frame.action=="break" else "🚫 방송 취소 안내",
+                       "topic":"unspecified","time":"","time_note":""}
+            event["confidence"]=frame.certainty
+            event["evidence"]=frame.evidence
+            positives.add(key)
+            candidates.append(event)
+    output=[e for e in events if (e["date"],e["status"]) not in rejected-positives]
+    for event in candidates:
+        same=[e for e in output if e["date"]==event["date"] and e["status"]==event["status"]
+              and (e["topic"]=="x_space")== (event["topic"]=="x_space")]
+        if same:
+            # Preserve the proven legacy interpretation when the scoped parse
+            # agrees; fill evidence without overwriting content or time roles.
+            for old in same:
+                if not old.get("evidence"): old["evidence"]=event["evidence"]
+            # Distinct explicit clocks on one date are ambiguous, not separate
+            # events. A local date heading cannot overrule existing evidence.
+            if event["time"] and any(e.get("time") and e["time"]!=event["time"] for e in same):
+                continue
+            if event["time"] and not any(e.get("time") or e.get("time_note") for e in same):
+                output.extend([event])
+            continue
+        output.append(event)
+    return output
