@@ -215,3 +215,75 @@ class LongTermStabilityTests(unittest.TestCase):
         item=next(i for i in incident_plan(report,now=1000)["incidents"] if i["key"]=="bridge")
         self.assertEqual(item["reason"],"compatibility")
         self.assertEqual(item["mode"],"diagnose")
+
+
+class LocalReliabilityTests(unittest.TestCase):
+    def test_local_slots_survive_publication_gap_without_invented_success(self):
+        import json
+        from pathlib import Path
+        from recovery_manager import record_local_reliability,read_local_reliability
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            bridge=root/"bridge.json"
+            stamp=86400*100
+            def write_sources(at):
+                (root/"recovery_state.json").write_text(json.dumps({
+                    "cafe":{"status":"normal","checked_at":at,"last_success":at},
+                    "youtube":{"status":"retrying","checked_at":at,"failures":3}
+                }))
+                bridge.write_text(json.dumps({"version":1,"updated_at":at,
+                    "users":{"hanayohiyori":[],"sakihanehuya":[]},
+                    "health":{k:{"status":"normal","checked_at":at,"last_success":at}
+                              for k in ("hanayohiyori","sakihanehuya")}}))
+            write_sources(stamp)
+            self.assertTrue(record_local_reliability(root,stamp,bridge))
+            self.assertFalse(record_local_reliability(root,stamp+60,bridge))
+            write_sources(stamp+900)
+            self.assertTrue(record_local_reliability(root,stamp+900,bridge))
+            # Third observation is not a valid old source success.
+            self.assertTrue(record_local_reliability(root,stamp+3600,bridge))
+            history=read_local_reliability(root,stamp+4500)
+            self.assertEqual(history["source"],"server_local")
+            self.assertEqual(history["week"]["expected"],6)
+            self.assertEqual(history["week"]["observed"],3)
+            self.assertEqual(history["week"]["missing"],3)
+            self.assertEqual(history["week"]["services"]["bridge"],{"normal":2,"failed":0,"unknown":1})
+            self.assertEqual(history["week"]["services"]["cafe"],{"normal":2,"failed":0,"unknown":1})
+            self.assertEqual(history["week"]["services"]["youtube"],{"normal":0,"failed":3,"unknown":0})
+
+    def test_publication_preserves_previous_counts_without_merging_or_backfill(self):
+        from recovery_manager import publication_reliability,reliability_history
+        stamp=86400*100
+        previous=reliability_history({"checked_at":stamp,"verified_normal":["bridge"]},now=stamp+1800)
+        local=reliability_history({"checked_at":stamp+1800,"verified_normal":["cafe"]},now=stamp+1800)
+        local["source"]="server_local"
+        local["last_observed_at"]=stamp+1800
+        data={"local_reliability":local,"diagnosis":{"checked_at":stamp+1800,"verified_normal":["bridge"]}}
+        result=publication_reliability(data,{"reliability":previous},now=stamp+1800)
+        self.assertEqual(result["week"]["observed"],1)
+        self.assertEqual(result["week"]["services"]["bridge"]["normal"],0)
+        self.assertEqual(data["reliability_before_local"],previous["week"])
+        self.assertNotIn("local_reliability",data)
+        next_data={"diagnosis":{"checked_at":stamp+2700,"verified_normal":["bridge"]}}
+        result2=publication_reliability(next_data,{"reliability":result,"reliability_before_local":previous["week"]},now=stamp+2700)
+        self.assertEqual(result2["week"]["observed"],1)
+        self.assertEqual(result2["week"]["missing"],1)
+        self.assertEqual(next_data["reliability_before_local"],previous["week"])
+
+    def test_local_bridge_rejects_stale_success_or_invalid_snapshot(self):
+        import json
+        from pathlib import Path
+        from recovery_manager import _local_bridge_status
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"bridge.json"
+            stamp=86400*100
+            raw={"version":1,"updated_at":stamp,"users":{"hanayohiyori":[],"sakihanehuya":[]},
+                 "health":{k:{"status":"normal","checked_at":stamp,"last_success":stamp-241}
+                           for k in ("hanayohiyori","sakihanehuya")}}
+            path.write_text(json.dumps(raw))
+            self.assertEqual(_local_bridge_status(stamp,path)["status"],"unverified")
+            raw["health"]["hanayohiyori"].update(status="failed",reason="compatibility")
+            path.write_text(json.dumps(raw))
+            self.assertEqual(_local_bridge_status(stamp,path)["status"],"degraded")
+            path.write_text("{")
+            self.assertEqual(_local_bridge_status(stamp,path)["status"],"unverified")
