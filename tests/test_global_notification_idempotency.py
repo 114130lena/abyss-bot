@@ -36,6 +36,22 @@ class EventLedgerTests(unittest.TestCase):
         self.assertNotIn("_abyss_event_key", delivery.call_args.args[1])
         self.assertEqual(next(iter(json.loads(dedup.LEDGER.read_text()).values()))["status"],"sent")
 
+    def test_cafe_receipt_is_durable_and_never_reopens_delivery(self):
+        key="cafe:431:123"
+        receipt={"id":"12345","channel_id":"678","webhook_id":"999"}
+        response=Mock(status_code=200)
+        response.json.return_value={**receipt,"content":"private","mention_roles":[]}
+        with patch.object(resilience.requests,"post",return_value=response) as post, \
+             patch.object(resilience,"_collect_x_image_attachments",return_value=[]), \
+             patch.object(resilience,"_collect_x_video_attachments",return_value=[]):
+            resilience.send_webhook("https://discord.com/api/webhooks/999/secret",{"_abyss_event_key":key,"components":[]})
+            self.assertEqual(dedup.get_receipt(key),receipt)
+            resilience.send_webhook("https://discord.com/api/webhooks/999/secret",{"_abyss_event_key":key,"components":[]})
+            post.assert_called_once()
+        self.assertNotIn("private",dedup.LEDGER.read_text())
+        self.assertFalse(dedup.remember_receipt(key,dict(receipt,id="987")))
+        self.assertEqual(dedup.get_status(key),"sent")
+
     def test_distinct_platform_and_creator_events_are_independent(self):
         keys = ["youtube:hiyori:vid1", "youtube:huya:vid1",
                 "cafe:431:vid1", "x-original:hanayohiyori:vid1",
