@@ -442,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 st=p.stat()
             except OSError: self.send_error(404);return
-            etag=\'"\'+hashlib.sha256(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()+\'"\'
+            etag='"'+hashlib.sha256(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()+'"'
             if self.headers.get("If-None-Match")==etag:
                 self.send_response(304);self.send_header("ETag",etag);self.send_header("Cache-Control","private, no-cache");self.end_headers();return
             self.send_response(200);self.send_header("Content-Type",mimetypes.guess_type(p.name)[0] or "application/octet-stream");self.send_header("Content-Length",str(p.stat().st_size));self.send_header("X-Content-Type-Options","nosniff");self.send_header("Cache-Control","private, no-cache");self.send_header("ETag",etag);self.end_headers()
