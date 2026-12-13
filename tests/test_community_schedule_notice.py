@@ -401,5 +401,12 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertEqual(schedule_frames("공지","화요일은 휴방입니다",
                          _parse_korean_datetime(published),notice._event_key),[])
 
+
+    def test_structured_conflicting_clocks_not_guessed(self):
+        events=notice.analyze_schedule("방송 일정",
+            "오늘 오후 7시 방송합니다! 오늘 오후 8시 방송합니다!",
+            "2026-12-13T15:08:00+09:00")
+        self.assertEqual(events,[])
+
 if __name__ == "__main__":
     unittest.main()
