@@ -255,7 +255,7 @@ def analyze_schedule(title, body, published):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
     from notice_analyzer import analyze_notice, rest_range
-    from notice_context import contextual_events
+    from notice_context import contextual_events, schedule_frames, merge_schedule_frames
     from notice_validator import validate_events
     posted = _parse_korean_datetime(published)
     if not posted:
@@ -293,6 +293,8 @@ def analyze_schedule(title, body, published):
     from notice_analyzer import space_events
     events.extend(space_events(title, body, posted, _event_key, _clock_result))
     events.extend(context)
+    frames = schedule_frames(title, body, posted, _event_key)
+    events = merge_schedule_frames(events, frames, published, posted, _analyze_primary)
     for event in events:
         event.setdefault("confidence", "rule")
         event.setdefault("evidence", "")
