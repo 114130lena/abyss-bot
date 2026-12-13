@@ -92,3 +92,52 @@ class GalleryPostsTests(unittest.TestCase):
             self.assertTrue(large.exists())
             self.assertTrue(original.exists())
             self.assertFalse(obsolete.exists())
+
+
+    def test_mobile_navigation_keeps_filters_favorites_and_private_access(self):
+        from html.parser import HTMLParser
+        from urllib.parse import urlsplit,parse_qs
+        class Links(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links=[]
+                self.ids=[]
+            def handle_starttag(self,tag,attrs):
+                a=dict(attrs)
+                if "id" in a: self.ids.append(a["id"])
+                if tag=="a" and a.get("href","").startswith("?"):
+                    self.links.append((parse_qs(urlsplit(a["href"]).query,keep_blank_values=True),a))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            page=g.gallery(root,query="artist",group="hanayo",sort="artist",favorites=True,owner="a"*43)
+            parser=Links();parser.feed(page)
+            self.assertIn("gallery-sidebar",parser.ids)
+            self.assertIn("gallery-menu",parser.ids)
+            self.assertIn("gallery-backdrop",parser.ids)
+            self.assertEqual(parser.ids.count("favorite-count"),1)
+            self.assertIn('aria-controls="gallery-sidebar"',page)
+            self.assertIn('aria-expanded="false"',page)
+            self.assertIn("로그아웃",page)
+            self.assertIn("/fanart-archive/owner",page)
+            self.assertIn('name="favorites" value="1"',page)
+            self.assertIn('name="group" value="hanayo"',page)
+            self.assertTrue(any(q["group"]==["sakihane"] and q["favorites"]==["1"] and q["sort"]==["artist"] and q["q"]==["artist"] and q["page"]==["0"] for q,a in parser.links))
+            self.assertTrue(any(q["group"]==["hanayo"] and q["favorites"]==["0"] for q,a in parser.links))
+            self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))",g.GALLERY_CSS)
+            self.assertIn("abyss-ops-theme",g.FAVORITE_SCRIPT)
+            self.assertIn("content.inert=active",g.FAVORITE_SCRIPT)
+            self.assertIn("IntersectionObserver",g.FAVORITE_SCRIPT)
+            self.assertIn("object-fit:contain",g.GALLERY_CSS)
+
+    def test_mobile_gallery_theme_matches_operations_center(self):
+        site=(Path(__file__).resolve().parents[1]/"site/index.html").read_text()
+        for token in ("--bg:#0d131e","--surface:#151e2c","--surface2:#1b2738",
+                      "--line:#303e50","--ink:#e6edf6","--accent:#94baff",
+                      "--bg:#eff3f8","--accent:#365ca8"):
+            self.assertIn(token,site)
+            self.assertIn(token,g.GALLERY_CSS)
+        self.assertIn('aria-controls="opsSidebar"',site)
+        self.assertIn('id="mobileRoute"',site)
+        self.assertIn('id="videoRows"',site)
+        self.assertIn("routePage",site)
+        self.assertIn("ops-drawer-ready",site)
