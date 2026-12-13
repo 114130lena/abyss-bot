@@ -96,6 +96,11 @@ class GalleryAuthTests(unittest.TestCase):
                         self.assertEqual(headers["Content-Type"],"image/png")
                         self.assertEqual(headers["Cache-Control"],"private, no-store")
                         self.assertEqual(body,image.read_bytes())
+                        code,headers,body=request("/image?path=sample.png&thumb=1&size=320")
+                        self.assertEqual(code,503)
+                        self.assertEqual(body,b"")
+                        self.assertEqual(headers["Cache-Control"],"no-store")
+                        self.assertEqual(request("/image?path=sample.png&thumb=1&size=320",auth=False)[0],401)
                 finally:
                     server.shutdown()
                     server.server_close()

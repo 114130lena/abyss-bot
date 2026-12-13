@@ -37,3 +37,58 @@ class GalleryPostsTests(unittest.TestCase):
             self.assertTrue(g.set_favorite(root,"x:123",False,owner))
             self.assertEqual(g.favorite_keys(root,owner),{})
             self.assertFalse(g.set_favorite(root,"x:999",True,owner))
+
+    def test_sql_page_reuses_index_and_invalidates_on_data_change(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with closing(connect(root)) as db, db:
+                for i in range(35):
+                    db.execute("INSERT INTO images VALUES (?,?,?,1)",(f"hanayo/{i}.jpg",12,i))
+            first,next_rows,total,page=g.gallery_page(root,"",0,"hanayo","new",False,{})
+            self.assertEqual((len(first),len(next_rows),total,page),(15,15,35,0))
+            with patch.object(g,"post_catalog",side_effect=AssertionError("unchanged index rebuilt")):
+                second,_,total,page=g.gallery_page(root,"",1,"hanayo","new",False,{})
+                self.assertEqual(second,next_rows)
+                saved={first[0]["key"]:1}
+                favorites,_,total,_=g.gallery_page(root,"",0,"","new",True,saved)
+                self.assertEqual((favorites,total),([first[0]],1))
+            with closing(connect(root)) as db, db:
+                db.execute("UPDATE images SET available=0 WHERE relative_path='hanayo/34.jpg'")
+            rows,_,total,_=g.gallery_page(root,"",0,"hanayo","new",False,{})
+            self.assertEqual(total,34)
+            self.assertNotIn(first[0]["key"],[x["key"] for x in rows])
+            html=g.gallery(root)
+            self.assertEqual(html.count("<article "),15)
+            self.assertIn('id="gallery-next"',html)
+            self.assertIn("size=320",html)
+            self.assertIn("size=480",html)
+            self.assertIn("IntersectionObserver",g.FAVORITE_SCRIPT)
+
+    def test_thumbnail_sizes_and_only_obsolete_cache_pruned(self):
+        import os
+        from PIL import Image
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            original=root/"creator_media"/"hanayo"/"one.jpg"
+            original.parent.mkdir(parents=True)
+            Image.new("RGB",(1000,800),"red").save(original)
+            st=original.stat()
+            with closing(connect(root)) as db, db:
+                db.execute("INSERT INTO images VALUES (?,?,?,1)",("hanayo/one.jpg",st.st_size,st.st_mtime_ns))
+            with patch("resource_guard.memory_pressure",return_value=20):
+                small=g.thumbnail(root,original,320)
+                large=g.thumbnail(root,original,480)
+            self.assertNotEqual(small,large)
+            with Image.open(small) as im: self.assertEqual(max(im.size),320)
+            with Image.open(large) as im: self.assertEqual(max(im.size),480)
+            obsolete=small.parent/("a"*64+".webp")
+            obsolete.write_bytes(b"obsolete")
+            os.utime(obsolete,(1,1))
+            os.utime(small,(1,1))
+            self.assertEqual(g.prune_thumbnails(root,now=100000),1)
+            self.assertTrue(small.exists())
+            self.assertTrue(large.exists())
+            self.assertTrue(original.exists())
+            self.assertFalse(obsolete.exists())

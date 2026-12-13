@@ -4,11 +4,11 @@ import mimetypes
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit,parse_qs,quote
 from pathlib import Path
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 import logging
 from archive_store import ROOT,connect
-PAGE_SIZE=30
+PAGE_SIZE=15
 GROUP_NAMES={"hanayo":"하나요 히요리","sakihane":"사키하네 후야"}
 import hashlib
 import hmac
@@ -19,10 +19,16 @@ import time
 from collections import deque
 from http.cookies import SimpleCookie, CookieError
 import threading
+import shutil
+import re
 from PIL import Image, ImageOps
 THUMB_LOCKS=tuple(threading.Lock() for _ in range(16))
 THUMB_SLOTS=threading.BoundedSemaphore(2)
 CATALOG_LOCK=threading.Lock()
+WARM_LOCK=threading.Lock()
+WARM_QUEUE=deque(maxlen=180)
+WARM_PENDING=set()
+THUMB_SIZES=(320,480)
 _CATALOG_CACHE=None
 AUTH_FILE=Path("/etc/abyss-gallery-auth.json")
 PUBLIC_PATH="/fanart-archive/"
@@ -95,13 +101,29 @@ def login_page(message=""):
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#edf1f8;color:#17243b;font:16px system-ui,sans-serif;padding:16px}main{width:min(100%,420px);background:white;border:1px solid #dbe3ef;border-radius:22px;padding:26px;box-shadow:0 12px 40px #24365a15}small{color:#6754ac;letter-spacing:1px}h1{font-size:25px;margin:10px 0}p{color:#586983}label{display:block;font-weight:600;margin:24px 0 8px}input,button{width:100%;min-height:48px;font:inherit;border-radius:10px;padding:12px}input{border:1px solid #bdcbe0}button{margin-top:12px;border:0;background:#5545ad;color:white;font-weight:700}a{display:block;margin-top:20px;color:#355ab2}.error{color:#b52a41}</style><main><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 아카이브</h1><p>비밀번호를 입력해 주세요.</p>"""+('<p class="error" role="alert">'+html.escape(message)+'</p>' if message else '')+"""<form method="post" action="/fanart-archive/login"><label for="password">비밀번호</label><input id="password" type="password" name="password" autocomplete="current-password" required maxlength="200"><button type="submit">열람하기</button></form><a href="https://114130lena.github.io/abyss-bot/">운영센터로 돌아가기</a></main></html>"""
 
 
-def thumbnail(root,path):
+def thumbnail_key(path,mtime_ns,size_bytes,size=480):
+    # Keep existing 480px cache files valid across the upgrade.
+    raw=str(path)+str(mtime_ns)+str(size_bytes)
+    if size!=480: raw+=":"+str(size)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def thumbnail_target(root,path,size=480):
     st=path.stat()
-    key=hashlib.sha256((str(path)+str(st.st_mtime_ns)+str(st.st_size)).encode()).hexdigest()
-    cache=Path(root)/"archive_thumbnails"
-    target=cache/(key+".webp")
+    key=thumbnail_key(path,st.st_mtime_ns,st.st_size,size)
+    return Path(root)/"archive_thumbnails"/(key+".webp")
+
+
+def thumbnail(root,path,size=480):
+    if size not in THUMB_SIZES: raise ValueError("invalid thumbnail size")
+    target=thumbnail_target(root,path,size)
+    key=target.stem
+    cache=target.parent
+    if cache.is_symlink(): return None
+    if target.is_symlink(): return None
     if target.is_file(): return target
     with THUMB_LOCKS[int(key[:8],16)%len(THUMB_LOCKS)], THUMB_SLOTS:
+        if target.is_symlink(): return None
         if target.is_file(): return target
         from resource_guard import memory_pressure
         pressure=memory_pressure()
@@ -110,19 +132,107 @@ def thumbnail(root,path):
             return None
         try:
             with Image.open(path) as im:
+                if im.format=='JPEG': im.draft('RGB',(size,size))
                 if im.width*im.height>24000000:
                     logging.warning('GALLERY_THUMB_DEFERRED reason=pixel_limit')
                     return None
-                im.thumbnail((480,480))
+                im.thumbnail((size,size),reducing_gap=2.0)
                 im=ImageOps.exif_transpose(im).convert("RGB")
                 cache.mkdir(exist_ok=True)
                 temp=target.with_suffix(".tmp")
-                im.save(temp,format="WEBP",quality=78)
+                im.save(temp,format="WEBP",quality=75 if size==320 else 78)
                 temp.replace(target)
             return target
         except (OSError,ValueError,Image.DecompressionBombError) as exc:
             logging.warning('GALLERY_THUMB_FAILED type=%s',type(exc).__name__)
             return None
+
+
+def queue_previews(root,posts):
+    keyroot=str(Path(root).resolve())
+    with WARM_LOCK:
+        for post in posts:
+            for path in post["paths"]:
+                for size in THUMB_SIZES:
+                    item=(keyroot,path,size)
+                    if item in WARM_PENDING or len(WARM_QUEUE)>=WARM_QUEUE.maxlen: continue
+                    WARM_QUEUE.append(item);WARM_PENDING.add(item)
+
+
+def prune_thumbnails(root,now=None):
+    """Only remove obsolete generated cache entries, never creator_media files."""
+    now=time.time() if now is None else now
+    cache=Path(root)/"archive_thumbnails"
+    if cache.is_symlink() or not cache.is_dir(): return 0
+    base=(Path(root)/"creator_media").resolve()
+    with closing(connect(root)) as db:
+        live=set()
+        for relative,mtime,bytes_ in db.execute("SELECT relative_path,mtime_ns,bytes FROM images WHERE available=1"):
+            path=(base/relative).resolve()
+            if not path.is_relative_to(base): continue
+            live.update(thumbnail_key(path,mtime,bytes_,size)+".webp" for size in THUMB_SIZES)
+    removed=0
+    for path in cache.iterdir():
+        if removed>=200: break
+        if not re.fullmatch(r"[0-9a-f]{64}\.(?:webp|tmp)",path.name) or path.name in live: continue
+        try:
+            if not path.is_symlink() and path.is_file() and now-path.stat().st_mtime>86400:
+                path.unlink();removed+=1
+        except OSError: continue
+    return removed
+
+
+def warm_previews(root=ROOT):
+    """Prepare one thumbnail per tick; yield to alert and optional workers."""
+    from resource_guard import defer_optional,memory_pressure,cpu_pressure,optional_slot
+    root=Path(root).resolve()
+    cursor=""
+    last_cleanup=-3600
+    next_scan=0
+    failed={}
+    while True:
+        try:
+            with WARM_LOCK: queued=bool(WARM_QUEUE)
+            if not queued and time.monotonic()<next_scan:
+                time.sleep(10);continue
+            pressure=memory_pressure()
+            if pressure is None or pressure>=75 or defer_optional(root):
+                time.sleep(15);continue
+            cpu=cpu_pressure()
+            if cpu is None or cpu>=60 or shutil.disk_usage(root).free<1024**3:
+                time.sleep(15);continue
+            with optional_slot(root) as acquired:
+                if acquired:
+                    now=time.monotonic()
+                    if now-last_cleanup>=3600:
+                        prune_thumbnails(root)
+                        with closing(connect(root)) as db: ensure_gallery_index(db)
+                        last_cleanup=now
+                    with WARM_LOCK:
+                        if WARM_QUEUE:
+                            item=WARM_QUEUE.popleft();WARM_PENDING.discard(item)
+                        else: item=None
+                    if item is None:
+                        with closing(connect(root)) as db:
+                            batch=db.execute("SELECT relative_path FROM images WHERE available=1 AND relative_path>? ORDER BY relative_path LIMIT 24",(cursor,)).fetchall()
+                        if batch:
+                            cursor=batch[-1][0]
+                            queue_previews(root,[{"paths":[row[0] for row in batch]}])
+                        else:
+                            cursor=""
+                            next_scan=time.monotonic()+300
+                    elif item[0]==str(root):
+                        path=image_path(root,item[1])
+                        if path is not None:
+                            target=thumbnail_target(root,path,item[2])
+                            if not target.is_file() and failed.get(target.name,0)<=now:
+                                if thumbnail(root,path,item[2]) is None:
+                                    if len(failed)>=2048: failed.clear()
+                                    failed[target.name]=now+3600
+        except Exception as exc:
+            logging.warning("GALLERY_WARM_FAILED type=%s",type(exc).__name__)
+            time.sleep(15)
+        time.sleep(3)
 
 
 def images(root,query="",page=0,group="",sort="new"):
@@ -173,9 +283,9 @@ def post_key(source):
         pass
     return ""
 
-def post_catalog(root):
+def post_catalog(root, db=None):
     """Group only verified post IDs; retain unassociated files separately."""
-    with closing(connect(root)) as db:
+    with (closing(connect(root)) if db is None else nullcontext(db)) as db:
         files=dict(db.execute("SELECT relative_path,mtime_ns FROM images WHERE available=1"))
         posts={}
         associated=set()
@@ -238,6 +348,70 @@ def gallery_catalog(root):
         return posts
 
 
+def ensure_gallery_index(db):
+    # Generation changes only when the underlying gallery data actually changes.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gallery_revision_v1'").fetchone():
+        db.executescript("""
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS gallery_revision_v1 (id INTEGER PRIMARY KEY, source INTEGER NOT NULL, built INTEGER NOT NULL);
+        INSERT OR IGNORE INTO gallery_revision_v1 VALUES(1,0,-1);
+        CREATE TABLE IF NOT EXISTS gallery_posts_v1 (key TEXT PRIMARY KEY, artist TEXT NOT NULL, artist_fold TEXT NOT NULL, artist_missing INTEGER NOT NULL, stamp INTEGER NOT NULL, group_bits INTEGER NOT NULL, hay TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS gallery_new_v1 ON gallery_posts_v1(stamp DESC,key);
+        CREATE INDEX IF NOT EXISTS gallery_artist_v1 ON gallery_posts_v1(artist_missing,artist_fold,stamp DESC,key);
+        CREATE TRIGGER IF NOT EXISTS gallery_image_insert_v1 AFTER INSERT ON images BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
+        CREATE TRIGGER IF NOT EXISTS gallery_image_update_v1 AFTER UPDATE ON images BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
+        CREATE TRIGGER IF NOT EXISTS gallery_image_delete_v1 AFTER DELETE ON images BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
+        CREATE TRIGGER IF NOT EXISTS gallery_media_insert_v1 AFTER INSERT ON records WHEN NEW.kind LIKE 'media:%' BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
+        CREATE TRIGGER IF NOT EXISTS gallery_media_update_v1 AFTER UPDATE ON records WHEN NEW.kind LIKE 'media:%' OR OLD.kind LIKE 'media:%' BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
+        CREATE TRIGGER IF NOT EXISTS gallery_media_delete_v1 AFTER DELETE ON records WHEN OLD.kind LIKE 'media:%' BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
+        COMMIT;
+        """)
+    rev,built=db.execute("SELECT source,built FROM gallery_revision_v1 WHERE id=1").fetchone()
+    if rev==built: return
+    # Build from a consistent transaction and publish atomically; no partial index.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        rev,built=db.execute("SELECT source,built FROM gallery_revision_v1 WHERE id=1").fetchone()
+        if rev==built: return
+        posts=post_catalog(None,db=db)
+        db.execute("DELETE FROM gallery_posts_v1")
+        def records():
+            for p in posts.values():
+                groups=sorted(p["groups"])
+                bits=sum(1 if g=="hanayo" else 2 for g in groups)
+                hay=" ".join([p["artist"],p["source"],*p["paths"],*(GROUP_NAMES[g] for g in groups)]).casefold()
+                payload=json.dumps({k:p[k] for k in ("key","source","artist","paths","stamp")}|{"groups":groups},ensure_ascii=False)
+                yield p["key"],p["artist"],p["artist"].casefold(),int(not p["artist"]),p["stamp"],bits,hay,payload
+        db.executemany("INSERT INTO gallery_posts_v1 VALUES(?,?,?,?,?,?,?,?)",records())
+        db.execute("UPDATE gallery_revision_v1 SET built=? WHERE id=1",(rev,))
+
+
+def gallery_page(root,query,page,group,sort,favorites,saved):
+    with closing(connect(root)) as db:
+        ensure_gallery_index(db)
+        db.execute("BEGIN")
+        filters=[];args=[]
+        if group=="unknown": filters.append("group_bits=0")
+        elif group in GROUP_NAMES:
+            filters.append("(group_bits & ?) != 0");args.append(1 if group=="hanayo" else 2)
+        elif group: filters.append("0")
+        if query: filters.append("instr(hay,?)>0");args.append(query.casefold())
+        join=""
+        if favorites:
+            db.execute("CREATE TEMP TABLE gallery_saved (key TEXT PRIMARY KEY,saved_at INTEGER NOT NULL)")
+            db.executemany("INSERT INTO gallery_saved VALUES(?,?)",saved.items())
+            join=" JOIN gallery_saved USING(key)"
+        where=" WHERE "+" AND ".join(filters) if filters else ""
+        order="artist_missing,artist_fold,stamp DESC,key" if sort=="artist" else "saved_at DESC,stamp DESC,key" if favorites else "stamp DESC,key"
+        source=" FROM gallery_posts_v1"+join+where
+        total=db.execute("SELECT count(*)"+source,args).fetchone()[0]
+        page=min(page,max(0,(total-1)//PAGE_SIZE))
+        rows=[]
+        for payload, in db.execute("SELECT payload"+source+" ORDER BY "+order+" LIMIT ? OFFSET ?",[*args,PAGE_SIZE*2,page*PAGE_SIZE]):
+            post=json.loads(payload);post["groups"]=set(post["groups"]);rows.append(post)
+        return rows[:PAGE_SIZE],rows[PAGE_SIZE:],total,page
+
+
 def favorite_db(root):
     db=session_db(root)
     db.execute("CREATE TABLE IF NOT EXISTS favorites (post_key TEXT PRIMARY KEY, saved_at INTEGER NOT NULL)")
@@ -270,26 +444,18 @@ def set_favorite(root,key,enabled,owner=""):
 
 FAVORITE_SCRIPT = "(() => {\n  const status = document.getElementById(\"favorite-status\");\n  const count = document.getElementById(\"favorite-count\");\n  const grid = document.querySelector(\".grid\");\n  const favoriteMode = new URLSearchParams(location.search).get(\"favorites\") === \"1\";\n  let busy = false;\n  document.addEventListener(\"submit\", async (event) => {\n    const form = event.target;\n    if (!(form instanceof HTMLFormElement) || !form.matches(\"form.star\")) return;\n    event.preventDefault();\n    if (busy) return;\n    const button = form.querySelector(\"button\");\n    const enabled = form.elements.namedItem(\"enabled\");\n    const requested = enabled.value === \"1\";\n    busy = true;\n    button.disabled = true;\n    status.textContent = \"\";\n    try {\n      const response = await fetch(form.action, {\n        method: \"POST\", credentials: \"same-origin\", redirect: \"error\",\n        headers: {\"Accept\":\"application/json\"},\n        body: new URLSearchParams(new FormData(form))\n      });\n      if (response.status === 401) throw new Error(\"로그인이 만료되었습니다. 새로고침 후 다시 로그인해 주세요.\");\n      if (!response.ok) throw new Error(\"즐겨찾기 저장에 실패했습니다. 다시 시도해 주세요.\");\n      const result = await response.json();\n      if (typeof result.saved !== \"boolean\" || !Number.isInteger(result.count)) throw new Error(\"저장 결과를 확인할 수 없습니다.\");\n      enabled.value = result.saved ? \"0\" : \"1\";\n      button.textContent = result.saved ? \"★\" : \"☆\";\n      button.setAttribute(\"aria-pressed\", String(result.saved));\n      button.setAttribute(\"aria-label\", result.saved ? \"즐겨찾기 해제\" : \"즐겨찾기 추가\");\n      count.textContent = String(result.count);\n      status.textContent = result.saved ? \"즐겨찾기에 저장했습니다.\" : \"즐겨찾기에서 해제했습니다.\";\n      if (favoriteMode && !result.saved) {\n        const card = form.closest(\"article\");\n        // Keep the card's position for this visit; allow immediate undo without jumping.\n        card.classList.add(\"favorite-removed\");\n        card.querySelector(\".favorite-note\").textContent = \"저장 해제됨 · 다시 별표를 눌러 복구할 수 있습니다.\";\n      } else {\n        const card = form.closest(\"article\");\n        card.classList.remove(\"favorite-removed\");\n        card.querySelector(\".favorite-note\").textContent = \"\";\n      }\n    } catch (error) {\n      status.textContent = error.message || \"저장 실패. 다시 시도해 주세요.\";\n    } finally {\n      busy = false;\n      button.disabled = false;\n    }\n  });\n})();"
 
+FAVORITE_SCRIPT += "\n" + "(() => {\n  const grid = document.querySelector(\".grid\");\n  const pages = document.getElementById(\"gallery-pages\");\n  if (!grid || !pages) return;\n  let loading = false;\n  const retries = new WeakMap();\n  grid.addEventListener(\"error\", event => {\n    const image = event.target;\n    if (!(image instanceof HTMLImageElement) || !grid.contains(image)) return;\n    const attempt = retries.get(image) || 0;\n    if (attempt >= 2) return;\n    retries.set(image, attempt + 1);\n    const src = image.currentSrc || image.src;\n    setTimeout(() => {\n      if (!image.isConnected || (image.complete && image.naturalWidth)) return;\n      image.removeAttribute(\"srcset\");\n      const url = new URL(src, location.href);\n      if (url.origin !== location.origin) return;\n      url.searchParams.set(\"retry\", String(attempt + 1));\n      image.src = url.href;\n    }, attempt === 0 ? 3000 : 9000);\n  }, true);\n  let observer;\n  async function next(event) {\n    if (event) event.preventDefault();\n    const link = document.getElementById(\"gallery-next\");\n    if (!link || loading) return;\n    loading = true;\n    if (observer) observer.unobserve(link);\n    const label = \"다음 게시글 불러오기\";\n    link.textContent = \"불러오는 중…\";\n    try {\n      const response = await fetch(link.href, {credentials:\"same-origin\",cache:\"no-store\"});\n      if (!response.ok) throw Error(\"목록을 불러오지 못했습니다.\");\n      const doc = new DOMParser().parseFromString(await response.text(), \"text/html\");\n      const cards = doc.querySelectorAll(\".grid > article\");\n      if (!cards.length || !doc.getElementById(\"gallery-pages\")) throw Error(\"다음 페이지 없음\");\n      const keys = new Set(Array.from(grid.querySelectorAll('input[name=\"key\"]'), input => input.value));\n      for (const card of cards) { const key=card.querySelector('input[name=\"key\"]')?.value; if(key && !keys.has(key)){grid.append(document.importNode(card,true));keys.add(key);} }\n      const following = doc.getElementById(\"gallery-next\");\n      if (following) { link.href = new URL(following.getAttribute(\"href\"), response.url).href; link.textContent = label; }\n      else link.remove();\n    } catch (error) { link.textContent = \"다시 불러오기\"; }\n    finally { loading = false; }\n    const following = document.getElementById(\"gallery-next\");\n    if (following && observer && following.textContent !== \"다시 불러오기\") observer.observe(following);\n  }\n  pages.addEventListener(\"click\", event => {\n    if (event.target.closest(\"#gallery-next\")) next(event);\n  });\n  if (\"IntersectionObserver\" in window) {\n    observer = new IntersectionObserver(entries => {\n      if (entries.some(entry => entry.isIntersecting)) next();\n    }, {rootMargin:\"120px\"});\n    const link = document.getElementById(\"gallery-next\");\n    if (link) observer.observe(link);\n  }\n})();"
+
 def gallery(root,query="",page=0,group="",sort="new",favorites=False,owner=""):
     from urllib.parse import urlencode
     esc=html.escape
     saved=favorite_keys(root,owner)
-    posts=gallery_catalog(root)
-    rows=[]
-    for post in posts.values():
-        if favorites and post["key"] not in saved: continue
-        if group=="unknown" and post["groups"]: continue
-        if group and group!="unknown" and group not in post["groups"]: continue
-        hay=" ".join([post["artist"],post["source"],*post["paths"],*(GROUP_NAMES[g] for g in post["groups"])])
-        if query.casefold() not in hay.casefold(): continue
-        rows.append(post)
-    rows.sort(key=lambda p:(not bool(p["artist"]),p["artist"].casefold(),-p["stamp"]) if sort=="artist" else (-saved.get(p["key"],0),-p["stamp"]) if favorites else (-p["stamp"],))
-    total=len(rows)
-    page=min(page,max(0,(total-1)//PAGE_SIZE))
+    rows,next_rows,total,page=gallery_page(root,query,page,group,sort,favorites,saved)
+    queue_previews(root,[*rows,*next_rows])
     def url(p=0,g=group,f=favorites):
         return "?"+urlencode({"q":query,"group":g,"sort":sort,"page":p,"favorites":int(f)})
     cards=[]
-    for item in rows[page*PAGE_SIZE:(page+1)*PAGE_SIZE]:
+    for item in rows:
         key=item["key"]
         marked=key in saved
         group_label=" · ".join(GROUP_NAMES[g] for g in sorted(item["groups"])) or "미분류"
@@ -297,17 +463,20 @@ def gallery(root,query="",page=0,group="",sort="new",favorites=False,owner=""):
         pics=[]
         for i,path in enumerate(item["paths"]):
             src="image?path="+quote(path,safe="")
-            pics.append('<a href="'+esc(src,quote=True)+'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="'+esc(src+"&thumb=1",quote=True)+'" alt="팬아트 '+str(i+1)+'"></a>')
+            small=esc(src+"&thumb=1&size=320",quote=True)
+            large=esc(src+"&thumb=1&size=480",quote=True)
+            priority=' loading="eager" fetchpriority="high"' if len(cards)==0 and i==0 else ' loading="lazy"'
+            pics.append('<a href="'+esc(src,quote=True)+'" target="_blank" rel="noopener"><img'+priority+' decoding="async" src="'+large+'" srcset="'+small+' 320w, '+large+' 480w" sizes="(max-width: 600px) 300px, 480px" alt="팬아트 '+str(i+1)+' · 원본 보기"></a>')
         star='<form class="star" method="post" action="/fanart-archive/favorite"><input type="hidden" name="key" value="'+esc(key,quote=True)+'"><input type="hidden" name="enabled" value="'+("0" if marked else "1")+'"><input type="hidden" name="return" value="'+esc(url(page),quote=True)+'"><button type="submit" aria-label="'+("즐겨찾기 해제" if marked else "즐겨찾기 추가")+'" aria-pressed="'+str(marked).lower()+'">'+("★" if marked else "☆")+'</button></form>'
         color=next(iter(item["groups"])) if len(item["groups"])==1 else ""
         cards.append('<article class="'+color+'"><div class="cardhead"><div><strong>'+esc(item["artist"] or "작가 미확인")+'</strong><small>'+esc(group_label)+' · 사진 '+str(len(pics))+'장</small></div>'+star+'</div><div class="photos">'+''.join(pics)+'</div><div class="foot">'+original+'<small class="favorite-note"></small></div></article>')
     tabs=''.join('<a href="'+esc(url(g=g),quote=True)+'"'+(' aria-current="page"' if g==group else '')+'>'+label+'</a>' for g,label in (("","전체"),("hanayo","히요리"),("sakihane","후야"),("unknown","미분류")))
     modes='<a href="'+esc(url(f=False),quote=True)+'"'+(' aria-current="page"' if not favorites else '')+'>전체 게시글</a><a href="'+esc(url(f=True),quote=True)+'"'+(' aria-current="page"' if favorites else '')+'>★ 내 즐겨찾기 (<span id="favorite-count">'+str(len(saved))+'</span>)</a>'
     options=''.join('<option value="'+v+'"'+(' selected' if v==sort else '')+'>'+label+'</option>' for v,label in (("new","최신순"),("artist","작가별")))
-    pages=('<a href="'+esc(url(page-1),quote=True)+'">이전</a>' if page else '')+('<a href="'+esc(url(page+1),quote=True)+'">다음</a>' if (page+1)*PAGE_SIZE<total else '')
+    pages=('<a href="'+esc(url(page-1),quote=True)+'">이전</a>' if page else '')+('<a id="gallery-next" href="'+esc(url(page+1),quote=True)+'">다음 게시글 불러오기</a>' if (page+1)*PAGE_SIZE<total else '')
     return """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABYSS · 팬아트</title><style>
 *{box-sizing:border-box}body{margin:0;background:#edf1f8;color:#17243b;font:15px system-ui,sans-serif}main{max-width:1300px;margin:auto;padding:22px}header{background:linear-gradient(125deg,#24365e,#6b4cb0);color:white;padding:22px;border-radius:18px}header h1{margin:8px 0}header form{margin:0}header button{background:white;color:#453c82}nav,.search{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}nav a,input,select,button{font:inherit;padding:10px;border:1px solid #cdd6e6;border-radius:9px;background:white;color:#35436a}nav a{text-decoration:none}nav a[aria-current]{background:#e1e5fa;border-color:#8275bd;font-weight:bold}button{cursor:pointer}.search input[type=search]{flex:1;min-width:120px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}article{background:white;border:1px solid #dbe3ef;border-radius:14px;padding:12px;min-width:0}.hanayo{border-top:4px solid #d57498}.sakihane{border-top:4px solid #8275bd}.cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.cardhead small{display:block;color:#586983;overflow-wrap:anywhere}.star{margin:0}.star button{font-size:25px;line-height:1;min-width:44px;min-height:44px;color:#726b8c}.star button[aria-pressed=true]{color:#a86a00;background:#fff7df;border-color:#e4c16f}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.photos a:only-child{grid-column:1/-1}.photos img{display:block;width:100%;aspect-ratio:4/5;object-fit:contain;background:#edf1f8;border-radius:7px}.photos a:only-child img{aspect-ratio:4/3}.foot{margin-top:10px}.favorite-note{display:block;color:#586983}.favorite-removed{opacity:.72}.star button:disabled{opacity:.5}#favorite-status{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);max-width:90vw;z-index:8;background:#253458;color:white;padding:10px 14px;border-radius:10px;font-size:13px;pointer-events:none}#favorite-status:empty{display:none}a{color:#355ab2}small{font-size:12px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:minmax(0,1fr)}header{padding:16px}nav a,button{min-height:44px}.photos img{max-height:270px}}
-</style><main><header><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 갤러리</h1><p>게시글 단위 · 별표로 즐겨찾기</p><form method="post" action="/fanart-archive/logout"><button>로그아웃</button></form></header>"""+('<details><summary>내 보관함 · 다른 기기 연동</summary><p>아래 비밀 코드를 안전한 곳에 보관하세요. 코드를 가진 사람은 내 보관함을 사용할 수 있습니다.</p><input readonly aria-label="내 보관함 코드" value="'+esc(owner,quote=True)+'"><form method="post" action="/fanart-archive/owner"><input name="code" type="password" required minlength="43" maxlength="43" placeholder="기존 보관함 코드"><button>보관함 연결</button></form><p>연결하면 현재 브라우저의 보관함이 전환됩니다. 기존 목록은 삭제되지 않습니다.</p></details>' if valid_owner(owner) else '')+'<nav>'+modes+'</nav><nav>'+tabs+'</nav><form class="search"><input type="search" name="q" placeholder="작가 · 원문 검색" value="'+esc(query,quote=True)+'"><input type="hidden" name="group" value="'+esc(group,quote=True)+'"><input type="hidden" name="favorites" value="'+str(int(favorites))+'"><select name="sort">'+options+'</select><button>검색</button></form><p>'+str(total)+'개 게시글 · '+str(page+1)+' 페이지</p><div class="grid">'+(''.join(cards) or '<p>표시할 게시글이 없습니다.</p>')+'</div><nav>'+pages+'</nav><div id="favorite-status" role="status" aria-live="polite"></div><script src="favorite.js" defer></script></main></html>'
+</style><main><header><small>ABYSS / PRIVATE COLLECTION</small><h1>팬아트 갤러리</h1><p>게시글 단위 · 별표로 즐겨찾기</p><form method="post" action="/fanart-archive/logout"><button>로그아웃</button></form></header>"""+('<details><summary>내 보관함 · 다른 기기 연동</summary><p>아래 비밀 코드를 안전한 곳에 보관하세요. 코드를 가진 사람은 내 보관함을 사용할 수 있습니다.</p><input readonly aria-label="내 보관함 코드" value="'+esc(owner,quote=True)+'"><form method="post" action="/fanart-archive/owner"><input name="code" type="password" required minlength="43" maxlength="43" placeholder="기존 보관함 코드"><button>보관함 연결</button></form><p>연결하면 현재 브라우저의 보관함이 전환됩니다. 기존 목록은 삭제되지 않습니다.</p></details>' if valid_owner(owner) else '')+'<nav>'+modes+'</nav><nav>'+tabs+'</nav><form class="search"><input type="search" name="q" placeholder="작가 · 원문 검색" value="'+esc(query,quote=True)+'"><input type="hidden" name="group" value="'+esc(group,quote=True)+'"><input type="hidden" name="favorites" value="'+str(int(favorites))+'"><select name="sort">'+options+'</select><button>검색</button></form><p>'+str(total)+'개 게시글 · '+str(page+1)+' 페이지</p><div class="grid">'+(''.join(cards) or '<p>표시할 게시글이 없습니다.</p>')+'</div><nav id="gallery-pages">'+pages+'</nav><div id="favorite-status" role="status" aria-live="polite"></div><script src="favorite.js" defer></script></main></html>'
 
 class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
@@ -462,16 +631,25 @@ class Handler(BaseHTTPRequestHandler):
             if p is None: self.send_error(404);return
             fallback=False
             if q.get("thumb")==["1"]:
-                # If resizing is unsafe or unavailable, stream the original
-                # without decoding it on the server. Keep authentication and
-                # resource limits intact; retry thumbnail generation next visit.
+                # Sized gallery requests never stream the original. Legacy
+                # clients retain their authenticated original fallback.
+                size_arg=q.get("size",[""])[0]
+                if size_arg not in ("","320","480"):
+                    self.send_error(400);return
+                size=int(size_arg or "480")
                 try:
-                    preview=thumbnail(ROOT,p)
+                    preview=thumbnail(ROOT,p,size) if size_arg else thumbnail(ROOT,p)
+                    if preview is None and size_arg:
+                        alternate=thumbnail_target(ROOT,p,480 if size==320 else 320)
+                        if not alternate.parent.is_symlink() and not alternate.is_symlink() and alternate.is_file(): preview=alternate
                 except OSError as exc:
                     logging.warning("GALLERY_THUMB_FAILED type=%s",type(exc).__name__)
                     preview=None
                 if preview is not None:
                     p=preview
+                elif size_arg:
+                    queue_previews(ROOT,[{"paths":[q.get("path",[""])[0]]}])
+                    self.send_response(503);self.send_header("Retry-After","3");self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers();return
                 else:
                     fallback=True
                     logging.info("GALLERY_THUMB_ORIGINAL_FALLBACK")
@@ -495,4 +673,5 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
 
 if __name__=="__main__":
+    threading.Thread(target=warm_previews,name="gallery-preview-warm",daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1",18765),Handler).serve_forever()
