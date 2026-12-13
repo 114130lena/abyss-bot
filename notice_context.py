@@ -238,8 +238,20 @@ def merge_schedule_frames(events,frames,published,posted,analyze_primary):
             event["evidence"]=frame.evidence
             positives.add(key)
             candidates.append(event)
-    output=[e for e in events if (e["date"],e["status"]) not in rejected-positives]
+    # Detect two distinct explicitly scoped start times before merging.
+    # Preserve an established explicit reschedule, otherwise abstain.
+    clocks={}
     for event in candidates:
+        if event["status"]=="scheduled" and event.get("time"):
+            clocks.setdefault(event["date"],set()).add((event["time"],event.get("time_note","")))
+    changed={e["date"] for e in events if e.get("kind")=="🔄 일정 변경 안내" and e.get("time")}
+    conflicting={day for day,values in clocks.items()
+                 if len({value[0] for value in values})>1 and day not in changed}
+    output=[e for e in events if (e["date"],e["status"]) not in rejected-positives
+            and not (e["status"]=="scheduled" and e["date"] in conflicting)]
+    for event in candidates:
+        if event["status"]=="scheduled" and event["date"] in conflicting:
+            continue
         same=[e for e in output if e["date"]==event["date"] and e["status"]==event["status"]
               and (e["topic"]=="x_space")== (event["topic"]=="x_space")]
         if same:
@@ -251,7 +263,7 @@ def merge_schedule_frames(events,frames,published,posted,analyze_primary):
             # events. A local date heading cannot overrule existing evidence.
             if event["time"] and any(e.get("time") and e["time"]!=event["time"] for e in same):
                 continue
-            if event["time"] and not any(e.get("time") or e.get("time_note") for e in same):
+            if event["time"] and not any(e.get("time") or (e.get("time_note") and e["time_note"]!="시간 미정") for e in same):
                 output.extend([event])
             continue
         output.append(event)
