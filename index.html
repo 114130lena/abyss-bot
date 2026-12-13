@@ -292,7 +292,11 @@ function renderIncidentTimeline(d,stale){
  if(week&&Number.isInteger(week.observed)&&week.observed>0){
   node('h3','최근 7일 관측 안정성',root);
   node('p','관측 '+week.observed+' / '+week.expected+'회 · 누락 '+week.missing+'회',root);
-  node('small','15분 단위 집계 기준 · 실제 연속 가동률이나 게시글 전송 성공률은 아닙니다. 미확인 기록은 정상으로 계산하지 않습니다.',root);
+  const local=d.reliability?.source==='server_local';
+  node('small',(local?'서버 자체 관측':'공개 집계 시점 관측')+' · 15분 단위 · 연속 가동률이나 전송 성공률이 아닙니다. 미확인 기록은 정상으로 계산하지 않습니다.',root);
+  if(local&&d.reliability.last_observed_at)node('p','서버 마지막 관측 '+date(d.reliability.last_observed_at*1000),root);
+  if(local&&d.reliability_before_local){const old=d.reliability_before_local;node('small','전환 전 공개 집계 기록 '+old.observed+' / '+old.expected+'회 · 누락 '+old.missing+'회 (서버 관측과 별도 보존)',root);}
+
   for(const [key,counts] of Object.entries(week.services||{})){
    const row=node('div','',root);row.className='worker-line';
    node('strong',labels[key]||key,row);
