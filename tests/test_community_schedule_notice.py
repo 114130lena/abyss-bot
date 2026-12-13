@@ -351,5 +351,55 @@ class CafeScheduleTimeTests(unittest.TestCase):
             "2026-12-13T15:08:00+09:00")
         self.assertFalse(any(e["status"]=="break" for e in events))
 
+
+    def test_structured_weekday_schedule_uses_explicit_week_scope(self):
+        published="2026-12-13T15:08:00+09:00"
+        events=notice.analyze_schedule("다음 주 방송 일정",
+            "화요일은 휴방입니다. 수요일은 오후 8시 방송 예정입니다. 목요일은 방송 시간이 미정입니다.",
+            published)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+          [("2026-12-15","break",""),("2026-12-16","scheduled","20:00"),("2026-12-17","scheduled","")])
+
+    def test_structured_headings_and_clock_roles(self):
+        published="2026-12-13T15:08:00+09:00"
+        events=notice.analyze_schedule("방송 일정",
+            "12월 15일\n휴방입니다\n12월 16일\n오후 8시에 방송 시작합니다",
+            published)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+                         [("2026-12-15","break",""),("2026-12-16","scheduled","20:00")])
+
+    def test_structured_date_list_and_multiple_clauses(self):
+        published="2026-12-13T15:08:00+09:00"
+        events=notice.analyze_schedule("12월 13일 방송 일정",
+            "오늘 오후 7시 방송합니다! 15일, 16일, 17일 휴방입니다",published)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+          [("2026-12-13","scheduled","19:00"),("2026-12-15","break",""),
+           ("2026-12-16","break",""),("2026-12-17","break","")])
+        events=notice.analyze_schedule("방송 일정",
+            "오늘 오후 7시 방송, 내일 휴방, 모레 오후 8시 방송",published)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+          [("2026-12-13","scheduled","19:00"),("2026-12-14","break",""),("2026-12-15","scheduled","20:00")])
+
+    def test_structured_frame_excludes_tentative_and_personal_dates(self):
+        from discord_v2 import _parse_korean_datetime
+        from notice_context import schedule_frames
+        published="2026-12-13T15:08:00+09:00"
+        body=("오늘 오후 7시 방송합니다! 내일 오전 8시 병원 예약이 있어요! "
+              "15일은 휴방할 수도 있어요! 16일 방송 예정입니다!")
+        frames=schedule_frames("방송 일정",body,_parse_korean_datetime(published),notice._event_key)
+        self.assertEqual([(f.days[0],f.action,f.certainty) for f in frames],
+          [("2026-12-13","scheduled","explicit"),("2026-12-14","other","excluded"),
+           ("2026-12-15","break","tentative"),("2026-12-16","scheduled","explicit")])
+        events=notice.analyze_schedule("방송 일정",body,published)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+          [("2026-12-13","scheduled","19:00"),("2026-12-16","scheduled","")])
+
+    def test_structured_weekday_no_implicit_next_week(self):
+        from discord_v2 import _parse_korean_datetime
+        from notice_context import schedule_frames
+        published="2026-12-13T15:08:00+09:00"
+        self.assertEqual(schedule_frames("공지","화요일은 휴방입니다",
+                         _parse_korean_datetime(published),notice._event_key),[])
+
 if __name__ == "__main__":
     unittest.main()
