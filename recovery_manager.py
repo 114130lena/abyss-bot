@@ -72,7 +72,7 @@ def public_status(root=ROOT):
         if not isinstance(worker_report,dict) or not isinstance(worker_report.get("workers"),dict) or not 0<=now-int(worker_report["checked_at"])<=3600: worker_report={}
     except (OSError,ValueError,KeyError,TypeError): worker_report={}
     workers={name:{"status":row.get("status"),"age_seconds":row.get("age_seconds")} for name,row in worker_report.get("workers",{}).items() if name in WATCHED and isinstance(row,dict) and row.get("status") in ("responsive","stalled") and type(row.get("age_seconds")) is int}
-    return {"schedule_quality":schedule_quality,"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+    return {"local_reliability":read_local_reliability(root,now),"schedule_quality":schedule_quality,"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
 def _valid_backup(path):
     if not path.is_file() or path.is_symlink(): return False
     try:
@@ -411,4 +411,107 @@ def reliability_history(plan, previous=None, now=None):
             summary[key]={status:sum(v["counts"].get(key,{}).get(status,0) for v in rows)
                           for status in ("normal","failed","unknown")}
         result["week"]={"expected":expected,"observed":slots,"missing":max(0,expected-slots),"services":summary}
+    return result
+
+
+# Local sampling is independent of GitHub Actions schedule/SSH/publication.
+# It reads existing telemetry only, never performs a network check or retries
+# a service. One actual observation per 15-minute slot.
+def _local_bridge_status(now,path=None):
+    if os.getenv("X_BLUEBIRD_BRIDGE_ENABLED","1").strip().lower() in ("0","false","off","no"):
+        return {"status":"disabled"}
+    path=Path(path or os.getenv("X_BLUEBIRD_BRIDGE_PATH","/home/ubuntu/bluebird-shadow/data/bluebird_bridge_events.json"))
+    result={"status":"unverified"}
+    try:
+        if path.stat().st_size>1500000: return result
+        raw=json.loads(path.read_text())
+        stamp=raw.get("updated_at")
+        if raw.get("version")!=1 or type(stamp) is not int or not 0<=now-stamp<=240:
+            return result
+        users=raw.get("users")
+        health=raw.get("health")
+        if not isinstance(users,dict) or not isinstance(health,dict): return result
+        accounts={}
+        for key in ("hanayohiyori","sakihanehuya"):
+            if not isinstance(users.get(key),list): return result
+            h=health.get(key) or {}
+            checked=h.get("checked_at")
+            success=h.get("last_success")
+            status=h.get("status")
+            if type(checked) is not int or not 0<=now-checked<=240 or status not in ("normal","failed","partial"):
+                status="unknown"
+            if status=="normal" and (type(success) is not int or not 0<=now-success<=240):
+                status="unknown"
+            accounts[key]={"status":status,"last_success":success if type(success) is int else None,
+                           "reason":h.get("reason") if h.get("reason") in INCIDENT_ACTIONS else None}
+        statuses=[h["status"] for h in accounts.values()]
+        result["accounts"]=accounts
+        result["status"]="fresh" if all(v=="normal" for v in statuses) else "failed" if all(v=="failed" for v in statuses) else "degraded" if any(v in ("failed","partial") for v in statuses) else "unverified"
+    except (OSError,ValueError,TypeError,AttributeError,KeyError):
+        pass
+    return result
+
+def _local_reliability_path(root):
+    return Path(root)/"reliability-local.json"
+
+def read_local_reliability(root=ROOT,now=None):
+    now=int(time.time() if now is None else now)
+    try:
+        previous=json.loads(_local_reliability_path(root).read_text())
+        if previous.get("source")!="server_local" or previous.get("version")!=1:
+            return None
+        last=previous.get("last_slot")
+        if type(last) is not int or last>now//900: return None
+        # Recompute gaps to the actual current time without inventing samples.
+        result=reliability_history({},previous,now=now)
+        result["source"]="server_local"
+        result["last_observed_at"]=previous.get("last_observed_at")
+        return result
+    except (OSError,ValueError,TypeError,AttributeError,KeyError):
+        return None
+
+def record_local_reliability(root=ROOT,now=None,bridge_path=None):
+    root=Path(root)
+    now=int(time.time() if now is None else now)
+    previous=read_local_reliability(root,now)
+    if previous and previous.get("last_slot")==now//900: return False
+    # No old public snapshot can supply current evidence.
+    try: services=_read(root)
+    except (OSError,ValueError,TypeError): services={}
+    plan=incident_plan({"checked_at":now,"services":services,
+                        "bluebird_bridge":_local_bridge_status(now,bridge_path)},now=now)
+    result=reliability_history(plan,previous,now=now)
+    result["source"]="server_local"
+    result["last_observed_at"]=now
+    fd,tmp=tempfile.mkstemp(dir=root,prefix=".reliability-")
+    try:
+        with os.fdopen(fd,"w") as out:
+            json.dump(result,out,separators=(",",":"))
+        os.replace(tmp,_local_reliability_path(root))
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+    return True
+
+def publication_reliability(data,previous,now=None):
+    """Do not double-count overlapping server/publication observations."""
+    now=int(time.time() if now is None else now)
+    local=data.pop("local_reliability",None)
+    old=previous.get("reliability") or {}
+    if isinstance(local,dict) and local.get("source")=="server_local":
+        # Retain the pre-migration summary separately for audit, not as local
+        # observations. No invented backfill of missing slots.
+        if old.get("source")!="server_local" and old.get("week"):
+            data["reliability_before_local"]=old["week"]
+        elif previous.get("reliability_before_local"):
+            data["reliability_before_local"]=previous["reliability_before_local"]
+        return local
+    if old.get("source")=="server_local":
+        result=reliability_history({},old,now=now)
+        result["source"]="server_local"
+        result["last_observed_at"]=old.get("last_observed_at")
+        if previous.get("reliability_before_local"):
+            data["reliability_before_local"]=previous["reliability_before_local"]
+        return result
+    result=reliability_history(data.get("diagnosis",{}),old,now=now)
+    result["source"]="publication"
     return result
