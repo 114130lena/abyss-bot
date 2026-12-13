@@ -169,6 +169,18 @@ def _art_sha256(path):
                               stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+@lru_cache(maxsize=4096)
+def _cached_art_geometry(path_text, device, inode, size, mtime_ns, ctime_ns):
+    with Image.open(path_text) as image:
+        return bool(getattr(image, "is_animated", False)), _display_size_without_decoding(image)
+
+
+def _art_geometry(path):
+    stat = path.stat()
+    return _cached_art_geometry(str(path), stat.st_dev, stat.st_ino,
+                                stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
 def approved_hanayo_art():
     """Reject every other creator, unapproved candidate, and path traversal."""
     base = media_base()
@@ -200,13 +212,13 @@ def approved_hanayo_art():
         try:
             if _art_sha256(path) != entry["sha256"]:
                 continue
-            with Image.open(path) as img:
-                if getattr(img, "is_animated", False):
-                    continue
-                framing = kind(*_display_size_without_decoding(img))
-                if framing not in ("16:9", "16:10", "landscape_fit",
-                                   "square_fit", "portrait_fit"):
-                    continue
+            animated, dimensions = _art_geometry(path)
+            if animated:
+                continue
+            framing = kind(*dimensions)
+            if framing not in ("16:9", "16:10", "landscape_fit",
+                               "square_fit", "portrait_fit"):
+                continue
         except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
             continue
         seen.add(entry["sha256"])
@@ -260,16 +272,13 @@ def collected_hanayo_art():
             if not 0 < path.stat().st_size <= 12 * 1024 * 1024:
                 continue
             try:
-                with Image.open(path) as img:
-                    if getattr(img, "is_animated", False):
-                        continue
-                    dimensions = _display_size_without_decoding(img)
-                    framing = kind(*dimensions)
-                    # Fit wider-ranging artwork without cutting out the
-                    # character. Exclude only highly vertical legacy fits.
-                    if framing not in ("16:9", "16:10", "landscape_fit",
-                                       "square_fit", "portrait_fit"):
-                        continue
+                animated, dimensions = _art_geometry(path)
+                if animated:
+                    continue
+                framing = kind(*dimensions)
+                if framing not in ("16:9", "16:10", "landscape_fit",
+                                   "square_fit", "portrait_fit"):
+                    continue
                 if vision_enabled():
                     visual = vision_classification(path)
                     if not visual or not visual.get("banner_eligible"):
@@ -339,16 +348,12 @@ def collected_huya_art():
             if not 0 < path.stat().st_size <= 12 * 1024 * 1024:
                 continue
             try:
-                with Image.open(path) as img:
-                    if getattr(img, "is_animated", False):
-                        continue
-                    width, height = _display_size_without_decoding(img)
-                    framing = kind(width, height)
-                    # Explicitly require long horizontal Huya images.
-                    if framing not in ("16:9", "16:10", "landscape_fit"):
-                        continue
-                    if width / height < 1.25:
-                        continue
+                animated, (width, height) = _art_geometry(path)
+                if animated:
+                    continue
+                framing = kind(width, height)
+                if framing not in ("16:9", "16:10", "landscape_fit") or width / height < 1.25:
+                    continue
                 digest = _art_sha256(path)
             except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
                 continue
