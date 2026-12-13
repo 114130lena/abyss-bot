@@ -202,11 +202,13 @@ def notify(article, role_id, menu_id, group):
     title = " ".join(article["title"].split())[:300]
     summary, images = article_detail(article)
     from notice_intelligence import analyze_schedule
+    schedule_diagnostics={}
     try:
-        schedule_events = analyze_schedule(title, summary, article.get("date", ""))
+        schedule_events = analyze_schedule(title, summary, article.get("date", ""),group=group,diagnostics=schedule_diagnostics)
     except Exception:
         logging.exception("카페 공지 분석 실패")
         schedule_events = []
+        schedule_diagnostics={"analysis_exception":True}
     payload = unified_alert(
         "cafe", creator, get_banner(group), role_id,
         title=title, body=summary,
@@ -225,7 +227,7 @@ def notify(article, role_id, menu_id, group):
     send_webhook(WEBHOOK_URL, payload)
     try:
         from notice_intelligence import record_schedule
-        record_schedule(group, title, summary, article.get("date", ""), article["url"], events=schedule_events)
+        record_schedule(group, title, summary, article.get("date", ""), article["url"], events=schedule_events,diagnostics=schedule_diagnostics)
     except Exception:
         logging.exception("카페 일정 추적 오류(알림은 정상 전송)")
     logging.info("카페 게시판 %s 새 글 알림 전송: %s", menu_id, article["title"])
