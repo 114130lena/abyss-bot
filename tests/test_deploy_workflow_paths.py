@@ -41,12 +41,21 @@ class DeployWorkflowTests(unittest.TestCase):
             if line.startswith("        run: |"):
                 inside = True
                 continue
-            if inside and line.startswith("      - name:"):
+            if inside and (line.startswith("      - name:") or line == "  release:"):
                 inside = False
             if not inside or not line.strip():
                 continue
             self.assertTrue(line.startswith("          "),
                             "Workflow shell escaped YAML block at line %d: %r" % (index, line))
+
+    def test_release_is_gated_on_successful_main_deployment(self):
+        source = WORKFLOW.read_text(encoding="utf-8").split("\n  release:",1)[1]
+        self.assertIn("needs: deploy", source)
+        self.assertIn("needs.deploy.result == 'success'", source)
+        self.assertIn("github.ref == 'refs/heads/main'", source)
+        self.assertIn('gh release view "$tag"', source)
+        self.assertIn('gh release create "$tag" --target "$GITHUB_SHA"', source)
+        self.assertNotIn("git tag -f", source)
 
     def test_search_regression_is_actually_discovered(self):
         source = WORKFLOW.read_text(encoding="utf-8")
