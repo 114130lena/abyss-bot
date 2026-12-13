@@ -60,5 +60,46 @@ class GalleryAuthTests(unittest.TestCase):
                     server.server_close()
                     thread.join(timeout=5)
                     gallery.ATTEMPTS.clear()
+    def test_image_cache_auth_and_thumbnail_failure(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            image=root/"sample.png"
+            Image.new("RGB",(20,20),"red").save(image)
+            config={"generation":secrets.token_hex(32)}
+            token=gallery.create_session(root,config)
+            with patch.object(gallery,"ROOT",root), patch.object(gallery,"auth_config",return_value=config), patch.object(gallery,"image_path",return_value=image):
+                server=gallery.ThreadingHTTPServer(("127.0.0.1",0),gallery.Handler)
+                thread=threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                def request(path,auth=True,etag=None):
+                    client=HTTPConnection("127.0.0.1",server.server_port,timeout=5)
+                    headers={"Host":"127.0.0.1:18765"}
+                    if auth: headers["Cookie"]=gallery.COOKIE+"="+token
+                    if etag: headers["If-None-Match"]=etag
+                    try:
+                        client.request("GET",path,headers=headers)
+                        response=client.getresponse()
+                        return response.status,dict(response.getheaders()),response.read()
+                    finally:
+                        client.close()
+                try:
+                    code,headers,body=request("/image?path=sample.png")
+                    self.assertEqual(code,200)
+                    self.assertEqual(body,image.read_bytes())
+                    self.assertEqual(headers["Cache-Control"],"private, no-cache")
+                    self.assertEqual(request("/image?path=sample.png",etag=headers["ETag"])[0],304)
+                    self.assertEqual(request("/image?path=sample.png",auth=False,etag=headers["ETag"])[0],401)
+                    with patch.object(gallery,"thumbnail",return_value=None):
+                        code,headers,body=request("/image?path=sample.png&thumb=1")
+                        self.assertEqual(code,200)
+                        self.assertEqual(headers["Content-Type"],"image/svg+xml")
+                        self.assertEqual(headers["Cache-Control"],"no-store")
+                        self.assertIn(b"<svg",body)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=5)
+
     def test_missing_config_fails_closed(self):
         self.assertFalse(gallery.valid_session(Path("/nonexistent"),"x"*43,None))

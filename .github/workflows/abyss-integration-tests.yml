@@ -17,6 +17,8 @@ on:
       - 'twitter_*'
       - 'x_*'
       - 'fanart_*'
+      - 'archive_gallery.py'
+      - 'site/index.html'
       - 'health_monitor.py'
       - 'delivery_latency.py'
       - 'delivery_review.py'
