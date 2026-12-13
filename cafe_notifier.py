@@ -252,6 +252,12 @@ def _check_cafe_board(board):
     seen_set = set(seen)
     new_articles = [article for article in articles if article["id"] not in seen_set]
     new_articles.reverse()
+    if new_articles:
+        try:
+            from recovery_manager import observe_cafe_expected
+            observe_cafe_expected(menu_id,new_articles)
+        except Exception:
+            logging.warning("CAFE_DELIVERY_OBSERVATION_UNAVAILABLE")
     for article in new_articles:
         notify(article, None, menu_id, board["group"])
         seen.insert(0, article["id"])

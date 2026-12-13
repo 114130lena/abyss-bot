@@ -288,6 +288,35 @@ function renderIncidentTimeline(d,stale){
  const root=$('incidentTimeline');root.replaceChildren();
  const hist=d.incident_history,labels={cafe:'네이버 카페',x_hanayo:'히요리 X',x_huya:'후야 X',archive:'다시보기',hub:'정보 패널',backup:'백업',chzzk:'치지직',youtube:'YouTube',bridge:'Bluebird 원본',disk:'디스크',memory:'메모리',cpu:'CPU',inode:'파일 수용량'};
  if(stale||!hist){node('p','최신 장애 이력 미확인',root);return}
+ node('h3','핵심 운영 지표 · 최근 7일',root);
+ const kpi=d.operational_indicators?.incidents;
+ if(kpi){
+  for(const [key,label] of [['service','서비스 장애'],['resource','자원 보호 발생']]){
+   const v=kpi[key];if(!v)continue;
+   const line=node('div','',root);line.className='worker-line';
+   node('strong',label,line);
+   node('span','감지 '+v.detected+'건 · 복구 확인 '+v.recovered+'건 · 미복구 '+v.active+'건',line);
+   node('small','평균 관측 복구 시간 '+(Number.isFinite(v.mean_observed_recovery_seconds)?durationText(v.mean_observed_recovery_seconds):'미확인'),line);
+  }
+  node('small','공개 관측의 최초 장애 확인부터 정상 확인까지의 시간입니다. 실제 장애 시작·종료 시각과 다를 수 있습니다.',root);
+ }else node('p','장애 빈도 및 복구 시간 집계 미확인',root);
+ const receipt=d.delivery_evidence;
+ if(receipt?.status==='observed'){
+  const r=receipt.receipts;
+  node('p','전송 승인 '+r.sent+'건 · 승인 대기 '+r.pending+'건 · 결과 불확실 '+r.uncertain+'건 · 기타 미확인 '+r.unknown+'건',root);
+  node('p','15분 이상 미해결 전송 기록 '+receipt.outstanding_over_15min+'건 (전체 보존 기록)',root);
+ }else node('p','전송 승인 기록 미확인',root);
+ const cafe=receipt?.cafe_observed;
+ if(cafe?.status==='observed'){
+  node('p','신규 카페 글 관측 '+cafe.discovered+'건 · 15분 경과 '+cafe.matured+'건 · 승인 미확인 '+cafe.unconfirmed+'건',root);
+  node('small','관측된 신규 글의 전송 승인 미확인 비율 '+(Number.isFinite(cafe.unconfirmed_percent)?cafe.unconfirmed_percent+'%':'표본 부족')+' · 실제 누락률과 다릅니다.',root);
+ }else node('p','신규 카페 글 독립 관측 표본 부족 또는 미확인',root);
+ node('small','전체 플랫폼 원본 대비 실제 알림 누락률은 아직 미검증입니다. 불확실한 전송은 실패나 성공으로 계산하지 않습니다.',root);
+ const bk=d.backup_evidence;
+ if(bk){
+  node('p','DB 백업 파일 · 최신 '+bk.latest_present+'/'+bk.expected_databases+' · 이전 '+bk.previous_present+'/'+bk.expected_databases,root);
+  node('small','마지막 무결성 검사 통과 백업 '+(bk.last_verified_backup_at?date(bk.last_verified_backup_at*1000):'미확인')+' · 외부 백업 및 복원 실증 미확인',root);
+ }else node('p','백업 세대 보존 상태 미확인',root);
  const week=d.reliability?.week;
  if(week&&Number.isInteger(week.observed)&&week.observed>0){
   node('h3','최근 7일 관측 안정성',root);

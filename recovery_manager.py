@@ -72,7 +72,7 @@ def public_status(root=ROOT):
         if not isinstance(worker_report,dict) or not isinstance(worker_report.get("workers"),dict) or not 0<=now-int(worker_report["checked_at"])<=3600: worker_report={}
     except (OSError,ValueError,KeyError,TypeError): worker_report={}
     workers={name:{"status":row.get("status"),"age_seconds":row.get("age_seconds")} for name,row in worker_report.get("workers",{}).items() if name in WATCHED and isinstance(row,dict) and row.get("status") in ("responsive","stalled") and type(row.get("age_seconds")) is int}
-    return {"local_reliability":read_local_reliability(root,now),"schedule_quality":schedule_quality,"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+    return {"delivery_evidence":public_delivery_evidence(root,now),"backup_evidence":public_backup_evidence(root,rows["backup"],now),"local_reliability":read_local_reliability(root,now),"schedule_quality":schedule_quality,"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
 def _valid_backup(path):
     if not path.is_file() or path.is_symlink(): return False
     try:
@@ -515,3 +515,137 @@ def publication_reliability(data,previous,now=None):
     result=reliability_history(data.get("diagnosis",{}),old,now=now)
     result["source"]="publication"
     return result
+
+
+# Measurement only: independent observation of eligible newly discovered Cafe
+# items before delivery, not a new delivery queue or replay mechanism.
+_EXPECTED_LOCK=threading.Lock()
+_EXPECTED_LIMIT=4000
+
+def observe_cafe_expected(menu,articles,root=ROOT,now=None):
+    root=Path(root)
+    now=int(time.time() if now is None else now)
+    menu=str(menu)
+    if not menu.isdigit(): return
+    keys={"cafe:"+menu+":"+str(a.get("id","")) for a in articles
+          if isinstance(a,dict) and str(a.get("id","")).isdigit()}
+    if not keys: return
+    path=root/"cafe-delivery-observed.json"
+    with _EXPECTED_LOCK:
+        try:
+            try: old=json.loads(path.read_text())
+            except FileNotFoundError: old={"version":1,"items":{},"started_at":now}
+            if old.get("version")!=1 or not isinstance(old.get("items"),dict):
+                raise ValueError("invalid observation journal")
+            items={k:v for k,v in old["items"].items() if type(v) is int and 0<=now-v<=30*86400}
+            for key in keys: items.setdefault(key,now)
+            overflow=old.get("overflow_at")
+            if len(items)>_EXPECTED_LIMIT: overflow=now
+            items=dict(sorted(items.items(),key=lambda x:x[1])[-_EXPECTED_LIMIT:])
+            out={"version":1,"started_at":old.get("started_at",now),"items":items,"overflow_at":overflow}
+            if out==old: return
+            fd,tmp=tempfile.mkstemp(dir=root,prefix=".cafe-observed-")
+            try:
+                with os.fdopen(fd,"w") as stream: json.dump(out,stream,separators=(",",":"))
+                os.replace(tmp,path)
+            finally:
+                if os.path.exists(tmp): os.unlink(tmp)
+        except (OSError,ValueError,TypeError,AttributeError):
+            logging.warning("CAFE_DELIVERY_OBSERVATION_UNAVAILABLE")
+
+def public_delivery_evidence(root=ROOT,now=None):
+    """Aggregate exact-event receipts, not the total number of source posts."""
+    from datetime import datetime,timezone
+    root=Path(root)
+    now=int(time.time() if now is None else now)
+    cutoff=now-7*86400
+    result={"status":"unverified","source_omission_rate":None,"window_days":7,
+            "cafe_observed":{"status":"unverified"}}
+    path=root/"discord_event_delivery_ledger.json"
+    try:
+        if path.stat().st_size>16*1024*1024: return result
+        ledger=json.loads(path.read_text())
+        if not isinstance(ledger,dict): return result
+        counts={"sent":0,"pending":0,"uncertain":0,"unknown":0}
+        platforms={}
+        outstanding=0
+        for key,row in ledger.items():
+            if not isinstance(row,dict): return result
+            try:
+                dt=datetime.fromisoformat(row["at"].replace("Z","+00:00"))
+                if dt.tzinfo is None: return result
+                at=int(dt.timestamp())
+            except (KeyError,ValueError,TypeError,AttributeError,OverflowError,OSError): return result
+            status=row.get("status")
+            if status not in ("sent","pending","uncertain"): status="unknown"
+            if status in ("pending","uncertain") and at<=now-900: outstanding+=1
+            if not cutoff<=at<=now: continue
+            counts[status]+=1
+            platform=key.split(":",1)[0]
+            if platform not in ("cafe","youtube","chzzk-live","chzzk-replay","x-original","x-repost","x-space"):
+                platform="other"
+            bucket=platforms.setdefault(platform,{"sent":0,"pending":0,"uncertain":0,"unknown":0})
+            bucket[status]+=1
+        result.update(status="observed",receipts=counts,platforms=platforms,
+                      outstanding_over_15min=outstanding)
+        p=root/"cafe-delivery-observed.json"
+        if p.stat().st_size>2*1024*1024: return result
+        observed=json.loads(p.read_text())
+        if observed.get("version")!=1 or not isinstance(observed.get("items"),dict): return result
+        # Give normal delivery a 15-minute grace interval; exclude newly
+        # discovered events from the rate denominator until that expires.
+        rows={k:v for k,v in observed["items"].items() if type(v) is int and cutoff<=v<=now}
+        matured=[k for k,v in rows.items() if v<=now-900]
+        accepted=sum(ledger.get(k,{}).get("status")=="sent" for k in matured)
+        overflow=observed.get("overflow_at")
+        limited=type(overflow) is int and overflow>=cutoff
+        result["cafe_observed"]={"status":"limited" if limited else "observed",
+             "discovered":len(rows),"matured":len(matured),"acknowledged":accepted,
+             "unconfirmed":len(matured)-accepted,"within_grace":len(rows)-len(matured),
+             "since":observed.get("started_at"),
+             "unconfirmed_percent":round(100*(len(matured)-accepted)/len(matured),2) if matured and not limited else None}
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,OverflowError):
+        pass
+    return result
+
+def public_backup_evidence(root,service,now=None):
+    """Last completed integrity-checked backup plus file availability.
+    Presence is not a new integrity check or an off-host restore test.
+    """
+    now=int(time.time() if now is None else now)
+    dest=Path(root)/"private_backups"
+    latest=previous=0
+    if not dest.is_symlink():
+        for name in ("archive_auth.sqlite3","abyss_archive.sqlite3"):
+            for generation in ("latest","previous"):
+                p=dest/(name+"."+generation)
+                try: exists=not p.is_symlink() and p.is_file() and p.stat().st_size>0
+                except OSError: exists=False
+                if exists:
+                    if generation=="latest": latest+=1
+                    else: previous+=1
+    last=service.get("last_success")
+    age=now-last if type(last) is int and 0<=last<=now else None
+    return {"latest_present":latest,"previous_present":previous,"expected_databases":2,
+            "last_verified_backup_at":last if age is not None else None,
+            "age_seconds":age,"status":"observed" if age is not None else "unverified",
+            "offsite_verified":False,"restore_verified":False}
+
+def operational_indicators(data,now=None):
+    """Observed incident transitions, not exact downtime or fault-free uptime."""
+    now=int(time.time() if now is None else now)
+    hist=data.get("incident_history") or {}
+    resource={"cpu","memory","disk","inode"}
+    groups={}
+    for label,is_resource in (("service",False),("resource",True)):
+        events=[e for e in hist.get("events",[]) if isinstance(e,dict)
+                and type(e.get("at")) is int and 0<=now-e["at"]<=7*86400
+                and (e.get("key") in resource)==is_resource]
+        durations=sorted(e["duration"] for e in events if e.get("kind")=="recovered"
+                         and type(e.get("duration")) is int and e["duration"]>=0)
+        groups[label]={"detected":sum(e.get("kind")=="detected" for e in events),
+                       "recovered":len(durations),
+                       "active":sum((key in resource)==is_resource for key in hist.get("active",{})),
+                       "mean_observed_recovery_seconds":round(sum(durations)/len(durations),1) if durations else None,
+                       "max_observed_recovery_seconds":max(durations) if durations else None}
+    return {"window_days":7,"incidents":groups}

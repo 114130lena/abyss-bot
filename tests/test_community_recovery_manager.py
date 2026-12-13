@@ -287,3 +287,58 @@ class LocalReliabilityTests(unittest.TestCase):
             self.assertEqual(_local_bridge_status(stamp,path)["status"],"degraded")
             path.write_text("{")
             self.assertEqual(_local_bridge_status(stamp,path)["status"],"unverified")
+
+
+class OperationalEvidenceTests(unittest.TestCase):
+    def test_receipts_are_not_source_omission_rate(self):
+        import json
+        from datetime import datetime,timezone
+        from recovery_manager import observe_cafe_expected,public_delivery_evidence
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); now=2000000000
+            at=lambda n:datetime.fromtimestamp(n,timezone.utc).isoformat()
+            observe_cafe_expected("431",[{"id":"1"},{"id":"2"},{"id":"3"}],root,now-1800)
+            observe_cafe_expected("431",[{"id":"3"},{"id":"4"}],root,now-60)
+            (root/"discord_event_delivery_ledger.json").write_text(json.dumps({
+                "cafe:431:1":{"at":at(now-1700),"status":"sent"},
+                "cafe:431:2":{"at":at(now-1700),"status":"uncertain"},
+                "x-original:hiyori:abc":{"at":at(now-1600),"status":"pending"},
+                "youtube:hiyori:old":{"at":at(now-8*86400),"status":"uncertain"}}))
+            d=public_delivery_evidence(root,now)
+            self.assertIsNone(d["source_omission_rate"])
+            self.assertEqual(d["receipts"],{"sent":1,"pending":1,"uncertain":1,"unknown":0})
+            self.assertEqual(d["outstanding_over_15min"],3)
+            self.assertEqual(d["cafe_observed"]["discovered"],4)
+            self.assertEqual(d["cafe_observed"]["matured"],3)
+            self.assertEqual(d["cafe_observed"]["unconfirmed"],2)
+            self.assertEqual(d["cafe_observed"]["unconfirmed_percent"],66.67)
+            self.assertNotIn("cafe:431:1",str(d))
+            (root/"discord_event_delivery_ledger.json").write_text("{")
+            self.assertEqual(public_delivery_evidence(root,now)["status"],"unverified")
+
+    def test_backup_evidence_never_claims_restore(self):
+        from recovery_manager import public_backup_evidence
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            dest=root/"private_backups";dest.mkdir()
+            (dest/"abyss_archive.sqlite3.latest").write_bytes(b"present")
+            d=public_backup_evidence(root,{"last_success":900},1000)
+            self.assertEqual(d["latest_present"],1)
+            self.assertEqual(d["previous_present"],0)
+            self.assertEqual(d["age_seconds"],100)
+            self.assertFalse(d["restore_verified"])
+            self.assertFalse(d["offsite_verified"])
+            self.assertEqual(public_backup_evidence(root,{},1000)["status"],"unverified")
+
+    def test_service_incident_separate_from_resource_protection(self):
+        from recovery_manager import operational_indicators
+        d=operational_indicators({"incident_history":{"active":{"memory":{}},
+            "events":[{"at":100,"key":"bridge","kind":"detected"},
+                      {"at":200,"key":"bridge","kind":"recovered","duration":100},
+                      {"at":300,"key":"memory","kind":"detected"},
+                      {"at":300,"key":"memory","kind":"changed"}]}},now=400)
+        self.assertEqual(d["incidents"]["service"]["detected"],1)
+        self.assertEqual(d["incidents"]["service"]["mean_observed_recovery_seconds"],100)
+        self.assertEqual(d["incidents"]["resource"]["detected"],1)
+        self.assertEqual(d["incidents"]["resource"]["active"],1)
+        self.assertIsNone(d["incidents"]["resource"]["mean_observed_recovery_seconds"])

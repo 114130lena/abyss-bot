@@ -176,7 +176,7 @@ jobs:
             PYTHONPATH=source python - <<'DIAG'
           import json
           from pathlib import Path
-          from recovery_manager import incident_plan,incident_history,publication_reliability
+          from recovery_manager import incident_plan,incident_history,publication_reliability,operational_indicators
           target=Path("recovery-summary.json")
           try: previous=json.loads(target.read_text())
           except (OSError,ValueError,AttributeError): previous={}
@@ -184,6 +184,7 @@ jobs:
           data["diagnosis"]=incident_plan(data,previous.get("diagnosis",{}))
           data["incident_history"]=incident_history(data["diagnosis"],previous.get("incident_history"))
           data["reliability"]=publication_reliability(data,previous)
+          data["operational_indicators"]=operational_indicators(data)
           import subprocess,re
           revision=subprocess.check_output(["git","-C","source","rev-parse","HEAD"],text=True).strip()
           data["repository_revision"]=revision if re.fullmatch(r"[0-9a-f]{40}",revision) else None
