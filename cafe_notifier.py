@@ -161,7 +161,7 @@ def _article_html(data):
     return ""
 
 
-def article_detail(article):
+def article_detail(article, require_full=False):
     """Try the public article detail API; fall back to the board preview on failure."""
     fallback_text = article.get("summary", "").strip()
     fallback_images = list(article.get("images") or [])[:4]
@@ -174,10 +174,13 @@ def article_detail(article):
             raise ValueError("Public article HTML not available")
         parser = _CafeHtmlParser()
         parser.feed(html)
-        return parser.get_text() or fallback_text, (parser.images or fallback_images)[:4]
+        full_text=parser.get_text()
+        if require_full and not full_text.strip(): raise ValueError("Article body unavailable")
+        return full_text or fallback_text, (parser.images or fallback_images)[:4]
     except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
         logging.info("카페 %s 상세 본문 접근 불가; 목록 미리보기 사용: %s",
                      article.get("id"), type(exc).__name__)
+        if require_full: raise ValueError("Complete Cafe article unavailable") from None
         return fallback_text, fallback_images
 
 
