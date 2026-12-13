@@ -382,15 +382,17 @@ def _archive_loop():
     failures = 0
     while True:
         try:
-            from resource_guard import allow_background
+            from resource_guard import guarded_optional
             from archive_store import import_state, refresh_replays
             # Small network/SQLite replay refresh is independent of heavy media indexing.
             from recovery_manager import observe
             ok = refresh_replays()
             observe('archive', ok)
             failures = 0 if ok else failures+1
-            if allow_background():
-                import_state()
+            try:
+                guarded_optional(import_state)
+            except Exception:
+                logging.exception('ARCHIVE_OPTIONAL_INDEX_FAILED')
         except Exception:
             logging.exception('ARCHIVE_REFRESH_FAILED')
             from recovery_manager import observe
