@@ -162,8 +162,9 @@ def refresh_replays(root=ROOT):
     return successful
 
 if __name__=="__main__":
-    from resource_guard import allow_background
-    if allow_background():
-        print(json.dumps(import_state(),ensure_ascii=False))
+    from resource_guard import guarded_optional
+    result=guarded_optional(import_state)
+    if result is not None:
+        print(json.dumps(result,ensure_ascii=False))
     else:
-        print("ARCHIVE_DEFERRED_RESOURCE_PRESSURE")
+        print("ARCHIVE_DEFERRED_RESOURCE_PRESSURE_OR_BUSY")
