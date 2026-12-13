@@ -817,3 +817,33 @@ jobs:
               -f description="Redacted server banner audit recovery outcome" \
               -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/deploy.yml"
           fi
+
+  release:
+    needs: deploy
+    if: github.ref == 'refs/heads/main' && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish verified version without moving existing tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            echo "Release $tag already exists; preserving its original commit."
+            exit 0
+          fi
+          refs="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          if [[ -n "$refs" ]]; then
+            existing="$(printf '%s\n' "$refs" | tail -1 | cut -f1)"
+            [[ "$existing" == "$GITHUB_SHA" ]] || { echo "Existing tag points elsewhere; refusing to move it."; exit 1; }
+          fi
+          grep -Fxq "# ABYSS $tag" RELEASE_NOTES.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "ABYSS $tag" --notes-file RELEASE_NOTES.md --latest
