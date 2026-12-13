@@ -94,6 +94,26 @@ jobs:
                           match=re.fullmatch(r"twscrape-([0-9]+\.[0-9]+\.[0-9]+)\.dist-info",version)
                           if match: container["twscrape_version"]=match.group(1)
                   except (OSError,subprocess.SubprocessError): pass
+                  try:
+                      import os
+                      pid=docker("inspect","--format","{{.State.Pid}}",target)
+                      if pid.isdigit() and int(pid)>0:
+                          rel=next(line.split(":",2)[2] for line in Path("/proc",pid,"cgroup").read_text().splitlines() if line.startswith("0::"))
+                          base=Path("/sys/fs/cgroup").resolve()
+                          cg=(base/rel.lstrip("/")).resolve()
+                          if cg!=base and cg.is_relative_to(base):
+                              def ticks():
+                                  return int(dict(line.split() for line in (cg/"cpu.stat").read_text().splitlines())["usage_usec"])
+                              start=time.monotonic()
+                              before=ticks()
+                              time.sleep(1)
+                              after=ticks()
+                              elapsed=time.monotonic()-start
+                              container["memory_bytes"]=int((cg/"memory.current").read_text())
+                              if elapsed>0 and after>=before:
+                                  container["cpu_percent"]=round(min(100,100*(after-before)/(elapsed*1000000*max(1,os.cpu_count() or 1))),1)
+                  except (OSError,ValueError,KeyError,StopIteration,subprocess.SubprocessError):
+                      pass
                   container["status"]={"running healthy":"healthy","running none":"running","running starting":"starting","running unhealthy":"unhealthy"}.get(state,"stopped" if state.startswith("exited ") else "unverified")
           except (OSError,subprocess.SubprocessError):
               pass
