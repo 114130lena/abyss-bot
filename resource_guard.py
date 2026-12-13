@@ -200,6 +200,11 @@ def monitor(root=ROOT):
                 previous=report
         except Exception as exc:
             logging.warning("RESOURCE_GUARD_UNAVAILABLE type=%s",type(exc).__name__)
+        try:
+            from recovery_manager import record_local_reliability
+            record_local_reliability(root)
+        except Exception as exc:
+            logging.warning("LOCAL_RELIABILITY_UNAVAILABLE type=%s",type(exc).__name__)
         time.sleep(max(1,60-(time.monotonic()-started)))
 
 def public_resource_state(root=ROOT,now=None):
