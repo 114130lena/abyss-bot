@@ -13,6 +13,18 @@ import guild_server_banner as mod
 
 
 class BannerTests(unittest.TestCase):
+    def test_geometry_cache_invalidates_changed_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'test.png'
+            Image.new('RGB',(160,90)).save(path)
+            mod._cached_art_geometry.cache_clear()
+            self.addCleanup(mod._cached_art_geometry.cache_clear)
+            self.assertEqual(mod._art_geometry(path),(False,(160,90)))
+            self.assertEqual(mod._art_geometry(path),(False,(160,90)))
+            self.assertEqual(mod._cached_art_geometry.cache_info().hits,1)
+            Image.new('RGB',(80,120)).save(path)
+            self.assertEqual(mod._art_geometry(path),(False,(80,120)))
+
     def test_schedule(self):
         zone = ZoneInfo("Asia/Seoul")
         self.assertEqual(mod.slot(datetime(2026, 11, 4, 8, 0, tzinfo=zone)), "2026-11-04 08:00")
