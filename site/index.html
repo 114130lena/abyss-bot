@@ -311,6 +311,14 @@ function renderIncidentTimeline(d,stale){
   node('p','실제 시작 시간 비교 '+(a.samples||0)+'건 · 5분 이내 '+(a.within_5min||0)+'건 · 일찍 시작 '+(a.early||0)+'건 · 늦게 시작 '+(a.late||0)+'건',root);
   node('small','정확한 공지 시간과 치지직 API 시작 시간이 있는 종료 방송만 비교. 실제 시작 차이는 분석 오류의 증거가 아닙니다.',root);
  }else node('p','일정 분석 관측 자료 없음 또는 집계 미확인',root);
+ const fix=q?.correction;
+ node('h3','기존 카페 알림 자동 정정 · 최근 7일',root);
+ if(fix?.status==='observed'){
+  node('p','검사 '+fix.checked+'건 · 정정 '+fix.updated+'건 · 변경 없음 '+fix.unchanged+'건',root);
+  node('p','판단 보류 '+fix.review_required+'건 · 원본 확인 또는 수정 미완료 '+fix.unverified+'건',root);
+  node('small','기존 메시지만 수정합니다. 재전송 및 역할 재멘션 없음. 원문 접근 불가 시 기존 일정을 유지합니다.',root);
+ }else node('p','정정 관측 기록 없음',root);
+
  const active=Object.entries(hist.active||{});node('h3','아직 정상화 확인되지 않은 장애 '+active.length+'건',root);
  for(const [k,v] of active)node('p',(labels[k]||k)+' · 최초 관측 '+date(v.since*1000),root);
  const current=(d.diagnosis?.incidents||[]).filter(i=>i.confirmed);
