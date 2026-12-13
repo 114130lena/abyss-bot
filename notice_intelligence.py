@@ -316,7 +316,10 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
         events = analyze_schedule(title, body, published, group=group, diagnostics=diagnostics)
     with _STATE_LOCK:
         state = _read(SCHEDULE_FILE)
-        if not events:
+        diag=diagnostics or {}
+        if not events or any(diag.get(k) for k in ("conflicting_days","cross_conflicts","missing_publication","analysis_exception")):
+            # A partial parse containing a conflict must not erase a prior
+            # valid calendar entry or diverge from the message correction.
             _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,state)
             return None
         valid_keys = {str(group) + ":" + event["date"] + ":" + event["topic"] for event in events}
