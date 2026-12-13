@@ -2,6 +2,7 @@
 import logging
 import os
 import time
+import threading
 from pathlib import Path
 import requests
 from dotenv import load_dotenv
@@ -17,8 +18,13 @@ CHANNELS_FILE = BASE_DIR / "channels.txt"
 STATE_FILE = BASE_DIR / "chzzk_replay_seen.json"
 WEBHOOK = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 THREAD_ID = os.getenv("CHZZK_REPLAY_THREAD_ID", "1565293200225206342").strip()
-INTERVAL = max(60, int(os.getenv("CHZZK_REPLAY_POLL_INTERVAL", "180")))
-_LAST = 0
+OFFLINE_INTERVAL = max(60, int(os.getenv("CHZZK_REPLAY_OFFLINE_INTERVAL", "60")))
+LIVE_INTERVAL = max(OFFLINE_INTERVAL, int(os.getenv("CHZZK_REPLAY_LIVE_INTERVAL", "300")))
+LIVE_STATUS_MAX_AGE = max(60, 3 * max(10, int(os.getenv("POLL_INTERVAL", "10"))))
+_STATUS_LOCK = threading.Lock()
+_LIVE_STATUS = {}
+_LAST_BY_CHANNEL = {}
+_CLOSE_PENDING = set()
 _FAILURES = 0
 _SESSION = requests.Session()
 _SESSION.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://chzzk.naver.com/"})
@@ -30,6 +36,30 @@ def _channel_ids():
     except FileNotFoundError:
         return []
     return [cid for cid in dict.fromkeys(ids) if cid and chzzk_group(cid) == "hanayo"]
+
+def note_live_status(channel_id, status):
+    """Consume the existing live poll result, without another HTTP request."""
+    with _STATUS_LOCK:
+        previous = _LIVE_STATUS.get(channel_id)
+        if status not in ("OPEN", "CLOSE", "CLOSED"):
+            return
+        if status in ("CLOSE", "CLOSED") and previous and previous[0] == "OPEN":
+            _CLOSE_PENDING.add(channel_id)
+        _LIVE_STATUS[channel_id] = (status, time.monotonic())
+
+
+def _claim_due(channel_id, now):
+    with _STATUS_LOCK:
+        status, checked = _LIVE_STATUS.get(channel_id, ("UNKNOWN", float("-inf")))
+        # Missing/stale live evidence must not suppress replay detection.
+        interval = LIVE_INTERVAL if status == "OPEN" and 0 <= now - checked <= LIVE_STATUS_MAX_AGE else OFFLINE_INTERVAL
+        last = _LAST_BY_CHANNEL.get(channel_id)
+        if channel_id not in _CLOSE_PENDING and last is not None and now - last < interval:
+            return False
+        _CLOSE_PENDING.discard(channel_id)
+        _LAST_BY_CHANNEL[channel_id] = now
+        return True
+
 
 def fetch_replays(channel_id):
     url = f"https://api.chzzk.naver.com/service/v1/channels/{channel_id}/videos"
@@ -78,14 +108,15 @@ def notify(replay):
     send_webhook(thread_webhook_url(), message)
 
 def check_replays():
-    global _LAST, _FAILURES
-    if time.monotonic() - _LAST < INTERVAL:
-        return
-    _LAST = time.monotonic()
+    global _FAILURES
     try:
         channels = _channel_ids()
         if not channels:
             raise ValueError("Hanayo CHZZK channel is not available in channels.txt")
+        now = time.monotonic()
+        channels = [cid for cid in channels if _claim_due(cid, now)]
+        if not channels:
+            return
         state = load_json(STATE_FILE, {})
         if not isinstance(state, dict):
             raise ValueError("Replay state file must contain a JSON object")

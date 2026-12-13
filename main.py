@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot")) / ".env")
 
 from cafe_notifier import check_cafe
-from chzzk_replay_notifier import check_replays
+from chzzk_replay_notifier import check_replays, note_live_status
 from twitter_notifier import check_twitter
 from twitter_huya_notifier import check_huya_x
 from youtube_notifier import check_youtube
@@ -238,6 +238,7 @@ def check_chzzk_once(state):
             try:
                 live = future.result()
                 status = live["status"]
+                note_live_status(channel_id, status)
                 previous = state.get(channel_id, {})
                 if not isinstance(previous, dict):
                     previous = {}

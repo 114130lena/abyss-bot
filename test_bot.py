@@ -16,6 +16,75 @@ import banner_manager as banners
 import chzzk_replay_notifier as replay
 from discord_v2 import COLORS, alert as unified_alert
 
+class ReplayAdaptivePollTests(unittest.TestCase):
+    def setUp(self):
+        for name, value in (("_LIVE_STATUS", {}), ("_LAST_BY_CHANNEL", {}),
+                            ("_CLOSE_PENDING", set()), ("_FAILURES", 0), ("OFFLINE_INTERVAL", 60),
+                            ("LIVE_INTERVAL", 300), ("LIVE_STATUS_MAX_AGE", 60)):
+            p = patch.object(replay, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def status(self, value, now, channel="test-channel"):
+        with patch.object(replay.time, "monotonic", return_value=now):
+            replay.note_live_status(channel, value)
+
+    def test_offline_and_live_intervals(self):
+        cid = "test-channel"
+        self.status("CLOSE", 0)
+        self.assertTrue(replay._claim_due(cid, 0))
+        self.assertFalse(replay._claim_due(cid, 59))
+        self.assertTrue(replay._claim_due(cid, 60))
+        self.status("OPEN", 61)
+        self.status("OPEN", 119)
+        self.assertFalse(replay._claim_due(cid, 120))
+        self.status("OPEN", 359)
+        self.assertFalse(replay._claim_due(cid, 359))
+        self.assertTrue(replay._claim_due(cid, 360))
+
+    def test_close_transition_immediate_once(self):
+        cid = "test-channel"
+        self.status("OPEN", 0)
+        self.assertTrue(replay._claim_due(cid, 0))
+        self.status("CLOSE", 10)
+        self.assertTrue(replay._claim_due(cid, 10))
+        self.status("CLOSE", 15)
+        self.assertFalse(replay._claim_due(cid, 15))
+        self.assertFalse(replay._claim_due(cid, 69))
+        self.assertTrue(replay._claim_due(cid, 70))
+
+    def test_unknown_stale_status_and_channel_independence(self):
+        cid = "test-channel"
+        self.status("OPEN", 0)
+        self.assertTrue(replay._claim_due(cid, 0))
+        self.status("UNKNOWN", 30)
+        self.assertFalse(replay._claim_due(cid, 59))
+        self.assertTrue(replay._claim_due("other", 59))
+        self.assertTrue(replay._claim_due(cid, 61))
+
+    def test_worker_preserves_dedup_on_close(self):
+        cid = "test-channel"
+        state = {cid: ["1"]}
+        videos = [{"id": "1", "url": "https://chzzk.naver.com/video/1"},
+                  {"id": "2", "url": "https://chzzk.naver.com/video/2"}]
+        self.status("OPEN", 0)
+        with patch.object(replay, "_channel_ids", return_value=[cid]), \
+             patch.object(replay, "load_json", return_value=state), \
+             patch.object(replay, "save_json"), \
+             patch.object(replay, "fetch_replays", return_value=videos) as fetch, \
+             patch.object(replay, "notify") as notify, \
+             patch("archive_store.put_record"), \
+             patch.object(replay.time, "monotonic", return_value=0) as clock:
+            replay.check_replays()
+            self.status("CLOSE", 10)
+            clock.return_value = 10
+            replay.check_replays()
+            clock.return_value = 15
+            replay.check_replays()
+            self.assertEqual(fetch.call_count, 2)
+            notify.assert_called_once_with(videos[1])
+            self.assertEqual(replay._FAILURES, 0)
+
 class CrossPlatformTitleLinkTests(unittest.TestCase):
     """Offline regressions: inspect the exact Discord title URLs without sending messages."""
 
