@@ -21,6 +21,8 @@ import threading
 from PIL import Image, ImageOps
 THUMB_LOCKS=tuple(threading.Lock() for _ in range(16))
 THUMB_SLOTS=threading.BoundedSemaphore(2)
+CATALOG_LOCK=threading.Lock()
+_CATALOG_CACHE=None
 AUTH_FILE=Path("/etc/abyss-gallery-auth.json")
 PUBLIC_PATH="/fanart-archive/"
 PUBLIC_ORIGIN="https://abyss-youtube.duckdns.org"
@@ -210,6 +212,25 @@ def post_catalog(root):
             post["paths"]=list(unique.values())
         return posts
 
+def gallery_catalog(root):
+    """Bounded short-lived read cache; favorite mutations still validate live data."""
+    global _CATALOG_CACHE
+    from resource_guard import memory_pressure
+    with CATALOG_LOCK:
+        pressure=memory_pressure()
+        if pressure is not None and pressure>=75:
+            _CATALOG_CACHE=None
+            return post_catalog(root)
+        now=time.monotonic()
+        key=str(Path(root).resolve())
+        if _CATALOG_CACHE and _CATALOG_CACHE[0]==key and now-_CATALOG_CACHE[1]<20:
+            return _CATALOG_CACHE[2]
+        posts=post_catalog(root)
+        # Avoid retaining an unbounded catalog on the small server.
+        _CATALOG_CACHE=(key,now,posts) if len(posts)<=3000 else None
+        return posts
+
+
 def favorite_db(root):
     db=session_db(root)
     db.execute("CREATE TABLE IF NOT EXISTS favorites (post_key TEXT PRIMARY KEY, saved_at INTEGER NOT NULL)")
@@ -246,7 +267,7 @@ def gallery(root,query="",page=0,group="",sort="new",favorites=False,owner=""):
     from urllib.parse import urlencode
     esc=html.escape
     saved=favorite_keys(root,owner)
-    posts=post_catalog(root)
+    posts=gallery_catalog(root)
     rows=[]
     for post in posts.values():
         if favorites and post["key"] not in saved: continue
