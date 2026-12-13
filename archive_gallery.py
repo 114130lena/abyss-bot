@@ -6,6 +6,7 @@ from urllib.parse import urlsplit,parse_qs,quote
 from pathlib import Path
 from contextlib import closing
 import json
+import logging
 from archive_store import ROOT,connect
 PAGE_SIZE=30
 GROUP_NAMES={"hanayo":"하나요 히요리","sakihane":"사키하네 후야"}
@@ -104,10 +105,14 @@ def thumbnail(root,path):
         if target.is_file(): return target
         from resource_guard import memory_pressure
         pressure=memory_pressure()
-        if pressure is not None and pressure>=85: return None
+        if pressure is not None and pressure>=85:
+            logging.warning('GALLERY_THUMB_DEFERRED reason=memory')
+            return None
         try:
             with Image.open(path) as im:
-                if im.width*im.height>24000000: return None
+                if im.width*im.height>24000000:
+                    logging.warning('GALLERY_THUMB_DEFERRED reason=pixel_limit')
+                    return None
                 im.thumbnail((480,480))
                 im=ImageOps.exif_transpose(im).convert("RGB")
                 cache.mkdir(exist_ok=True)
@@ -115,7 +120,9 @@ def thumbnail(root,path):
                 im.save(temp,format="WEBP",quality=78)
                 temp.replace(target)
             return target
-        except (OSError,ValueError,Image.DecompressionBombError): return None
+        except (OSError,ValueError,Image.DecompressionBombError) as exc:
+            logging.warning('GALLERY_THUMB_FAILED type=%s',type(exc).__name__)
+            return None
 
 
 def images(root,query="",page=0,group="",sort="new"):
@@ -453,20 +460,28 @@ class Handler(BaseHTTPRequestHandler):
         if u.path=="/image":
             p=image_path(ROOT,q.get("path",[""])[0])
             if p is None: self.send_error(404);return
+            fallback=False
             if q.get("thumb")==["1"]:
-                # Preserve resource limits; return a valid placeholder with no cache on failure.
-                try: p=thumbnail(ROOT,p)
-                except OSError: p=None
-                if p is None:
-                    body=b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320"><rect width="480" height="320" fill="#e5e7eb"/><text x="240" y="160" text-anchor="middle" fill="#475569" font-size="18">Preview unavailable</text></svg>'
-                    self.send_response(200);self.send_header("Content-Type","image/svg+xml");self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body);return
+                # If resizing is unsafe or unavailable, stream the original
+                # without decoding it on the server. Keep authentication and
+                # resource limits intact; retry thumbnail generation next visit.
+                try:
+                    preview=thumbnail(ROOT,p)
+                except OSError as exc:
+                    logging.warning("GALLERY_THUMB_FAILED type=%s",type(exc).__name__)
+                    preview=None
+                if preview is not None:
+                    p=preview
+                else:
+                    fallback=True
+                    logging.info("GALLERY_THUMB_ORIGINAL_FALLBACK")
             try:
                 st=p.stat()
             except OSError: self.send_error(404);return
             etag='"'+hashlib.sha256(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()+'"'
-            if self.headers.get("If-None-Match")==etag:
+            if not fallback and self.headers.get("If-None-Match")==etag:
                 self.send_response(304);self.send_header("ETag",etag);self.send_header("Cache-Control","private, no-cache");self.end_headers();return
-            self.send_response(200);self.send_header("Content-Type",mimetypes.guess_type(p.name)[0] or "application/octet-stream");self.send_header("Content-Length",str(p.stat().st_size));self.send_header("X-Content-Type-Options","nosniff");self.send_header("Cache-Control","private, no-cache");self.send_header("ETag",etag);self.end_headers()
+            self.send_response(200);self.send_header("Content-Type",mimetypes.guess_type(p.name)[0] or "application/octet-stream");self.send_header("Content-Length",str(p.stat().st_size));self.send_header("X-Content-Type-Options","nosniff");self.send_header("Cache-Control","private, no-store" if fallback else "private, no-cache");self.send_header("ETag",etag);self.end_headers()
             import shutil
             with p.open("rb") as f: shutil.copyfileobj(f,self.wfile)
             return

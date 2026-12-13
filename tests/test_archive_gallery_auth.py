@@ -93,9 +93,9 @@ class GalleryAuthTests(unittest.TestCase):
                     with patch.object(gallery,"thumbnail",return_value=None):
                         code,headers,body=request("/image?path=sample.png&thumb=1")
                         self.assertEqual(code,200)
-                        self.assertEqual(headers["Content-Type"],"image/svg+xml")
-                        self.assertEqual(headers["Cache-Control"],"no-store")
-                        self.assertIn(b"<svg",body)
+                        self.assertEqual(headers["Content-Type"],"image/png")
+                        self.assertEqual(headers["Cache-Control"],"private, no-store")
+                        self.assertEqual(body,image.read_bytes())
                 finally:
                     server.shutdown()
                     server.server_close()

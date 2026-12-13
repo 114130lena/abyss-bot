@@ -268,6 +268,19 @@ jobs:
               }catch(e){core.warning('Workflow lookup unavailable: '+w.id);}
             }
             fs.writeFileSync('workflow-latest.json',JSON.stringify({checked_at:Math.floor(Date.now()/1000),runs:rows}));
+      - name: Resolve official ABYSS release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs=require('fs');
+            const {owner,repo}=context.repo;
+            try{
+              const {data:r}=await github.rest.repos.getLatestRelease({owner,repo});
+              if(r.draft||r.prerelease||!/^v\d+\.\d+\.\d+$/.test(r.tag_name)) throw Error('invalid release');
+              const {data:c}=await github.rest.repos.getCommit({owner,repo,ref:r.tag_name});
+              if(!/^[0-9a-f]{40}$/.test(c.sha)) throw Error('invalid release commit');
+              fs.writeFileSync('release-summary.json',JSON.stringify({checked_at:Math.floor(Date.now()/1000),tag:r.tag_name,revision:c.sha,published_at:r.published_at}));
+            }catch(e){core.warning('Official release lookup unavailable');}
       - name: Check upstream dependency release
         uses: actions/github-script@v7
         with:
@@ -316,7 +329,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add index.html
           if [ -f archive-summary.json ]; then git add archive-summary.json; fi
-          for f in server-resources.json log-power-stats.json workflow-latest.json; do if [ -f "$f" ]; then git add "$f"; fi; done
+          for f in server-resources.json log-power-stats.json workflow-latest.json release-summary.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           if [ -f recovery-summary.json ]; then git add recovery-summary.json; fi
           if ! git diff --cached --quiet; then
             git commit -m '아카이브 공개 집계 갱신'
