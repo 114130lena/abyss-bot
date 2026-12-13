@@ -466,3 +466,159 @@ if __name__ == "__main__":
         print(f"{name}: last_success={item.get('last_success', '없음')} "
               f"last_check={item.get('last_check', '없음')} "
               f"failures={item.get('consecutive_failures', 0)}")
+
+
+# Private, bounded corpus of *unreviewed* observations, not training labels.
+# Only aggregate counts leave the host. Neither analysis nor publication can
+# be altered by a recorded candidate, a manual review label or a live result.
+_ANALYSIS_ENGINE=2
+_EVIDENCE_LIMIT=240
+_HISTORY_LIMIT=480
+
+def _analysis_path(schedule_path):
+    return Path(schedule_path).with_name("notice_analysis_evidence.json")
+
+def _event_signature(event):
+    return tuple(str(event.get(k,"")) for k in ("date","status","topic","time","time_note"))
+
+def _compact_event(event):
+    return {k:str(event.get(k,""))[:360] for k in
+            ("date","status","topic","time","time_note","confidence","evidence","kind")}
+
+def _write_private_evidence(path,data):
+    import tempfile
+    fd,name=tempfile.mkstemp(prefix=".notice-evidence-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            json.dump(data,out,ensure_ascii=False,separators=(",",":"))
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+def _record_analysis_evidence(group,title,body,published,url,events,diagnostics,before,after):
+    """Collect a bounded regression corpus, provenance and accepted transitions.
+    Called under the schedule lock; must not interrupt notifications or writes.
+    """
+    if group not in ("hanayo","sakihane"): return
+    try:
+        import hashlib
+        from discord_v2 import _parse_korean_datetime
+        posted=_parse_korean_datetime(published)
+        now=datetime.now(KST)
+        if not posted or posted>now+timedelta(minutes=5) or now-posted>timedelta(days=30): return
+        diag=diagnostics if isinstance(diagnostics,dict) else {}
+        # Ordinary posts are not parser failures. Store only schedule-bearing
+        # notices or explicit diagnostic evidence.
+        if not (events or diag.get("conflicting_days") or diag.get("cross_conflicts")
+                or re.search(r"방송|생방|라이브|휴방|스페이스|방송\s*취소",str(title)+"\n"+str(body))):
+            return
+        path=_analysis_path(SCHEDULE_FILE)
+        data=_read(path)
+        cutoff=(now-timedelta(days=30)).isoformat()
+        rows=[r for r in data.get("notices",[]) if isinstance(r,dict) and r.get("published","")>=cutoff]
+        history=[r for r in data.get("history",[]) if isinstance(r,dict) and r.get("observed","")>=cutoff]
+        digest=hashlib.sha256(json.dumps([_ANALYSIS_ENGINE,group,str(url),posted.isoformat(),str(title),str(body)],ensure_ascii=False).encode()).hexdigest()
+        final=[_compact_event(e) for e in events[:30]]
+        legacy=[_compact_event(e) for e in diag.get("legacy",[])[:30]]
+        frames=[_compact_event(e) for e in diag.get("frame_candidates",[])[:30]]
+        overlaps=bool(set(map(_event_signature,legacy)) & set(map(_event_signature,frames)))
+        conflict=bool(diag.get("conflicting_days") or diag.get("cross_conflicts"))
+        # Compare overlapping scopes only; a legacy-only Space or an
+        # additive candidate is not automatically an error.
+        if conflict: comparison="conflict"
+        elif not diag: comparison="unavailable"
+        elif overlaps: comparison="agreement"
+        elif legacy and frames: comparison="different_scope"
+        elif frames: comparison="frame_only"
+        elif legacy: comparison="legacy_only"
+        else: comparison="no_candidate"
+        previous=next((r for r in rows if r.get("id")==digest),None)
+        record={"id":digest,"engine":_ANALYSIS_ENGINE,"group":group,"published":posted.isoformat(),
+                "source":str(url)[:500],"title":str(title)[:300],"body":str(body)[:4000],
+                "truncated":len(str(body))>4000,"review":"unreviewed",
+                "legacy":legacy,"frames":frames,"final":final,"comparison":comparison,
+                "tentative":int(diag.get("tentative_count",0)),"negated":int(diag.get("negated_count",0))}
+        if previous:
+            # Reconciliation runs hourly. Do not multiply identical cases
+            # or erase an explicit human review when the source is unchanged.
+            record["review"]=previous.get("review","unreviewed")
+        prefix=group+":"
+        changes=[]
+        for key in sorted(set(before)|set(after)):
+            if not key.startswith(prefix): continue
+            old=before.get(key); new=after.get(key)
+            if old==new: continue
+            if not isinstance(new,dict) and not isinstance(old,dict): continue
+            changes.append({"key":key,"observed":now.isoformat(),
+                "before":old,"after":new,"notice":digest})
+        if previous==record and not changes: return
+        rows=[r for r in rows if r.get("id")!=digest]
+        rows.append(record)
+        history.extend(changes)
+        _write_private_evidence(path,{"version":1,"notices":rows[-_EVIDENCE_LIMIT:],"history":history[-_HISTORY_LIMIT:]})
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        logging.warning("NOTICE_ANALYSIS_EVIDENCE_UNAVAILABLE")
+
+def public_analysis_quality(root=ROOT,now=None):
+    """Read-only aggregates; never publish original text or source URLs."""
+    root=Path(root)
+    now=(now or datetime.now(KST)).astimezone(KST)
+    path=_analysis_path(root/"notice_schedule_state.json")
+    if not path.is_file(): return {"status":"unverified"}
+    data=_read(path)
+    if data.get("version")!=1: return {"status":"unverified"}
+    cutoff=(now-timedelta(days=7)).isoformat()
+    rows=[r for r in data.get("notices",[]) if isinstance(r,dict) and cutoff<=r.get("published","")<=now.isoformat()]
+    counts={key:sum(r.get("comparison")==key for r in rows)
+            for key in ("agreement","conflict","different_scope","frame_only","legacy_only","no_candidate","unavailable")}
+    # Separate a definite schedule start from actual API openDate.
+    # Approximate times, ranges, first-poll estimates, multiple plans
+    # and announcements made after the broadcast began are excluded.
+    from discord_v2 import _parse_korean_datetime
+    current=_read(root/"notice_schedule_state.json")
+    history=[h for h in data.get("history",[]) if isinstance(h,dict)]
+    snapshots={}
+    for h in history:
+        for value in (h.get("before"),h.get("after")):
+            if isinstance(value,dict): snapshots.setdefault(h.get("key"),[]).append(value)
+    for key,value in current.items():
+        if isinstance(value,dict): snapshots.setdefault(key,[]).append(value)
+    sessions=_read(root/"community_live_sessions.json").get("sessions",[])
+    diffs=[]
+    seen=set()
+    for session in sessions if isinstance(sessions,list) else []:
+        if not isinstance(session,dict) or session.get("start_source")!="api_open_date": continue
+        group=session.get("group")
+        actual=_parse_korean_datetime(session.get("started"))
+        identity=(group,session.get("id"))
+        if group not in ("hanayo","sakihane") or not actual or not now-timedelta(days=7)<=actual<=now or identity in seen: continue
+        seen.add(identity)
+        plans=[]
+        for key,values in snapshots.items():
+            if not isinstance(key,str) or not key.startswith(group+":"+actual.date().isoformat()+":") or key.endswith(":x_space"): continue
+            # Latest announcement before the actual start, including breaks
+            # and cancellations: don't choose an older superseded clock.
+            prior=[]
+            for value in values:
+                at=_parse_korean_datetime(value.get("published_at"))
+                if at and at<=actual: prior.append((at,value))
+            if not prior: continue
+            latest=max(t for t,_ in prior)
+            options=[v for t,v in prior if t==latest]
+            variants={(v.get("status"),v.get("time"),v.get("time_note")) for v in options}
+            if len(variants)!=1: continue
+            status,clock,note=next(iter(variants))
+            if status=="scheduled" and not note and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",str(clock)):
+                plans.append(clock)
+        if len(plans)!=1: continue
+        planned=datetime.fromisoformat(actual.date().isoformat()+"T"+plans[0]).replace(tzinfo=KST)
+        diffs.append(round((actual-planned).total_seconds()/60,1))
+    return {"status":"observed","window_days":7,"notices":len(rows),
+            "with_events":sum(bool(r.get("final")) for r in rows),
+            "without_events":sum(not r.get("final") for r in rows),
+            "reviewed":sum(r.get("review")=="verified" for r in rows),
+            "comparison":counts,"tentative":sum(int(r.get("tentative",0)) for r in rows),
+            "changes":sum(cutoff<=h.get("observed","")<=now.isoformat() for h in history),
+            "actual_comparison":{"samples":len(diffs),"early":sum(v<-5 for v in diffs),
+                                 "within_5min":sum(-5<=v<=5 for v in diffs),
+                                 "late":sum(v>5 for v in diffs)}}
