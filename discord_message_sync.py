@@ -140,3 +140,157 @@ def update_original(channel, message_id, payload, bot_token, *,
         return "webhook_uneditable"
     result.raise_for_status()
     return "updated"
+
+
+# Cafe correction path: only the original webhook's message, never POST.
+def cafe_webhook_identity(configured):
+    from urllib.parse import parse_qs
+    import re
+    p=urlsplit(configured or "")
+    if p.scheme!="https" or p.netloc not in ("discord.com","discordapp.com"): return None
+    m=re.fullmatch(r"/api/(?:v\d+/)?webhooks/(\d+)/([A-Za-z0-9._-]+)",p.path)
+    if not m: return None
+    query=parse_qs(p.query)
+    thread=query.get("thread_id",[""])[0]
+    if thread and not thread.isdigit(): return None
+    return m[1], "https://discord.com/api/v10/webhooks/"+m[1]+"/"+m[2], thread
+
+def _cafe_parts(components,source):
+    """Require exactly one matching Cafe title in a single V2 container."""
+    if not isinstance(components,list): return None
+    boxes=[c for c in components if isinstance(c,dict) and c.get("type")==17]
+    if len(boxes)!=1: return None
+    parts=boxes[0].get("components")
+    if not isinstance(parts,list): return None
+    if not any(c.get("type")==10 and c.get("content")=="**🟢 NAVER CAFE**" for c in parts): return None
+    titles=[i for i,c in enumerate(parts) if c.get("type")==10
+            and str(c.get("content","")).startswith("## [")
+            and str(c.get("content","")).endswith("]("+source+")")
+            and "\n" not in c.get("content","")]
+    if len(titles)!=1: return None
+    return parts,titles[0]
+
+def _cafe_body_index(parts,index):
+    if index+1>=len(parts): return None
+    row=parts[index+1]
+    if row.get("type")!=10: return None
+    value=str(row.get("content",""))
+    if value.startswith(("작성 · ","작성 시간 정보 없음","-# 공식 채널","-# 🎨 FAN ART","## ")):
+        return None
+    # Merged body/footer is not a known editable layout.
+    if "\n작성 · " in value or "\n-# 공식 채널" in value or "\n-# 🎨 FAN ART" in value:
+        raise ValueError("merged body")
+    return index+1
+
+def _writable_cafe_components(components,attachments):
+    """Strip Discord's response-only properties without losing media or buttons."""
+    by_url={}
+    for a in attachments:
+        if not isinstance(a,dict) or not str(a.get("id","")).isdigit() or not a.get("filename"): raise ValueError("attachment identity")
+        for key in ("url","proxy_url"):
+            if a.get(key): by_url[a[key]]=a["filename"]
+    def media(value):
+        url=value.get("url")
+        if url in by_url: url="attachment://"+by_url[url]
+        if not isinstance(url,str) or not url.startswith(("https://","attachment://")):
+            raise ValueError("media URL")
+        if url.startswith("attachment://") and url[13:] not in by_url.values():
+            raise ValueError("unverified attachment")
+        return {"url":url}
+    def clean(c):
+        kind=c.get("type")
+        fields={10:("content",),14:("divider","spacing"),17:("accent_color","spoiler"),
+                9:(),11:("description","spoiler"),12:(),1:(),2:("style","label","url","emoji","disabled")}
+        if kind not in fields: raise ValueError("unsupported component")
+        out={"type":kind,**{k:c[k] for k in fields[kind] if k in c and c[k] is not None}}
+        if kind in (17,9,1): out["components"]=[clean(x) for x in c["components"]]
+        if kind==9: out["accessory"]=clean(c["accessory"])
+        if kind==11: out["media"]=media(c["media"])
+        if kind==12:
+            out["items"]=[{"media":media(x["media"]),**{k:x[k] for k in ("description","spoiler") if k in x and x[k] is not None}} for x in c["items"]]
+        if kind==2 and (c.get("style")!=5 or not str(c.get("url","")).startswith("https://")):
+            raise ValueError("non-link button")
+        return out
+    return [clean(c) for c in components]
+
+def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,patch=requests.patch):
+    """Read and edit only the exact known original message, preserving media.
+    No POST, new mentions, attachment downloads or new fanart selection.
+    """
+    identity=cafe_webhook_identity(configured)
+    if not identity or not isinstance(receipt,dict): return "identity_unverified"
+    wid,base,thread=identity
+    mid=receipt.get("id","")
+    if receipt.get("webhook_id")!=wid or not isinstance(mid,str) or not mid.isdigit(): return "identity_unverified"
+    url=base+"/messages/"+mid+("?thread_id="+thread if thread else "")
+    try:
+        response=get(url,timeout=10)
+        if response.status_code!=200: return "read_"+str(response.status_code)
+        original=response.json()
+        if (str(original.get("id"))!=mid or str(original.get("webhook_id"))!=wid
+                or str(original.get("channel_id"))!=receipt.get("channel_id")
+                or not int(original.get("flags",0))&32768):
+            return "identity_unverified"
+        old=_cafe_parts(original.get("components"),source)
+        desired=_cafe_parts(target.get("components"),source)
+        if not old or not desired: return "layout_unverified"
+        old_parts,oi=old; desired_parts,di=desired
+        ob=_cafe_body_index(old_parts,oi); db=_cafe_body_index(desired_parts,di)
+        old_body=old_parts[ob]["content"] if ob is not None else ""
+        new_body=desired_parts[db]["content"] if db is not None else ""
+        if old_parts[oi]["content"]==desired_parts[di]["content"] and old_body==new_body:
+            return "unchanged"
+        old_parts[oi]["content"]=desired_parts[di]["content"]
+        if ob is not None and db is not None: old_parts[ob]["content"]=new_body
+        elif ob is not None: old_parts.pop(ob)
+        elif db is not None:
+            if len(old_parts)>=10: return "layout_unverified"
+            old_parts.insert(oi+1,{"type":10,"content":new_body})
+        attachments=original.get("attachments") or []
+        payload={"flags":32768,"components":_writable_cafe_components(original["components"],attachments),
+                 "attachments":[{"id":str(a["id"]),"filename":a["filename"],
+                                  **({"description":a["description"]} if a.get("description") else {})} for a in attachments],
+                 "allowed_mentions":{"parse":[],"roles":[],"users":[],"replied_user":False}}
+        edit_url=url+("&" if "?" in url else "?")+"with_components=true"
+        result=patch(edit_url,json=payload,timeout=12)
+        if result.status_code==200:
+            ack=result.json()
+            match=_cafe_parts(ack.get("components"),source)
+            if str(ack.get("id"))!=mid or not match: return "edit_unverified"
+            parts,j=match
+            bi=_cafe_body_index(parts,j)
+            if parts[j]["content"]!=desired_parts[di]["content"] or (parts[bi]["content"] if bi is not None else "")!=new_body:
+                return "edit_unverified"
+            return "updated"
+        return "edit_"+str(result.status_code)
+    except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError):
+        return "edit_unverified"
+
+def cafe_history_receipt(configured,source,bot_token,cache,*,get=requests.get):
+    """Recover legacy receipts from one bounded channel read per reconciliation.
+    Never guess or search unrelated channels, never send a replacement.
+    """
+    identity=cafe_webhook_identity(configured)
+    if not identity or not bot_token: return None
+    wid,base,thread=identity
+    try:
+        if wid not in cache:
+            cache[wid]=[]
+            response=get(base,timeout=10)
+            if response.status_code!=200: return None
+            webhook=response.json()
+            channel=thread or str(webhook.get("channel_id",""))
+            if str(webhook.get("id"))!=wid or not channel.isdigit(): return None
+            response=get("https://discord.com/api/v10/channels/"+channel+"/messages",
+                         params={"limit":100},headers={"Authorization":"Bot "+bot_token},timeout=10)
+            if response.status_code!=200: return None
+            rows=response.json()
+            if isinstance(rows,list):
+                cache[wid]=[m for m in rows if isinstance(m,dict) and str(m.get("webhook_id"))==wid
+                            and str(m.get("channel_id"))==channel and str(m.get("id","")).isdigit()]
+        matches=[m for m in cache[wid] if _cafe_parts(m.get("components"),source)]
+        if len(matches)!=1: return None
+        m=matches[0]
+        return {k:str(m[k]) for k in ("id","channel_id","webhook_id")}
+    except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError):
+        return None
