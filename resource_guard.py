@@ -5,11 +5,61 @@ import logging
 import os
 import shutil
 import tempfile
+import fcntl
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT=Path(os.getenv("BOT_DATA_DIR","/home/ubuntu/chzzk-bot"))
 GIB=1024**3
 HISTORY_LIMIT=2016
+SERVICE_CGROUPS={"bot":"chzzk-bot.service","gallery":"abyss-private-gallery.service","log_power":"abyss-log-power.service","docker":"docker.service","caddy":"caddy.service","nginx":"nginx.service"}
+
+
+def service_usage(base=Path('/sys/fs/cgroup'), previous=None, now=None):
+    """Read fixed cgroup v2 counters; never expose process names, IDs or commands."""
+    now=time.monotonic() if now is None else now
+    previous=previous or {}
+    counters={}
+    rows={}
+    parent=Path(base)/'system.slice'
+    groups={key:[parent/name] for key,name in SERVICE_CGROUPS.items()}
+    groups['containers']=list(parent.glob('docker-*.scope'))+list((Path(base)/'docker').glob('*'))
+    for key,paths in groups.items():
+        used=memory=0
+        found=False
+        for path in paths:
+            try:
+                cpu=int(dict(line.split() for line in (path/'cpu.stat').read_text().splitlines())['usage_usec'])
+                ram=int((path/'memory.current').read_text())
+                if cpu<0 or ram<0: continue
+            except (OSError,ValueError,KeyError): continue
+            used+=cpu; memory+=ram; found=True
+        if not found: continue
+        counters[key]=(now,used)
+        prior=previous.get(key)
+        percent=None
+        if prior and now>prior[0] and used>=prior[1]:
+            percent=round(min(100,100*(used-prior[1])/((now-prior[0])*1000000*max(1,os.cpu_count() or 1))),1)
+        rows[key]={'cpu':percent,'memory_bytes':memory}
+    return rows,counters
+
+
+@contextmanager
+def optional_slot(root=ROOT):
+    """One optional heavy task across local processes; never gate alert delivery."""
+    try:
+        handle=open(Path(root)/'.optional-work.lock','a')
+    except OSError:
+        yield False
+        return
+    with handle:
+        try: fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except (BlockingIOError,OSError):
+            yield False
+            return
+        try: yield True
+        finally: fcntl.flock(handle,fcntl.LOCK_UN)
+
 
 
 def memory_pressure(path=Path("/proc/meminfo")):
@@ -135,12 +185,14 @@ def _write(root,report):
 def monitor(root=ROOT):
     """One independent low-cost sampler; no extra requests or content scans."""
     previous=_read(root)
+    counters={}
     while True:
         started=time.monotonic()
         try:
             point=sample(root)
             if point:
                 report=evaluate(point,previous)
+                report["service_usage"],counters=service_usage(previous=counters)
                 report["history"]=append_history(previous.get("history",[]),point)
                 if report["state"]!=previous.get("state"):
                     logging.info("RESOURCE_GUARD_STATE state=%s reasons=%s",report["state"],",".join(report["reasons"]))
@@ -158,7 +210,7 @@ def public_resource_state(root=ROOT,now=None):
         return {"state":"unverified","checked_at":None}
     if not _valid_point(r.get("sample"),now):
         return {"state":"unverified","checked_at":None}
-    return {k:r.get(k) for k in ("version","checked_at","state","reasons","sample","changed_at","history")}
+    return {k:r.get(k) for k in ("version","checked_at","state","reasons","sample","changed_at","history","service_usage")}
 
 def defer_optional(root=ROOT):
     """Only confirmed pressure defers optional discovery; unknown is not overload."""
@@ -168,4 +220,8 @@ def guarded_optional(callback):
     if not allow_background():
         logging.info("RESOURCE_OPTIONAL_TASK_DEFERRED")
         return None
-    return callback()
+    with optional_slot() as acquired:
+        if not acquired:
+            logging.info("RESOURCE_OPTIONAL_TASK_BUSY")
+            return None
+        return callback()
