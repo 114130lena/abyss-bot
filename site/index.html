@@ -261,6 +261,9 @@ function renderResourceControl(d,stale){
  node('small','CPU 80% · RAM 85% · 디스크 85% 연속 2회부터 보호 · 긴급 메모리/디스크는 즉시 제한. 기존 보존 정책 외 자동 삭제 없음.',root);
  if(Number.isFinite(point.inode))node('p','파일 수용량 사용 '+point.inode.toFixed(1)+'%',root);
  if(Number.isFinite(point.memory_available))node('p','사용 가능한 메모리 '+Math.round(point.memory_available/1048576)+' MiB',root);
+ const usage={...(r.service_usage||{})};if(Number.isFinite(d.bluebird_container?.memory_bytes))usage.bluebird={cpu:d.bluebird_container.cpu_percent,memory_bytes:d.bluebird_container.memory_bytes};const services={bluebird:'Bluebird (컨테이너 합계에 포함)',bot:'어비스봇',gallery:'팬아트 갤러리',log_power:'통나무 파워',docker:'Docker 엔진',containers:'Docker 컨테이너 합계',caddy:'Caddy',nginx:'Nginx'};
+ const present=Object.entries(services).filter(([key])=>Number.isFinite(usage[key]?.memory_bytes));
+ if(present.length){node('h3','서비스별 자원 사용량',root);for(const [key,label] of present){const v=usage[key],row=node('div','',root);row.className='worker-line';node('strong',label,row);node('span',(Number.isFinite(v.cpu)?'CPU '+v.cpu.toFixed(1)+'% · ':'')+'메모리 '+Math.round(v.memory_bytes/1048576)+' MiB',row);}node('small','cgroup 기준 · CPU 전체 코어 대비 · 메모리에 파일 캐시 포함, 컨테이너 합계는 Bluebird 단독 수치가 아닙니다.',root);}
  const rows=(Array.isArray(r.history)?r.history:[]).filter(x=>Number.isFinite(x.at)&&x.at>=r.checked_at-86400&&x.at<=r.checked_at&&['cpu','memory','disk'].every(k=>Number.isFinite(x[k])&&x[k]>=0&&x[k]<=100)).sort((a,b)=>a.at-b.at);
  node('h3','최근 24시간 자원 추세',hist);
  if(rows.length<2){node('p','추세 기록이 쌓이는 중입니다.',hist);return}

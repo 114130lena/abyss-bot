@@ -25,6 +25,60 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM images').fetchone()[0],1)
             self.assertEqual(source.read_bytes(),original)
             self.assertEqual((media/'sample.jpg').read_bytes(),b'original')
+    def test_unchanged_images_are_not_rewritten_and_missing_are_marked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            media=root/'creator_media'
+            media.mkdir()
+            path=media/'sample.jpg'
+            path.write_bytes(b'original')
+            a.import_state(root)
+            with closing(a.connect(root)) as db, db:
+                db.execute("CREATE TABLE changes (n INTEGER)")
+                db.execute("CREATE TRIGGER image_updates AFTER UPDATE ON images BEGIN INSERT INTO changes VALUES(1); END")
+            a.import_state(root)
+            with closing(a.connect(root)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0],0)
+            path.write_bytes(b'changed content')
+            a.import_state(root)
+            path.unlink()
+            a.import_state(root)
+            with closing(a.connect(root)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0],2)
+                self.assertEqual(db.execute("SELECT available FROM images").fetchone()[0],0)
+
+    def test_service_usage_and_optional_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            cg=root/'system.slice'/'chzzk-bot.service'
+            cg.mkdir(parents=True)
+            (cg/'cpu.stat').write_text('usage_usec 1000000\n')
+            (cg/'memory.current').write_text('1048576')
+            first,counters=r.service_usage(root,now=1)
+            self.assertEqual(first['bot'],{'cpu':None,'memory_bytes':1048576})
+            (cg/'cpu.stat').write_text('usage_usec 1500000\n')
+            with patch.object(r.os,'cpu_count',return_value=1):
+                second,_=r.service_usage(root,counters,now=2)
+            self.assertEqual(second['bot']['cpu'],50)
+            with r.optional_slot(root) as acquired:
+                self.assertTrue(acquired)
+                with r.optional_slot(root) as second:
+                    self.assertFalse(second)
+            with r.optional_slot(root) as acquired:
+                self.assertTrue(acquired)
+
+    def test_gallery_cache_reuse_and_pressure_release(self):
+        import archive_gallery as g
+        with tempfile.TemporaryDirectory() as tmp, patch.object(g,'_CATALOG_CACHE',None), patch.object(g,'post_catalog',return_value={}) as build:
+            with patch.object(r,'memory_pressure',return_value=50):
+                g.gallery_catalog(tmp)
+                g.gallery_catalog(tmp)
+                self.assertEqual(build.call_count,1)
+            with patch.object(r,'memory_pressure',return_value=80):
+                g.gallery_catalog(tmp)
+                self.assertIsNone(g._CATALOG_CACHE)
+                self.assertEqual(build.call_count,2)
+
     def test_quality(self):
         with tempfile.TemporaryDirectory() as tmp:
             for v in (1,2,3,100):

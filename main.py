@@ -278,9 +278,11 @@ def check_chzzk_once(state):
     observe("chzzk", all_ok)
 
 
-def run_worker(name, checker, interval):
+def run_worker(name, checker, interval, initial_delay=0):
     from recovery_manager import worker_event, classify_failure
     failures = 0
+    if initial_delay:
+        time.sleep(initial_delay)
     while True:
         started = time.monotonic()
         worker_event(name, 'start')
@@ -336,21 +338,21 @@ def main():
     from fanart_vision import enabled as banner_vision_enabled, scan as scan_banner_vision
     if banner_vision_enabled():
         threading.Thread(target=run_worker,
-                         args=("히요리 이미지 분석", lambda: guarded_optional(scan_banner_vision), 1800),
+                         args=("히요리 이미지 분석", lambda: guarded_optional(scan_banner_vision), 1800, 120),
                          name="banner-vision", daemon=True).start()
     # Check public profile feeds every 2 hours. Entries enter a private review
     # queue and can never become public fanart without explicit permission.
     if os.getenv("FANART_DISCOVERY_ENABLED", "1") == "1":
         from fanart_refresh import check_fanart
         threading.Thread(target=run_worker,
-                         args=("팬아트 후보 수집", check_fanart, max(1800, int(os.getenv("FANART_DISCOVERY_INTERVAL", "3600")))),
+                         args=("팬아트 후보 수집", lambda: guarded_optional(check_fanart), max(1800, int(os.getenv("FANART_DISCOVERY_INTERVAL", "3600"))), 30),
                          name="fanart-discovery", daemon=True).start()
     # Hourly disk-pressure check; only verified non-favorite downloaded
     # candidates can be removed at 95%. Preserve all metadata and curated art.
     if os.getenv("FANART_WEEKLY_CLEANUP_ENABLED", "1") == "1":
         from fanart_weekly_cleanup import check_storage as cleanup_fanart_cache
         threading.Thread(target=run_worker,
-                         args=("팬아트 저장 공간 보호", cleanup_fanart_cache, 3600),
+                         args=("팬아트 저장 공간 보호", cleanup_fanart_cache, 3600, 240),
                          name="fanart-weekly-cleanup", daemon=True).start()
     state = load_json(LIVE_STATE_FILE, {})
     if not isinstance(state, dict):
