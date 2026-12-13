@@ -291,5 +291,65 @@ class CafeScheduleTimeTests(unittest.TestCase):
         published="2026-12-09T17:50:00+09:00"
         self.assertEqual(notice.analyze_schedule("안내", "내일 오전 병원 예약이 있어요! 오후 9시 방송입니다",published),[])
 
+
+    def test_real_huya_dec13_rest_range_alert_and_hub(self):
+        from discord_v2 import alert
+        published="2026-12-13T15:08:00+09:00"
+        title="12월 13일 방송 일정!"
+        body=("좀보이드 마지막 날...!\n내실을 더 다지고 싶다.... 요리 하고싶다....\n"
+              "통나무 썰어서 집짓는거 못해서 아쉽다.......\n아무튼 오늘도 잘 부탁드립니다!\n"
+              "오늘은 체력 비축을 위해 좀 여유롭게 오후 7시에 오도록 할게요.\n"
+              "내일은 실버팰리스 나오는 날이라 가급적이면 일찍 해보고싶네요!\n"
+              "그리고 다음주는 15~17일 휴방입니다!\n이따 봐요옹")
+        expected=[("2026-12-13","scheduled","19:00"),
+                  ("2026-12-15","break",""),("2026-12-16","break",""),("2026-12-17","break","")]
+        events=notice.analyze_schedule(title,body,published)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],expected)
+        notice.record_schedule("sakihane",title,body,published,URL)
+        state=notice._read(self.state)
+        for day,status,clock in expected:
+            event=state["sakihane:"+day+":unspecified"]
+            self.assertEqual((event["status"],event["time"]),(status,clock))
+        self.assertNotIn("sakihane:2026-12-14:unspecified",state)
+        payload=str(alert("cafe","사키하네 후야",title=title,body=body,date=published,url=URL))
+        for day in ("15","16","17"):
+            self.assertIn("12/"+day+" · 휴방",payload)
+        self.assertIn("12/13 · 19:00 · 방송 예정",payload)
+        card=str(dashboard.render(datetime(2026,12,15,10,tzinfo=KST)))
+        self.assertIn("휴방 · 12/15",card)
+
+    def test_inclusive_rest_range_variants(self):
+        published="2026-12-13T15:08:00+09:00"
+        for phrase in ("15~17일 휴방입니다","15일～17일 휴방","12월 15~17일 휴방",
+                       "12월 15일부터 17일까지 휴방","15–17일 방송은 휴방"):
+            with self.subTest(phrase=phrase):
+                events=notice.analyze_schedule("12월 13일 방송 일정!",
+                    "오늘 오후 7시 방송입니다! "+phrase,published)
+                self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+                  [("2026-12-13","scheduled","19:00"),("2026-12-15","break",""),
+                   ("2026-12-16","break",""),("2026-12-17","break","")])
+
+    def test_explicit_rest_range_crosses_year(self):
+        events=notice.analyze_schedule("12월 30일~1월 2일 휴방 안내","푹 쉬고 오겠습니다.",
+                                       "2026-12-28T15:00:00+09:00")
+        self.assertEqual([(e["date"],e["status"]) for e in events],
+                         [(d,"break") for d in ("2026-12-30","2026-12-31","2027-01-01","2027-01-02")])
+
+    def test_invalid_uncertain_or_negated_rest_range_no_endpoint_leak(self):
+        published="2026-12-13T15:08:00+09:00"
+        for phrase in ("17~15일 휴방","15~32일 휴방","15~17일 휴방이 아닙니다",
+                       "아마 15~17일 휴방","15~17일 휴방할 수도 있어요"):
+            with self.subTest(phrase=phrase):
+                events=notice.analyze_schedule("12월 13일 방송 일정",
+                    "오늘 오후 7시 방송입니다! "+phrase,published)
+                self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],
+                                 [("2026-12-13","scheduled","19:00")])
+
+    def test_date_range_without_rest_predicate_not_rest(self):
+        events=notice.analyze_schedule("12월 13일 방송 일정",
+            "오늘 오후 7시 방송입니다! 15~17일 게임 할인 기간이에요",
+            "2026-12-13T15:08:00+09:00")
+        self.assertFalse(any(e["status"]=="break" for e in events))
+
 if __name__ == "__main__":
     unittest.main()

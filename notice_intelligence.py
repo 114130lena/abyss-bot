@@ -254,13 +254,15 @@ def _analyze_primary(title, body, published, posted):
 def analyze_schedule(title, body, published):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
-    from notice_analyzer import analyze_notice
+    from notice_analyzer import analyze_notice, rest_range
     from notice_context import contextual_events
     from notice_validator import validate_events
     posted = _parse_korean_datetime(published)
     if not posted:
         return []
-    analysis = analyze_notice(title, body, posted, _event_key)
+    title_interval = rest_range(title, posted)
+    primary_title = title if title_interval is None else ""
+    analysis = analyze_notice(primary_title, body, posted, _event_key)
     events = []
     if analysis.space_only:
         events.append({"date": posted.date().isoformat(), "kind": "🌙 휴방 안내",
@@ -270,15 +272,17 @@ def analyze_schedule(title, body, published):
         events.extend(space_events(title, body, posted, _event_key, _clock_result))
         return validate_events(events, posted)
     context = contextual_events(title, body, posted, _event_key)
-    primary = (_analyze_primary(title, analysis.primary_body, published, posted)
-               if analysis.primary_body.strip() or not analysis.secondary_broadcasts else None)
+    primary = (_analyze_primary(primary_title, analysis.primary_body, published, posted)
+               if analysis.primary_body.strip() or (title_interval is None and not analysis.secondary_broadcasts) else None)
     if primary:
         events.append(primary)
     # A dated rest title is stronger than an unrelated future reference.
     title_day = _event_key(title, "", published)
-    if title_day and re.search(r"휴방", title) and not re.search(r"휴방\s*(?:이|은|가)?\s*아니", title):
+    if title_interval is None and title_day and re.search(r"휴방", title) and not re.search(r"휴방\s*(?:이|은|가)?\s*아니", title):
         events = [e for e in events if e["status"] != "break"]
         events.append({"date": title_day, "status": "break", "kind": "🌙 휴방 안내", "topic": "unspecified", "time": "", "time_note": "", "confidence": "explicit", "evidence": title})
+    for day in title_interval or ():
+        events.append({"date": day, "kind": "🌙 휴방 안내", "status": "break", "time": "", "time_note": "", "topic": "unspecified", "confidence": "explicit", "evidence": title})
     for day in analysis.secondary_breaks:
         events.append({"date": day, "kind": "🌙 휴방 안내", "status": "break",
                        "time": "", "time_note": "", "topic": "unspecified"})

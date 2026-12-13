@@ -111,6 +111,57 @@ def scheduled_day(title, body, posted, resolve_date):
         return posted.date().isoformat()
     return None
 
+# Match an inclusive calendar interval before the existing single-date
+# rule can accidentally consume only the final day ("15~17일 휴방").
+_REST_RANGE = re.compile(
+    r"(?<![\d가-힣])(?:(?P<m1>\d{1,2})월\s*)?(?P<d1>\d{1,2})\s*일?\s*"
+    r"(?:[~～〜–—−-]|부터)\s*"
+    r"(?:(?P<m2>\d{1,2})월\s*)?(?P<d2>\d{1,2})\s*일\s*"
+    r"(?:까지\s*)?(?:은|는|에|에는)?\s*(?:방송(?:은|을)?\s*)?"
+    r"(?:휴방|쉬어갑|쉬겠습니다|쉬도록|쉽니다)")
+_RANGE_UNCERTAIN = re.compile(
+    r"휴방\s*(?:이|은|가)?\s*(?:아니|아닙|아닌|취소|변경)|"
+    r"휴방\s*(?:할\s*)?(?:수도|수\s*있|할지|할까)|"
+    r"예정\s*미정|미정|아마|어쩌면|가능하면|상황에\s*따라|같(?:아요|습니다)|"
+    r"지난|어제|휴방\s*여부")
+
+def rest_range(line, posted):
+    """None means no range. Empty days means a recognized but unsafe range.
+    Unqualified endpoints share a month; rollover requires an explicit month.
+    All dates are anchored to the publication date, not the processing clock.
+    """
+    from datetime import date
+    matches=list(_REST_RANGE.finditer(line))
+    if not matches:
+        return None
+    days=[]
+    for match in matches:
+        # Uncertainty around this clause invalidates the whole range.
+        if _RANGE_UNCERTAIN.search(line):
+            continue
+        try:
+            start_day=int(match["d1"])
+            end_day=int(match["d2"])
+            m1=int(match["m1"]) if match["m1"] else None
+            m2=int(match["m2"]) if match["m2"] else None
+            candidates=[posted.date()+timedelta(days=i) for i in range(31)]
+            start=next((d for d in candidates if d.day==start_day
+                        and (m1 is None or d.month==m1)),None)
+            if start is None:
+                continue
+            if m2 is None or m2==start.month:
+                end=date(start.year,start.month,end_day)
+            else:
+                end=next((d for d in candidates if d>=start and d.month==m2
+                          and d.day==end_day),None)
+            if end is None or not start<=end<=posted.date()+timedelta(days=30):
+                continue
+            days.extend((start+timedelta(days=i)).isoformat()
+                        for i in range((end-start).days+1))
+        except (ValueError,OverflowError):
+            continue
+    return tuple(dict.fromkeys(days))
+
 def analyze_notice(title, body, posted, resolve_date):
     source = str(title or "") + "\n" + str(body or "")
     space_only = bool(
@@ -139,6 +190,17 @@ def analyze_notice(title, body, posted, resolve_date):
                 and not re.search(r"찾아\s*올|찾아\s*오|다시\s*올|돌아\s*올|휴방|쉬겠|쉬어|쉽니다|스페",line)):
             continue
         if re.search(r"(?:스페이스|스페로|스페를|스페는|스페\s)", line) and re.search(r"만나|진행|예정|시작|켜|합니다|해요", line):
+            continue
+        # Handle the entire date interval before looking for an isolated day.
+        interval = rest_range(line, posted)
+        if interval is not None:
+            breaks.extend(interval)
+            evidence.append(line)
+            # Keep a separately stated broadcast before the rest clause, even
+            # when Cafe flattened the body onto one line.
+            prefix = line[:_REST_RANGE.search(line).start()].strip(" ,;")
+            if _LIVE_WORD.search(prefix) and _has_clock(prefix):
+                kept.append(prefix)
             continue
         # Locate a date directly attached to a break predicate, rather than
         # requiring the date at the start of a sentence. Unrelated dates (e.g.
