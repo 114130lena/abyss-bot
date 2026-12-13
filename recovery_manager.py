@@ -61,8 +61,9 @@ def public_status(root=ROOT):
     mem=memory_pressure()
     resource=public_resource_state(root)
     try:
-        from notice_intelligence import public_analysis_quality
+        from notice_intelligence import public_analysis_quality,public_correction_quality
         schedule_quality=public_analysis_quality(root)
+        schedule_quality['correction']=public_correction_quality(root)
     except Exception:
         schedule_quality={"status":"unverified"}
 
