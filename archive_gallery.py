@@ -120,8 +120,10 @@ def thumbnail(root,path,size=480):
     key=target.stem
     cache=target.parent
     if cache.is_symlink(): return None
+    if target.is_symlink(): return None
     if target.is_file(): return target
     with THUMB_LOCKS[int(key[:8],16)%len(THUMB_LOCKS)], THUMB_SLOTS:
+        if target.is_symlink(): return None
         if target.is_file(): return target
         from resource_guard import memory_pressure
         pressure=memory_pressure()
@@ -130,10 +132,10 @@ def thumbnail(root,path,size=480):
             return None
         try:
             with Image.open(path) as im:
+                if im.format=='JPEG': im.draft('RGB',(size,size))
                 if im.width*im.height>24000000:
                     logging.warning('GALLERY_THUMB_DEFERRED reason=pixel_limit')
                     return None
-                if im.format=='JPEG': im.draft('RGB',(size,size))
                 im.thumbnail((size,size),reducing_gap=2.0)
                 im=ImageOps.exif_transpose(im).convert("RGB")
                 cache.mkdir(exist_ok=True)
@@ -387,6 +389,7 @@ def ensure_gallery_index(db):
 def gallery_page(root,query,page,group,sort,favorites,saved):
     with closing(connect(root)) as db:
         ensure_gallery_index(db)
+        db.execute("BEGIN")
         filters=[];args=[]
         if group=="unknown": filters.append("group_bits=0")
         elif group in GROUP_NAMES:
@@ -638,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
                     preview=thumbnail(ROOT,p,size) if size_arg else thumbnail(ROOT,p)
                     if preview is None and size_arg:
                         alternate=thumbnail_target(ROOT,p,480 if size==320 else 320)
-                        if not alternate.parent.is_symlink() and alternate.is_file(): preview=alternate
+                        if not alternate.parent.is_symlink() and not alternate.is_symlink() and alternate.is_file(): preview=alternate
                 except OSError as exc:
                     logging.warning("GALLERY_THUMB_FAILED type=%s",type(exc).__name__)
                     preview=None
