@@ -1,7 +1,7 @@
 name: 아카이브 · 공개 집계
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
   workflow_run:
     workflows: ["운영 · 어비스봇 자동배포"]
@@ -41,13 +41,19 @@ jobs:
           chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/key
           chmod 600 ~/.ssh/key
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/archive-summary.json <<'REMOTE'
+          timeout 15 ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          if timeout 90 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/archive-summary.json <<'REMOTE'
           set -eu
           cd /home/ubuntu/chzzk-bot
           if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
           "$PY" -c 'import json; from archive_store import public_summary; print(json.dumps(public_summary(),ensure_ascii=False))'
           REMOTE
+          then
+            echo 'Archive aggregate retrieved'
+          else
+            rm -f /tmp/archive-summary.json
+            echo '::warning::Archive aggregate unavailable; continuing independent recovery collection'
+          fi
           if timeout 100 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/recovery-summary.json <<'REMOTE'
           set -eu
           cd /home/ubuntu/chzzk-bot
@@ -169,7 +175,9 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          d=json.loads(Path("/tmp/archive-summary.json").read_text())
+          p=Path("/tmp/archive-summary.json")
+          if not p.exists(): raise SystemExit(0)
+          d=json.loads(p.read_text())
           assert set(d)=={"checked_at","counts","images","quality","replays"}
           assert isinstance(d["replays"],list)
           assert all(set(v)=={"group","id","title","category","thumbnail","url","date","broadcast_date"} for v in d["replays"])
@@ -286,7 +294,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add archive-summary.json index.html
+          git add index.html
+          if [ -f archive-summary.json ]; then git add archive-summary.json; fi
           for f in server-resources.json log-power-stats.json workflow-latest.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           if [ -f recovery-summary.json ]; then git add recovery-summary.json; fi
           if ! git diff --cached --quiet; then
