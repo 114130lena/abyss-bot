@@ -153,7 +153,7 @@ def schedule_frames(title,body,posted,resolve):
     Keep local uncertainty and personal clauses separate from confirmed events.
     """
     from notice_time_roles import CLOCK
-    from notice_analyzer import rest_range
+    from notice_analyzer import rest_range, _DATE_TOKEN
     context=bool(re.search(r"방송|생방|라이브|휴방|스페이스",normalize(title)))
     week_match=_WEEK.search(normalize(title))
     week=week_match["week"] if week_match else None
@@ -190,6 +190,11 @@ def schedule_frames(title,body,posted,resolve):
                 continue
             if not days:
                 # An unresolved date must not inherit a previous heading.
+                heading=()
+                continue
+            # Do not assign a later clause's action to the first date.
+            # The legacy context parser retains cross-date return handling.
+            if _DATE_TOKEN.search(tail) or _WEEKDAY.search(tail):
                 heading=()
                 continue
             clocks=tuple(m.group() for m in re.finditer(CLOCK,tail))
