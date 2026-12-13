@@ -19,7 +19,8 @@ from collections import deque
 from http.cookies import SimpleCookie, CookieError
 import threading
 from PIL import Image, ImageOps
-THUMB_LOCK=threading.Lock()
+THUMB_LOCKS=tuple(threading.Lock() for _ in range(16))
+THUMB_SLOTS=threading.BoundedSemaphore(2)
 AUTH_FILE=Path("/etc/abyss-gallery-auth.json")
 PUBLIC_PATH="/fanart-archive/"
 PUBLIC_ORIGIN="https://abyss-youtube.duckdns.org"
@@ -97,7 +98,7 @@ def thumbnail(root,path):
     cache=Path(root)/"archive_thumbnails"
     target=cache/(key+".webp")
     if target.is_file(): return target
-    with THUMB_LOCK:
+    with THUMB_LOCKS[int(key[:8],16)%len(THUMB_LOCKS)], THUMB_SLOTS:
         if target.is_file(): return target
         from resource_guard import memory_pressure
         pressure=memory_pressure()
@@ -432,9 +433,19 @@ class Handler(BaseHTTPRequestHandler):
             p=image_path(ROOT,q.get("path",[""])[0])
             if p is None: self.send_error(404);return
             if q.get("thumb")==["1"]:
-                p=thumbnail(ROOT,p)
-                if p is None: self.send_error(503);return
-            self.send_response(200);self.send_header("Content-Type",mimetypes.guess_type(p.name)[0] or "application/octet-stream");self.send_header("Content-Length",str(p.stat().st_size));self.send_header("X-Content-Type-Options","nosniff");self.send_header("Cache-Control","private, no-store");self.end_headers()
+                # Preserve resource limits; return a valid placeholder with no cache on failure.
+                try: p=thumbnail(ROOT,p)
+                except OSError: p=None
+                if p is None:
+                    body=b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320"><rect width="480" height="320" fill="#e5e7eb"/><text x="240" y="160" text-anchor="middle" fill="#475569" font-size="18">Preview unavailable</text></svg>'
+                    self.send_response(200);self.send_header("Content-Type","image/svg+xml");self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body);return
+            try:
+                st=p.stat()
+            except OSError: self.send_error(404);return
+            etag=\'"\'+hashlib.sha256(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()+\'"\'
+            if self.headers.get("If-None-Match")==etag:
+                self.send_response(304);self.send_header("ETag",etag);self.send_header("Cache-Control","private, no-cache");self.end_headers();return
+            self.send_response(200);self.send_header("Content-Type",mimetypes.guess_type(p.name)[0] or "application/octet-stream");self.send_header("Content-Length",str(p.stat().st_size));self.send_header("X-Content-Type-Options","nosniff");self.send_header("Cache-Control","private, no-cache");self.send_header("ETag",etag);self.end_headers()
             import shutil
             with p.open("rb") as f: shutil.copyfileobj(f,self.wfile)
             return
