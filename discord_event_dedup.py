@@ -92,7 +92,7 @@ def release_preconnect(key):
     return _locked(action)
 
 
-def update(key, status, now=None):
+def update(key, status, now=None, receipt=None):
     if status not in ("sent", "uncertain"):
         raise ValueError("Unsupported event delivery status")
     now = now or datetime.now(timezone.utc)
@@ -100,7 +100,12 @@ def update(key, status, now=None):
         history = _read()
         if key not in history:
             raise ValueError("Event delivery claim missing")
-        history[key] = {"at": now.isoformat(), "status": status}
+        row={"at": now.isoformat(), "status": status}
+        if status=="sent" and key.startswith("cafe:") and isinstance(receipt,dict):
+            fields=("id","channel_id","webhook_id")
+            if all(isinstance(receipt.get(k),str) and receipt[k].isdigit() for k in fields):
+                row["receipt"]={k:receipt[k] for k in fields}
+        history[key]=row
         _write(history)
     _locked(action)
 
@@ -110,3 +115,32 @@ def get_status(key):
     if not isinstance(key, str) or not PATTERN.fullmatch(key):
         raise ValueError("Invalid notification event identity")
     return _locked(lambda: _read().get(key, {}).get("status"))
+
+def get_receipt(key):
+    if not isinstance(key,str) or not PATTERN.fullmatch(key) or not key.startswith("cafe:"):
+        return None
+    def action():
+        row=_read().get(key,{})
+        receipt=row.get("receipt")
+        if row.get("status")!="sent" or not isinstance(receipt,dict): return None
+        if not all(isinstance(receipt.get(k),str) and receipt[k].isdigit()
+                   for k in ("id","channel_id","webhook_id")): return None
+        return dict(receipt)
+    return _locked(action)
+
+def remember_receipt(key,receipt):
+    """Only attach a verified historical receipt to an already sent event."""
+    if not isinstance(key,str) or not PATTERN.fullmatch(key) or not key.startswith("cafe:"): return False
+    if not isinstance(receipt,dict) or not all(isinstance(receipt.get(k),str) and receipt[k].isdigit()
+            for k in ("id","channel_id","webhook_id")): return False
+    def action():
+        state=_read()
+        row=state.get(key,{})
+        if row.get("status")!="sent": return False
+        new={k:receipt[k] for k in ("id","channel_id","webhook_id")}
+        if row.get("receipt") and row["receipt"]!=new: return False
+        if row.get("receipt")==new: return True
+        row["receipt"]=new
+        _write(state)
+        return True
+    return _locked(action)

@@ -489,5 +489,85 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertEqual(quality["without_events"],1)
         self.assertEqual(quality["reviewed"],0)
 
+
+    def test_cafe_correction_edits_only_original_text_and_keeps_media(self):
+        from copy import deepcopy
+        from unittest.mock import Mock
+        from discord_v2 import alert
+        from discord_message_sync import cafe_existing_message
+        receipt={"id":"12345","channel_id":"678","webhook_id":"999"}
+        hook="https://discord.com/api/webhooks/999/token"
+        before=alert("cafe","하나요 히요리",role_id="123",title="오늘 방송",
+                     body="오늘 오후 7시 방송합니다",url=URL,date=POST,
+                     images=["https://example.org/original.png"],schedule_events=[])
+        original={**receipt,"flags":32768,"components":deepcopy(before["components"]),"attachments":[]}
+        target=alert("cafe","하나요 히요리",title="오늘 방송 수정",
+                     body="오늘 오후 8시 방송합니다",url=URL,date=POST,schedule_events=[])
+        get=Mock(return_value=Mock(status_code=200,json=lambda:deepcopy(original)))
+        def accepted(url,**kwargs):
+            value=kwargs["json"]
+            self.assertEqual(value["allowed_mentions"]["parse"],[])
+            self.assertEqual(value["allowed_mentions"]["roles"],[])
+            self.assertIn("https://example.org/original.png",str(value))
+            self.assertIn("<@&123>",str(value))
+            self.assertIn("오늘 오후 8시 방송합니다",str(value))
+            self.assertNotIn("오늘 오후 7시 방송합니다",str(value))
+            return Mock(status_code=200,json=lambda:{**receipt,"components":value["components"]})
+        edit=Mock(side_effect=accepted)
+        self.assertEqual(cafe_existing_message(receipt,hook,URL,target,get=get,patch=edit),"updated")
+        edit.assert_called_once()
+        self.assertIn("/messages/12345",edit.call_args.args[0])
+        self.assertEqual(cafe_existing_message(receipt,hook,URL,before,get=get,patch=edit),"unchanged")
+        self.assertEqual(edit.call_count,1)
+        wrong=dict(receipt,webhook_id="42")
+        self.assertEqual(cafe_existing_message(wrong,hook,URL,target,get=get,patch=edit),"identity_unverified")
+        self.assertEqual(edit.call_count,1)
+
+    def test_cafe_correction_preserves_attachment_reference(self):
+        from discord_message_sync import _writable_cafe_components
+        media="https://cdn.discordapp.com/attachments/1/2/pic.png"
+        original=[{"type":12,"items":[{"media":{"url":media,"width":200,"proxy_url":media},"description":"팬아트"}]}]
+        attachments=[{"id":"2","filename":"pic.png","url":media}]
+        result=_writable_cafe_components(original,attachments)
+        self.assertEqual(result,[{"type":12,"items":[{"media":{"url":"attachment://pic.png"},"description":"팬아트"}]}])
+
+    def test_cafe_correction_bounded_legacy_lookup_unique_source(self):
+        from unittest.mock import Mock
+        from discord_message_sync import cafe_history_receipt
+        from discord_v2 import alert
+        receipt={"id":"12345","channel_id":"678","webhook_id":"999"}
+        msg={**receipt,"components":alert("cafe","하나요 히요리",title="오늘",url=URL,schedule_events=[])["components"]}
+        get=Mock(side_effect=[Mock(status_code=200,json=lambda:{"id":"999","channel_id":"678"}),
+                              Mock(status_code=200,json=lambda:[msg,dict(msg,webhook_id="888")])])
+        cache={}
+        self.assertEqual(cafe_history_receipt("https://discord.com/api/webhooks/999/token",URL,"bot",cache,get=get),receipt)
+        self.assertEqual(cafe_history_receipt("https://discord.com/api/webhooks/999/token",URL,"bot",cache,get=get),receipt)
+        self.assertEqual(get.call_count,2)
+        cache["999"].append(dict(msg,id="987"))
+        self.assertIsNone(cafe_history_receipt("https://discord.com/api/webhooks/999/token",URL,"bot",cache,get=get))
+
+    def test_cafe_correction_guard_and_dedup(self):
+        board={"menu_id":"431","group":"hanayo"}
+        article={"id":"123","url":URL,"date":POST}
+        events=notice.analyze_schedule("오늘 방송","오늘 오후 8시 방송합니다",POST)
+        self.assertTrue(events)
+        with patch("discord_event_dedup.get_status",return_value="sent"), \
+             patch("discord_event_dedup.get_receipt",return_value={"id":"12345","channel_id":"678","webhook_id":"999"}), \
+             patch("discord_message_sync.cafe_existing_message",return_value="updated") as edit:
+            notice.reconcile_cafe_message(board,article,"오늘 방송","오늘 오후 8시 방송합니다",events,{}, {})
+            notice.reconcile_cafe_message(board,article,"오늘 방송","오늘 오후 8시 방송합니다",events,{}, {})
+            edit.assert_called_once()
+            notice.reconcile_cafe_message(board,article,"오늘 방송","불확실",[],{"conflicting_days":["2026-11-16"]},{})
+            edit.assert_called_once()
+        self.assertEqual(notice.public_correction_quality(self.state.parent)["review_required"],1)
+
+    def test_cafe_conflict_preserves_prior_calendar(self):
+        notice.record_schedule("hanayo","오늘 방송","오늘 오후 7시 방송합니다",POST,URL)
+        old=notice._read(self.state)
+        events=notice.analyze_schedule("오늘 방송","오늘 오후 8시 방송합니다",POST)
+        notice.record_schedule("hanayo","오늘 방송","오늘 오후 8시 방송합니다",POST,URL,
+                               events=events,diagnostics={"conflicting_days":["2026-11-17"]})
+        self.assertEqual(notice._read(self.state),old)
+
 if __name__ == "__main__":
     unittest.main()
