@@ -146,6 +146,88 @@ def thumbnail(root,path,size=480):
             return None
 
 
+def queue_previews(root,posts):
+    keyroot=str(Path(root).resolve())
+    with WARM_LOCK:
+        for post in posts:
+            for path in post["paths"]:
+                for size in THUMB_SIZES:
+                    item=(keyroot,path,size)
+                    if item in WARM_PENDING or len(WARM_QUEUE)>=WARM_QUEUE.maxlen: continue
+                    WARM_QUEUE.append(item);WARM_PENDING.add(item)
+
+
+def prune_thumbnails(root,now=None):
+    """Only remove obsolete generated cache entries, never creator_media files."""
+    now=time.time() if now is None else now
+    cache=Path(root)/"archive_thumbnails"
+    if cache.is_symlink() or not cache.is_dir(): return 0
+    base=(Path(root)/"creator_media").resolve()
+    with closing(connect(root)) as db:
+        live=set()
+        for relative,mtime,bytes_ in db.execute("SELECT relative_path,mtime_ns,bytes FROM images WHERE available=1"):
+            path=(base/relative).resolve()
+            if not path.is_relative_to(base): continue
+            live.update(thumbnail_key(path,mtime,bytes_,size)+".webp" for size in THUMB_SIZES)
+    removed=0
+    for path in cache.iterdir():
+        if removed>=200: break
+        if not re.fullmatch(r"[0-9a-f]{64}\.(?:webp|tmp)",path.name) or path.name in live: continue
+        try:
+            if not path.is_symlink() and path.is_file() and now-path.stat().st_mtime>86400:
+                path.unlink();removed+=1
+        except OSError: continue
+    return removed
+
+
+def warm_previews(root=ROOT):
+    """Prepare one thumbnail per tick; yield to alert and optional workers."""
+    from resource_guard import defer_optional,memory_pressure,cpu_pressure,optional_slot
+    root=Path(root).resolve()
+    cursor=""
+    last_cleanup=-3600
+    failed={}
+    while True:
+        try:
+            pressure=memory_pressure()
+            if pressure is None or pressure>=75 or defer_optional(root):
+                time.sleep(15);continue
+            cpu=cpu_pressure()
+            if cpu is None or cpu>=60 or shutil.disk_usage(root).free<1024**3:
+                time.sleep(15);continue
+            with optional_slot(root) as acquired:
+                if acquired:
+                    now=time.monotonic()
+                    if now-last_cleanup>=3600:
+                        prune_thumbnails(root)
+                        with closing(connect(root)) as db: ensure_gallery_index(db)
+                        last_cleanup=now
+                    with WARM_LOCK:
+                        if WARM_QUEUE:
+                            item=WARM_QUEUE.popleft();WARM_PENDING.discard(item)
+                        else: item=None
+                    if item is None:
+                        with closing(connect(root)) as db:
+                            batch=db.execute("SELECT relative_path FROM images WHERE available=1 AND relative_path>? ORDER BY relative_path LIMIT 24",(cursor,)).fetchall()
+                        if batch:
+                            cursor=batch[-1][0]
+                            queue_previews(root,[{"paths":[row[0] for row in batch]}])
+                        else:
+                            cursor=""
+                    elif item[0]==str(root):
+                        path=image_path(root,item[1])
+                        if path is not None:
+                            target=thumbnail_target(root,path,item[2])
+                            if not target.is_file() and failed.get(target.name,0)<=now:
+                                if thumbnail(root,path,item[2]) is None:
+                                    if len(failed)>=2048: failed.clear()
+                                    failed[target.name]=now+3600
+        except Exception as exc:
+            logging.warning("GALLERY_WARM_FAILED type=%s",type(exc).__name__)
+            time.sleep(15)
+        time.sleep(3)
+
+
 def images(root,query="",page=0,group="",sort="new"):
     with closing(connect(root)) as db:
         rows=db.execute("SELECT relative_path,bytes FROM images WHERE available=1 ORDER BY mtime_ns DESC").fetchall()
@@ -354,6 +436,8 @@ def set_favorite(root,key,enabled,owner=""):
 
 FAVORITE_SCRIPT = "(() => {\n  const status = document.getElementById(\"favorite-status\");\n  const count = document.getElementById(\"favorite-count\");\n  const grid = document.querySelector(\".grid\");\n  const favoriteMode = new URLSearchParams(location.search).get(\"favorites\") === \"1\";\n  let busy = false;\n  document.addEventListener(\"submit\", async (event) => {\n    const form = event.target;\n    if (!(form instanceof HTMLFormElement) || !form.matches(\"form.star\")) return;\n    event.preventDefault();\n    if (busy) return;\n    const button = form.querySelector(\"button\");\n    const enabled = form.elements.namedItem(\"enabled\");\n    const requested = enabled.value === \"1\";\n    busy = true;\n    button.disabled = true;\n    status.textContent = \"\";\n    try {\n      const response = await fetch(form.action, {\n        method: \"POST\", credentials: \"same-origin\", redirect: \"error\",\n        headers: {\"Accept\":\"application/json\"},\n        body: new URLSearchParams(new FormData(form))\n      });\n      if (response.status === 401) throw new Error(\"로그인이 만료되었습니다. 새로고침 후 다시 로그인해 주세요.\");\n      if (!response.ok) throw new Error(\"즐겨찾기 저장에 실패했습니다. 다시 시도해 주세요.\");\n      const result = await response.json();\n      if (typeof result.saved !== \"boolean\" || !Number.isInteger(result.count)) throw new Error(\"저장 결과를 확인할 수 없습니다.\");\n      enabled.value = result.saved ? \"0\" : \"1\";\n      button.textContent = result.saved ? \"★\" : \"☆\";\n      button.setAttribute(\"aria-pressed\", String(result.saved));\n      button.setAttribute(\"aria-label\", result.saved ? \"즐겨찾기 해제\" : \"즐겨찾기 추가\");\n      count.textContent = String(result.count);\n      status.textContent = result.saved ? \"즐겨찾기에 저장했습니다.\" : \"즐겨찾기에서 해제했습니다.\";\n      if (favoriteMode && !result.saved) {\n        const card = form.closest(\"article\");\n        // Keep the card's position for this visit; allow immediate undo without jumping.\n        card.classList.add(\"favorite-removed\");\n        card.querySelector(\".favorite-note\").textContent = \"저장 해제됨 · 다시 별표를 눌러 복구할 수 있습니다.\";\n      } else {\n        const card = form.closest(\"article\");\n        card.classList.remove(\"favorite-removed\");\n        card.querySelector(\".favorite-note\").textContent = \"\";\n      }\n    } catch (error) {\n      status.textContent = error.message || \"저장 실패. 다시 시도해 주세요.\";\n    } finally {\n      busy = false;\n      button.disabled = false;\n    }\n  });\n})();"
 
+FAVORITE_SCRIPT += "\n" + "(() => {\n  const grid = document.querySelector(\".grid\");\n  const pages = document.getElementById(\"gallery-pages\");\n  if (!grid || !pages) return;\n  let loading = false;\n  const retries = new WeakMap();\n  grid.addEventListener(\"error\", event => {\n    const image = event.target;\n    if (!(image instanceof HTMLImageElement) || !grid.contains(image)) return;\n    const attempt = retries.get(image) || 0;\n    if (attempt >= 2) return;\n    retries.set(image, attempt + 1);\n    const src = image.currentSrc || image.src;\n    setTimeout(() => {\n      if (!image.isConnected || (image.complete && image.naturalWidth)) return;\n      image.removeAttribute(\"srcset\");\n      const url = new URL(src, location.href);\n      if (url.origin !== location.origin) return;\n      url.searchParams.set(\"retry\", String(attempt + 1));\n      image.src = url.href;\n    }, attempt === 0 ? 3000 : 9000);\n  }, true);\n  let observer;\n  async function next(event) {\n    if (event) event.preventDefault();\n    const link = document.getElementById(\"gallery-next\");\n    if (!link || loading) return;\n    loading = true;\n    if (observer) observer.unobserve(link);\n    const label = \"다음 게시글 불러오기\";\n    link.textContent = \"불러오는 중…\";\n    try {\n      const response = await fetch(link.href, {credentials:\"same-origin\",cache:\"no-store\"});\n      if (!response.ok) throw Error(\"목록을 불러오지 못했습니다.\");\n      const doc = new DOMParser().parseFromString(await response.text(), \"text/html\");\n      const cards = doc.querySelectorAll(\".grid > article\");\n      if (!cards.length || !doc.getElementById(\"gallery-pages\")) throw Error(\"다음 페이지 없음\");\n      for (const card of cards) grid.append(document.importNode(card,true));\n      const following = doc.getElementById(\"gallery-next\");\n      if (following) { link.href = new URL(following.getAttribute(\"href\"), response.url).href; link.textContent = label; }\n      else link.remove();\n    } catch (error) { link.textContent = \"다시 불러오기\"; }\n    finally { loading = false; }\n    const following = document.getElementById(\"gallery-next\");\n    if (following && observer && following.textContent !== \"다시 불러오기\") observer.observe(following);\n  }\n  pages.addEventListener(\"click\", event => {\n    if (event.target.closest(\"#gallery-next\")) next(event);\n  });\n  if (\"IntersectionObserver\" in window) {\n    observer = new IntersectionObserver(entries => {\n      if (entries.some(entry => entry.isIntersecting)) next();\n    }, {rootMargin:\"120px\"});\n    const link = document.getElementById(\"gallery-next\");\n    if (link) observer.observe(link);\n  }\n})();"
+
 def gallery(root,query="",page=0,group="",sort="new",favorites=False,owner=""):
     from urllib.parse import urlencode
     esc=html.escape
@@ -542,13 +626,23 @@ class Handler(BaseHTTPRequestHandler):
                 # If resizing is unsafe or unavailable, stream the original
                 # without decoding it on the server. Keep authentication and
                 # resource limits intact; retry thumbnail generation next visit.
+                size_arg=q.get("size",[""])[0]
+                if size_arg not in ("","320","480"):
+                    self.send_error(400);return
+                size=int(size_arg or "480")
                 try:
-                    preview=thumbnail(ROOT,p)
+                    preview=thumbnail(ROOT,p,size) if size_arg else thumbnail(ROOT,p)
+                    if preview is None and size_arg:
+                        alternate=thumbnail_target(ROOT,p,480 if size==320 else 320)
+                        if alternate.is_file(): preview=alternate
                 except OSError as exc:
                     logging.warning("GALLERY_THUMB_FAILED type=%s",type(exc).__name__)
                     preview=None
                 if preview is not None:
                     p=preview
+                elif size_arg:
+                    queue_previews(ROOT,[{"paths":[q.get("path",[""])[0]]}])
+                    self.send_response(503);self.send_header("Retry-After","3");self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers();return
                 else:
                     fallback=True
                     logging.info("GALLERY_THUMB_ORIGINAL_FALLBACK")
@@ -572,4 +666,5 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
 
 if __name__=="__main__":
+    threading.Thread(target=warm_previews,name="gallery-preview-warm",daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1",18765),Handler).serve_forever()
