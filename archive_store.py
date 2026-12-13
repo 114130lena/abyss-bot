@@ -73,16 +73,20 @@ def import_state(root=ROOT):
             if isinstance(data,dict): add("quality_snapshot",filename,data)
         media=root/"creator_media"
         if media.is_dir() and not media.is_symlink():
-            db.execute("UPDATE images SET available=0")
+            db.execute("CREATE TEMP TABLE seen_images (relative_path TEXT PRIMARY KEY) WITHOUT ROWID")
+            media_root=media.resolve()
             for path in media.rglob("*"):
                 try:
                     if path.is_symlink() or not path.is_file() or path.suffix.lower() not in (".jpg",".jpeg",".png",".webp",".gif",".avif"): continue
-                    if not path.resolve().is_relative_to(media.resolve()): continue
+                    if not path.resolve().is_relative_to(media_root): continue
                     stat=path.stat()
-                    db.execute("INSERT INTO images VALUES(?,?,?,1) ON CONFLICT(relative_path) DO UPDATE SET bytes=excluded.bytes,mtime_ns=excluded.mtime_ns,available=1",(str(path.relative_to(media)),stat.st_size,stat.st_mtime_ns))
+                    relative=str(path.relative_to(media))
+                    db.execute("INSERT INTO seen_images VALUES(?)",(relative,))
+                    db.execute("INSERT INTO images VALUES(?,?,?,1) ON CONFLICT(relative_path) DO UPDATE SET bytes=excluded.bytes,mtime_ns=excluded.mtime_ns,available=1 WHERE images.bytes<>excluded.bytes OR images.mtime_ns<>excluded.mtime_ns OR images.available<>1",(relative,stat.st_size,stat.st_mtime_ns))
                     counts["images"]=counts.get("images",0)+1
                 except OSError:
                     continue
+            db.execute("UPDATE images SET available=0 WHERE available=1 AND NOT EXISTS (SELECT 1 FROM seen_images WHERE seen_images.relative_path=images.relative_path)")
     return counts
 
 def quality(platform,metric,value,root=ROOT,now=None):
