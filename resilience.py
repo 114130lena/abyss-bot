@@ -210,7 +210,10 @@ def send_webhook(url, payload, attempts=3):
     cleaned = {k: v for k, v in payload.items() if k != "_abyss_event_key"}
     try:
         outcome = _send_webhook_transport(url, cleaned, attempts)
-        update(key, "sent")
+        if key.startswith("cafe:"):
+            update(key, "sent", receipt=outcome)
+        else:
+            update(key, "sent")
         return outcome
     except requests.ConnectTimeout:
         # The transport only raises ConnectTimeout when no connection succeeded
@@ -402,6 +405,15 @@ def _send_webhook_transport(url, payload, attempts=3):
                 except (ImportError, OSError, ValueError, TypeError) as exc:
                     logging.warning("DISCORD_LATENCY_METRICS_UNAVAILABLE reason=%s",
                                     type(exc).__name__)
+                # Keep the existing transport acknowledgement; no extra request.
+                try:
+                    message=response.json()
+                    if isinstance(message,dict):
+                        fields=("id","channel_id","webhook_id")
+                        if all(isinstance(message.get(k),str) and message[k].isdigit() for k in fields):
+                            return {k:message[k] for k in fields}
+                except (ValueError,TypeError,AttributeError):
+                    pass
                 return
             if attempt == attempts - 1:
                 response.raise_for_status()
