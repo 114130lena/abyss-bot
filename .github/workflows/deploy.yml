@@ -557,16 +557,22 @@ jobs:
                           self.previews.append(src)
               parser=PreviewParser(); parser.feed(response.text)
               assert parser.previews, "Gallery has no preview images for production verification"
-              from PIL import ImageFile
+              from PIL import Image
+              from io import BytesIO
+              from time import monotonic
+              timings=[]
               for src in parser.previews[:3]:
-                  with session.get(urljoin(base,src),timeout=30,stream=True) as preview:
-                      assert preview.status_code==200 and preview.headers.get("Content-Type","").startswith("image/") and "svg" not in preview.headers.get("Content-Type",""), "Preview returned no raster image"
-                      probe=ImageFile.Parser()
-                      for chunk in preview.iter_content(65536):
-                          probe.feed(chunk)
-                          if probe.image is not None: break
-                      assert probe.image is not None, "Preview image header could not be decoded"
-              print("ARCHIVE_REAL_PREVIEW_VERIFIED count="+str(min(3,len(parser.previews))))
+                  for size in (320,480):
+                      sized=src.replace("size=480","size="+str(size))
+                      started=monotonic()
+                      with session.get(urljoin(base,sized),timeout=30) as preview:
+                          assert preview.status_code==200 and preview.headers.get("Content-Type","").startswith("image/webp"), "Preview returned no WebP image"
+                          with Image.open(BytesIO(preview.content)) as im:
+                              im.load()
+                              assert max(im.size)<=480, "Preview returned original-size image"
+                          timings.append((size,round((monotonic()-started)*1000),len(preview.content)))
+              print("ARCHIVE_REAL_PREVIEW_VERIFIED count="+str(len(timings)))
+              print("ARCHIVE_PREVIEW_METRICS size_ms_bytes="+str(timings))
               response=session.post(base+"logout",headers=origin,timeout=20,allow_redirects=False)
               assert response.status_code==303, "Logout failed"
               assert session.get(base+"image?path=invalid&thumb=1",timeout=20).status_code==401, "Logout did not revoke session"
