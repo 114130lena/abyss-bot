@@ -61,11 +61,17 @@ def public_status(root=ROOT):
     mem=memory_pressure()
     resource=public_resource_state(root)
     try:
+        from notice_intelligence import public_analysis_quality
+        schedule_quality=public_analysis_quality(root)
+    except Exception:
+        schedule_quality={"status":"unverified"}
+
+    try:
         worker_report=json.loads((root/"worker-health.json").read_text())
         if not isinstance(worker_report,dict) or not isinstance(worker_report.get("workers"),dict) or not 0<=now-int(worker_report["checked_at"])<=3600: worker_report={}
     except (OSError,ValueError,KeyError,TypeError): worker_report={}
     workers={name:{"status":row.get("status"),"age_seconds":row.get("age_seconds")} for name,row in worker_report.get("workers",{}).items() if name in WATCHED and isinstance(row,dict) and row.get("status") in ("responsive","stalled") and type(row.get("age_seconds")) is int}
-    return {"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
+    return {"schedule_quality":schedule_quality,"resource_control":resource,"workers":workers,"workers_checked_at":worker_report.get("checked_at"),"checked_at":now,"services":rows,"memory_percent":round(mem,1) if mem is not None else None,"disk_used_percent":round(100*disk.used/disk.total,1),"disk_free_bytes":disk.free}
 def _valid_backup(path):
     if not path.is_file() or path.is_symlink(): return False
     try:
