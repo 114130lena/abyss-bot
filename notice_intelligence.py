@@ -373,7 +373,7 @@ def _record_schedule_state(group, key, kind, status, clock, topic, url, time_not
 
 
 def reconcile_recent_cafe_schedules(now=None):
-    """Read recent public Cafe notices only; never send Discord alerts.
+    """Reanalyze complete recent public Cafe notices; never POST replacement alerts.
 
     Existing entries can be repaired even when the notifier already marked an
     article as seen. Limit detail requests to avoid affecting live polling.
@@ -382,6 +382,7 @@ def reconcile_recent_cafe_schedules(now=None):
     from discord_v2 import _parse_korean_datetime
     now = (now or datetime.now(KST)).astimezone(KST)
     inserted = 0
+    history_cache={}
     for board in BOARDS:
         try:
             articles = get_articles(board["menu_id"])
@@ -400,9 +401,13 @@ def reconcile_recent_cafe_schedules(now=None):
                 break
             examined += 1
             try:
-                summary, _ = article_detail(article)
-                result = record_schedule(board["group"], article.get("title", ""),
-                                         summary, article.get("date"), article.get("url", ""))
+                summary, _ = article_detail(article, require_full=True)
+                title=" ".join(str(article.get("title","")).split())[:300]
+                diag={}
+                events=analyze_schedule(title,summary,article.get("date"),group=board["group"],diagnostics=diag)
+                result = record_schedule(board["group"],title,summary,article.get("date"),
+                                         article.get("url",""),events=events,diagnostics=diag)
+                reconcile_cafe_message(board,article,title,summary,events,diag,history_cache,now)
                 if result is not None:
                     inserted += 1
             except Exception as exc:
@@ -622,3 +627,80 @@ def public_analysis_quality(root=ROOT,now=None):
             "actual_comparison":{"samples":len(diffs),"early":sum(v<-5 for v in diffs),
                                  "within_5min":sum(-5<=v<=5 for v in diffs),
                                  "late":sum(v>5 for v in diffs)}}
+
+
+_CORRECTION_LIMIT=240
+def _correction_path(root):
+    return Path(root)/"notice_correction_state.json"
+
+def reconcile_cafe_message(board,article,title,body,events,diagnostics,history_cache,now=None):
+    """Bounded, content-addressed correction of an already delivered notice."""
+    import hashlib
+    from discord_event_dedup import get_status,get_receipt,remember_receipt
+    from discord_message_sync import cafe_existing_message,cafe_history_receipt
+    from cafe_notifier import WEBHOOK_URL
+    from discord_v2 import alert
+    group=board.get("group")
+    menu=str(board.get("menu_id",""))
+    aid=str(article.get("id",""))
+    source=str(article.get("url",""))
+    if group not in ("hanayo","sakihane") or not menu.isdigit() or not aid.isdigit(): return
+    if not re.fullmatch(r"https://cafe\.naver\.com/f-e/cafes/\d+/articles/"+aid+r"\?menuid="+menu,source): return
+    key="cafe:"+menu+":"+aid
+    now=(now or datetime.now(KST)).astimezone(KST)
+    path=_correction_path(SCHEDULE_FILE.parent)
+    try:
+        if get_status(key)!="sent": return
+        # Do not turn an unresolved analysis into removal of a previously
+        # announced schedule. The evidence engine retains the case for review.
+        diag=diagnostics or {}
+        safe=bool(events) and not (diag.get("conflicting_days") or diag.get("cross_conflicts") or diag.get("missing_publication") or diag.get("analysis_exception"))
+        creator="하나요 히요리" if group=="hanayo" else "사키하네 후야"
+        target=alert("cafe",creator,title=title,body=body,url=source,
+                     date=article.get("date",""),schedule_events=events)
+        digest=hashlib.sha256(json.dumps(target["components"],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+        with _STATE_LOCK:
+            state=_read(path)
+            records=state.get("records",{})
+            prior=records.get(key,{})
+        if prior.get("digest")==digest:
+            if prior.get("status") in ("updated","unchanged","review_required"): return
+            # Back off repeated Discord failures; do not hammer inaccessible
+            # history or rate-limited endpoints on every scheduled cycle.
+            try:
+                last=datetime.fromisoformat(prior["checked_at"])
+                if now-last<timedelta(hours=6): return
+            except (KeyError,ValueError,TypeError): pass
+        if not safe:
+            status="review_required"
+        else:
+            receipt=get_receipt(key)
+            if not receipt:
+                receipt=cafe_history_receipt(WEBHOOK_URL,source,os.getenv("DISCORD_BOT_TOKEN","").strip(),history_cache)
+                if receipt and not remember_receipt(key,receipt): receipt=None
+            status=cafe_existing_message(receipt,WEBHOOK_URL,source,target) if receipt else "identity_unverified"
+        # Store no content, webhook token or message ID in correction stats.
+        with _STATE_LOCK:
+            state=_read(path)
+            records=state.get("records",{})
+            records[key]={"digest":digest,"status":status,"checked_at":now.isoformat(),
+                          "edits":int(records.get(key,{}).get("edits",0))+int(status=="updated")}
+            cutoff=(now-timedelta(days=30)).isoformat()
+            records={k:v for k,v in records.items() if v.get("checked_at","")>=cutoff}
+            records=dict(sorted(records.items(),key=lambda kv:kv[1]["checked_at"])[-_CORRECTION_LIMIT:])
+            _write_private_evidence(path,{"version":1,"records":records})
+        logging.info("CAFE_NOTICE_CORRECTION status=%s article=%s",status,aid)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        logging.warning("CAFE_NOTICE_CORRECTION_UNAVAILABLE")
+
+def public_correction_quality(root=ROOT,now=None):
+    now=(now or datetime.now(KST)).astimezone(KST)
+    data=_read(_correction_path(root))
+    if data.get("version")!=1: return {"status":"unverified"}
+    cutoff=(now-timedelta(days=7)).isoformat()
+    rows=[v for v in data.get("records",{}).values() if isinstance(v,dict) and cutoff<=v.get("checked_at","")<=now.isoformat()]
+    return {"status":"observed","checked":len(rows),
+            "updated":sum(v.get("status")=="updated" for v in rows),
+            "unchanged":sum(v.get("status")=="unchanged" for v in rows),
+            "review_required":sum(v.get("status")=="review_required" for v in rows),
+            "unverified":sum(v.get("status") not in ("updated","unchanged","review_required") for v in rows)}
