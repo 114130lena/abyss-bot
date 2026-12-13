@@ -251,14 +251,18 @@ def _analyze_primary(title, body, published, posted):
             "time_note": time_note, "topic": topic, **details}
 
 
-def analyze_schedule(title, body, published):
+def analyze_schedule(title, body, published, group=None, diagnostics=None):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
     from notice_analyzer import analyze_notice, rest_range
     from notice_context import contextual_events, schedule_frames, merge_schedule_frames
     from notice_validator import validate_events
+    if diagnostics is not None:
+        diagnostics.clear()
+        diagnostics.update({"engine":2,"legacy":[],"frame_candidates":[],"conflicting_days":[],"cross_conflicts":[]})
     posted = _parse_korean_datetime(published)
     if not posted:
+        if diagnostics is not None: diagnostics["missing_publication"]=True
         return []
     title_interval = rest_range(title, posted)
     primary_title = title if title_interval is None else ""
@@ -270,7 +274,9 @@ def analyze_schedule(title, body, published):
         # A Space is a separate platform event, not the time of the CHZZK break.
         from notice_analyzer import space_events
         events.extend(space_events(title, body, posted, _event_key, _clock_result))
-        return validate_events(events, posted)
+        result=validate_events(events, posted)
+        if diagnostics is not None: diagnostics["legacy"]=[dict(e) for e in result]
+        return result
     context = contextual_events(title, body, posted, _event_key)
     primary = (_analyze_primary(primary_title, analysis.primary_body, published, posted)
                if analysis.primary_body.strip() or (title_interval is None and not analysis.secondary_broadcasts) else None)
@@ -293,22 +299,26 @@ def analyze_schedule(title, body, published):
     from notice_analyzer import space_events
     events.extend(space_events(title, body, posted, _event_key, _clock_result))
     events.extend(context)
-    frames = schedule_frames(title, body, posted, _event_key)
-    events = merge_schedule_frames(events, frames, published, posted, _analyze_primary)
+    if diagnostics is not None:
+        diagnostics["legacy"]=[dict(e) for e in validate_events(events,posted)]
+    frames = schedule_frames(title, body, posted, _event_key, group=group)
+    events = merge_schedule_frames(events, frames, published, posted, _analyze_primary, diagnostics=diagnostics)
     for event in events:
         event.setdefault("confidence", "rule")
         event.setdefault("evidence", "")
     return validate_events(events, posted)
 
 
-def record_schedule(group, title, body, published, url, events=None):
+def record_schedule(group, title, body, published, url, events=None, diagnostics=None):
     """Persist the same analysis used by the Cafe notification."""
     if events is None:
-        events = analyze_schedule(title, body, published)
-    if not events:
-        return None
+        diagnostics={}
+        events = analyze_schedule(title, body, published, group=group, diagnostics=diagnostics)
     with _STATE_LOCK:
         state = _read(SCHEDULE_FILE)
+        if not events:
+            _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,state)
+            return None
         valid_keys = {str(group) + ":" + event["date"] + ":" + event["topic"] for event in events}
         cleaned = {k: v for k, v in state.items()
                    if not (k.startswith(str(group) + ":") and
@@ -325,6 +335,7 @@ def record_schedule(group, title, body, published, url, events=None):
                 confidence=event.get("confidence", "rule"), evidence=event.get("evidence", ""))
             if result:
                 results.append(result)
+        _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,_read(SCHEDULE_FILE))
         return results[0] if results else None
 
 
