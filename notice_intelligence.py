@@ -190,11 +190,20 @@ def _analyze_primary(title, body, published, posted):
         return None
     status = "cancelled" if kind == "🚫 방송 취소 안내" else "break" if kind == "🌙 휴방 안내" else "scheduled"
     clock, time_note = _clock_result(source)
-    from notice_time_roles import extract_times
+    from notice_time_roles import extract_times, scoped_return_clock
     window = extract_times(source, posted, key == posted.date().isoformat()) if status == "scheduled" and posted else None
     if window:
         clock, end, joint = window
         time_note = "~" + end if end else ""
+    # A dated same-day broadcast title and a direct future return promise
+    # can resolve a single bare clock locally, even if unrelated past-content
+    # remarks make whole-notice time-role extraction unsafe.
+    if (status=="scheduled" and clock=="" and time_note
+            and primary_key==key==posted.date().isoformat()
+            and re.search(r"방송\s*(?:일정|공지|예정)",str(title or ""))):
+        resolved=scoped_return_clock(body,posted)
+        if resolved:
+            clock,time_note=resolved,""
     # For an explicit same-day announcement posted after noon, "9시" cannot
     # mean 09:00 if that hour already passed. Do not infer otherwise.
     from discord_v2 import _parse_korean_datetime
@@ -238,7 +247,7 @@ def _analyze_primary(title, body, published, posted):
         clock, time_note = "", ""
     topic = _event_topic(title, body)
     from notice_analyzer import content_details, approximate_clock
-    if status == "scheduled" and clock and not window and approximate_clock(body):
+    if status == "scheduled" and clock and not time_note.startswith("~") and approximate_clock(body):
         time_note = "전후"
     details = content_details(body) if status == "scheduled" else {}
     if window and joint:
