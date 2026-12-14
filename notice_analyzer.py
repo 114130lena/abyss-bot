@@ -162,6 +162,26 @@ def rest_range(line, posted):
             continue
     return tuple(dict.fromkeys(days))
 
+# A restrictive weekly recap is positive evidence for the named broadcast
+# days only. It is not a generic rest rule for every unlisted day.
+_WEEKLY_ONLY = re.compile(
+    r"^\s*(?:(?:그리고|참고로|또한)[,\s]+)?이번\s*주(?:에는|에는|는|에)?\s*"
+    r"(?P<days>(?:오늘|금일|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)"
+    r"(?:\s*(?:이랑|하고|랑|및|과|와|,|、)\s*"
+    r"(?:오늘|금일|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)){1,6})"
+    r"\s*(?:에만\s*)?(?:방송|생방|라이브)\s*밖에\s*없(?:네요|습니다|어요|다|네|군요)?\s*$")
+
+def weekly_only_days(line,posted,resolve_date):
+    match=_WEEKLY_ONLY.fullmatch(line)
+    if not match: return None
+    days=_date_candidates(match["days"],posted,resolve_date)
+    if not days: return None
+    monday=posted.date()-timedelta(days=posted.weekday())
+    valid={(monday+timedelta(days=i)).isoformat() for i in range(7)}
+    if not days<=valid or len(days)<2: return None
+    return tuple(sorted(days))
+
+
 def analyze_notice(title, body, posted, resolve_date):
     source = str(title or "") + "\n" + str(body or "")
     space_only = bool(
@@ -190,6 +210,15 @@ def analyze_notice(title, body, posted, resolve_date):
                 and not re.search(r"찾아\s*올|찾아\s*오|다시\s*올|돌아\s*올|휴방|쉬겠|쉬어|쉽니다|스페",line)):
             continue
         if re.search(r"(?:스페이스|스페로|스페를|스페는|스페\s)", line) and re.search(r"만나|진행|예정|시작|켜|합니다|해요", line):
+            continue
+        # The recap may contain multiple dates without a new start clock.
+        # Scope it independently so it cannot invalidate today's dated title.
+        week_days=weekly_only_days(line,posted,resolve_date)
+        if week_days is not None:
+            for day in week_days:
+                if day!=(primary or posted.date().isoformat()):
+                    broadcasts.append((day,"방송 예정"))
+            evidence.append(line)
             continue
         # Handle the entire date interval before looking for an isolated day.
         interval = rest_range(line, posted)
