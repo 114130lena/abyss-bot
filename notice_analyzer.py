@@ -165,14 +165,21 @@ def rest_range(line, posted):
 # A restrictive weekly recap is positive evidence for the named broadcast
 # days only. It is not a generic rest rule for every unlisted day.
 _WEEKLY_ONLY = re.compile(
-    r"^\s*(?:(?:그리고|참고로|또한)[,\s]+)?이번\s*주(?:에는|에는|는|에)?\s*"
+    r"^\s*(?:(?:그리고|참고로|또한)[,\s]+)?이번\s*주(?:에는|는|에)?\s*"
     r"(?P<days>(?:오늘|금일|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)"
     r"(?:\s*(?:이랑|하고|랑|및|과|와|,|、)\s*"
     r"(?:오늘|금일|내일|모레|\d{1,2}월\s*\d{1,2}일|\d{1,2}일)){1,6})"
     r"\s*(?:에만\s*)?(?:방송|생방|라이브)\s*밖에\s*없(?:네요|습니다|어요|다|네|군요)?\s*$")
 
 def weekly_only_days(line,posted,resolve_date):
-    match=_WEEKLY_ONLY.fullmatch(line)
+    # A flattened Cafe body may concatenate an emotional aside after a
+    # complete declarative sentence without punctuation. Do not absorb a
+    # subsequent date, schedule or qualification into the summary.
+    parts=re.split(r"\s+(?:으아+|아아+|흑흑|ㅠ+)(?=\s|$)",line,maxsplit=1)
+    if len(parts)>1 and (_DATE_TOKEN.search(parts[1]) or
+            re.search(r"방송|휴방|취소|변경|아마|가능하면|미정|같아요|같습니다",parts[1])):
+        return None
+    match=_WEEKLY_ONLY.fullmatch(parts[0])
     if not match: return None
     days=_date_candidates(match["days"],posted,resolve_date)
     if not days: return None
