@@ -69,3 +69,29 @@ def extract_times(source,posted=None,same_day=False):
     if len(possible)!=1: return None
     a,b,j=possible[0]
     return _fmt(a),_fmt(b) if right is not None else "",_fmt(j) if j is not None else ""
+
+
+def scoped_return_clock(body,posted):
+    """Resolve a single same-day future return clock in its own clause.
+    A past-content aside elsewhere must not disable an explicit promise.
+    Never resolve two still-possible AM/PM values or personal appointments.
+    """
+    from notice_normalizer import clauses
+    from notice_analyzer import _DATE_TOKEN
+    matches=list(re.finditer(CLOCK,normalize(body)))
+    if len(matches)!=1: return None
+    for line in clauses(body):
+        clocks=list(re.finditer(CLOCK,line))
+        if len(clocks)!=1: continue
+        m=clocks[0]
+        if m.group(1) or NEGATIVE.search(line): continue
+        dates=[d.group() for d in _DATE_TOKEN.finditer(line)]
+        if any(d not in ("오늘","금일") for d in dates): continue
+        before=line[:m.start()]
+        after=line[m.end():]
+        if re.search(r"병원|약속|예약|출근|퇴근|등교|회사|촬영|회의|스페이스|스페로|유튜브|카페|업로드|게임\s*(?:출시|오픈)",before): continue
+        if not re.fullmatch(r"\s*(?:쯤|즈음|전후|정도|경)?\s*(?:에)?\s*(?:오겠습니다|올게요|올께요|오도록\s*할게요|오도록\s*하겠습니다|찾아오겠습니다|찾아올게요)\s*[~…]*",after):
+            continue
+        possible=[x for x in _choices(m) if x>=posted.hour*60+posted.minute]
+        if len(possible)==1: return _fmt(possible[0])
+    return None
