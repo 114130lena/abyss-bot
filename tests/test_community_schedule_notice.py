@@ -569,5 +569,70 @@ class CafeScheduleTimeTests(unittest.TestCase):
                                events=events,diagnostics={"conflicting_days":["2026-11-17"]})
         self.assertEqual(notice._read(self.state),old)
 
+
+    def test_real_huya_dec14_weekly_recap_and_indirect_return(self):
+        from discord_v2 import alert
+        # The copied Discord text does not include the publication timestamp.
+        # Exercise an explicit representative morning timestamp, not a guessed
+        # real timestamp, plus the midnight ambiguity case below.
+        published="2026-12-14T10:00:00+09:00"
+        title="12월 14일 방송 일정!"
+        body=("오늘은 실버 팰리스 오픈! 밥 먹고 마실 것도 여유롭게 챙기고 1시 쯤 오겠습니다! "
+              "스토리는 지난번에 봤으니 빠르게 슉슉 넘어가는 걸로...! "
+              "일찍 켜서 아무래도 늦게까지는 못할 것 같아요... "
+              "그리고 15~17일 휴방입니다! 이번주는 오늘이랑 18일 방송 밖에 없네요 "
+              "으아아 컨디션 관리랑 크리스마스 콘서트 준비 잘 하고 올게요!")
+        # Cafe may flatten the line after 없네요 without a punctuation mark.
+        expected=[("2026-12-14","scheduled","13:00"),
+                  ("2026-12-15","break",""),("2026-12-16","break",""),
+                  ("2026-12-17","break",""),("2026-12-18","scheduled","")]
+        diag={}
+        events=notice.analyze_schedule(title,body,published,group="sakihane",diagnostics=diag)
+        self.assertEqual([(e["date"],e["status"],e["time"]) for e in events],expected)
+        self.assertEqual(events[0]["time_note"],"전후")
+        self.assertEqual(events[-1]["time_note"],"시간 미정")
+        self.assertFalse(diag["conflicting_days"])
+        self.assertFalse(diag["cross_conflicts"])
+        notice.record_schedule("sakihane",title,body,published,URL,events=events,diagnostics=diag)
+        state=notice._read(self.state)
+        self.assertEqual([(state["sakihane:"+day+":unspecified"]["status"],
+                           state["sakihane:"+day+":unspecified"]["time"]) for day,_,_ in expected],
+                         [(status,clock) for _,status,clock in expected])
+        card=str(alert("cafe","사키하네 후야",title=title,body=body,date=published,url=URL,schedule_events=events))
+        self.assertIn("방송 예고",card)
+        self.assertIn("12/14 · 13:00 전후 · 방송 예정",card)
+        self.assertIn("12/18 · 시간 미정 · 방송 예정",card)
+
+    def test_weekly_recap_only_names_confirmed_days(self):
+        from discord_v2 import _parse_korean_datetime
+        from notice_analyzer import weekly_only_days
+        posted=_parse_korean_datetime("2026-12-14T10:00:00+09:00")
+        for text in ("이번주는 오늘이랑 18일 방송 밖에 없네요",
+                     "이번 주에는 오늘과 18일 방송밖에 없습니다",
+                     "이번 주 오늘, 18일 방송 밖에 없어요"):
+            self.assertEqual(weekly_only_days(text,posted,notice._event_key),("2026-12-14","2026-12-18"))
+        for text in ("이번주는 오늘이랑 18일 방송 밖에 없을 것 같아요",
+                     "이번주는 오늘이랑 25일 방송 밖에 없네요",
+                     "이번주는 오늘이랑 18일 약속 밖에 없네요",
+                     "다음주는 오늘이랑 18일 방송 밖에 없네요"):
+            self.assertIsNone(weekly_only_days(text,posted,notice._event_key))
+        events=notice.analyze_schedule("12월 14일 방송 일정!",
+            "오늘 오후 1시 방송합니다! 이번주는 오늘이랑 18일 방송 밖에 없네요!",
+            posted.isoformat())
+        self.assertEqual([(e["date"],e["status"]) for e in events],
+                         [("2026-12-14","scheduled"),("2026-12-18","scheduled")])
+
+    def test_return_clock_requires_unique_future_and_broadcast_scope(self):
+        from notice_time_roles import scoped_return_clock
+        from discord_v2 import _parse_korean_datetime
+        morning=_parse_korean_datetime("2026-12-14T10:00:00+09:00")
+        midnight=_parse_korean_datetime("2026-12-14T00:15:00+09:00")
+        self.assertEqual(scoped_return_clock("밥 먹고 1시 쯤 오겠습니다! 지난번에 봤어요",morning),"13:00")
+        self.assertIsNone(scoped_return_clock("1시 쯤 오겠습니다",midnight))
+        for text in ("내일 1시 쯤 오겠습니다","병원에서 1시 쯤 오겠습니다",
+                     "아마 1시 쯤 오겠습니다","1시 또는 2시 쯤 오겠습니다",
+                     "1시 쯤 오겠습니다! 2시 방송합니다"):
+            self.assertIsNone(scoped_return_clock(text,morning))
+
 if __name__ == "__main__":
     unittest.main()
