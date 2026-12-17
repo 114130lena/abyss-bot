@@ -263,5 +263,47 @@ class BluebirdLiveBridgeTests(unittest.TestCase):
             self.assertNotIn(forbidden,workflow)
 
 
+
+class BluebirdFanartSearchTests(unittest.TestCase):
+    def test_only_public_original_matching_photo_posts(self):
+        photo = types.SimpleNamespace(url="https://pbs.twimg.com/media/art.jpg")
+        tweet = types.SimpleNamespace(id=12345, rawContent="art #hiyoriart_",
+            user=types.SimpleNamespace(username="artist", protected=False),
+            media=types.SimpleNamespace(photos=[photo]), retweetedTweet=None)
+        item = producer._fanart_post(tweet, "hiyoriart_")
+        self.assertEqual(item["author"]["screen_name"], "artist")
+        self.assertIsNone(producer._fanart_post(tweet, "huyart"))
+        tweet.user.protected = True
+        self.assertIsNone(producer._fanart_post(tweet, "hiyoriart_"))
+        tweet.user.protected = False
+        tweet.retweetedTweet = object()
+        self.assertIsNone(producer._fanart_post(tweet, "hiyoriart_"))
+        tweet.retweetedTweet = None
+        photo.url = "https://example.invalid/media/art.jpg"
+        self.assertIsNone(producer._fanart_post(tweet, "hiyoriart_"))
+
+    def test_two_hour_persistent_cooldown_and_single_group_per_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fanart.json"
+            with mock.patch.object(producer, "_search_fanart", new_callable=mock.AsyncMock) as search:
+                search.return_value = []
+                producer._fanart_slot(10000, [], path)
+                producer._fanart_slot(10060, [], path)
+                producer._fanart_slot(10120, [], path)
+                self.assertEqual(search.await_count, 2)
+                self.assertEqual([x.args[0] for x in search.await_args_list], ["hiyoriart_", "huyart"])
+                producer._fanart_slot(17200, [], path)
+                self.assertEqual(search.await_count, 3)
+
+    def test_authentication_error_defers_both_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fanart.json"
+            with mock.patch.object(producer, "_search_fanart", new_callable=mock.AsyncMock) as search:
+                search.side_effect = RuntimeError("HTTP 401 unauthorized")
+                producer._fanart_slot(10000, [], path)
+                producer._fanart_slot(10060, [], path)
+                self.assertEqual(search.await_count, 1)
+                self.assertEqual(json.loads(path.read_text())["groups"]["hanayo"]["reason"], "authentication")
+
 if __name__=="__main__":
     unittest.main()

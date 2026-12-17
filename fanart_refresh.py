@@ -31,6 +31,21 @@ def check_fanart():
         logging.warning("FANART_PROFILE_HEALTH_WRITE_FAILED")
 
 
+    # Import only the local producer snapshot. No authentication or network call here.
+    try:
+        from fanart_fx_search import discover_bluebird
+        from fanart_global_sources import update as update_global
+        bluebird_result = discover_bluebird()
+        update_global("bluebird_search", bluebird_result)
+        logging.info("FANART_BLUEBIRD_IMPORT result=%s", bluebird_result)
+    except (OSError, ValueError, TypeError, requests.RequestException):
+        logging.warning("FANART_BLUEBIRD_IMPORT_FAILED; existing queue preserved")
+        try:
+            from fanart_global_sources import update as update_global
+            update_global("bluebird_search", {"status": "unavailable"})
+        except (OSError, ValueError, TypeError):
+            logging.warning("FANART_GLOBAL_HEALTH_WRITE_FAILED")
+
     global_search_failed = os.getenv("FANART_FX_SEARCH_ENABLED", "1") != "1"
     # Search all public authors, not just creator profile feeds.
     # Keep the profile-RSS and optional official-X-API sources as fallbacks.

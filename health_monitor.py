@@ -102,7 +102,7 @@ def snapshot(*, quick=False):
     result["fanart"]["global_providers"] = {
         name: {"status": str(data.get("status") or "unverified")}
         for name, data in (global_state.get("providers") or {}).items()
-        if name in ("fx_search", "official_x") and isinstance(data, dict)
+        if name in ("fx_search", "official_x", "bluebird_search") and isinstance(data, dict)
     }
     if fx_path.is_file():
         result["fanart"]["search_age_hours"] = round((now - fx_path.stat().st_mtime) / 3600, 1)
@@ -247,12 +247,17 @@ def health_warnings(report):
     # The watchlist augments but cannot replace the global source: a failure
     # remains visible, alongside successful known-artist profile checks.
     if os.getenv("FANART_FX_SEARCH_ENABLED", "1") == "1":
-        search = report.get("fanart", {}).get("hashtag_search", {})
-        if not search or any(v.get("status") != "ok" for v in search.values()
-                             if isinstance(v, dict)):
-            warnings["fanart_hashtag_search"] = "팬아트 전체 해시태그 검색이 성공 기록을 남기지 못했습니다."
-        if report.get("fanart", {}).get("search_age_hours", 0) > 3:
-            warnings["fanart_hashtag_search"] = "팬아트 전체 해시태그 검색 상태 기록이 3시간 이상 오래됐습니다."
+        fanart = report.get("fanart", {})
+        search = fanart.get("hashtag_search", {})
+        global_search = fanart.get("global_sources", {})
+        for group in ("hanayo", "sakihane"):
+            # Empty search is not proof of usable fanart. Prefer fresh valid
+            # multi-provider results; retain the old FX-only behavior if absent.
+            if global_search.get(group, {}).get("verified_photo_results") is True:
+                continue
+            if search.get(group, {}).get("status") != "ok" or fanart.get("search_age_hours", 0) > 3:
+                warnings["fanart_hashtag_search"] = "팬아트 전체 해시태그 검색이 성공 기록을 남기지 못했습니다."
+                break
     return warnings
 
 
