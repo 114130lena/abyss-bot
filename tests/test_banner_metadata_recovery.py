@@ -117,14 +117,14 @@ class BannerMetadataRecoveryTests(unittest.TestCase):
         state = save.call_args.args[0]
         self.assertEqual(state["banner_change_method"], audit["banner_change_method"])
         self.assertEqual(state["banner_changed_at"], audit["banner_changed_at"])
-        self.assertEqual(state["banner_info_layout_version"], 12)
+        self.assertEqual(state["banner_info_layout_version"], 13)
 
     def test_first_observed_is_not_falsely_labeled_exact_change_time(self):
         state = {"banner_first_observed_at": "2026-11-08 20:00 KST"}
         card = banner._banner_card("123", "current", state)
         msg = str(card["components"])
         self.assertIn("정확한 변경 시각 미확인", msg)
-        self.assertIn("2026-11-08 20:00 KST", msg)
+        self.assertIn("<t:1794135600:f>", msg)
 
     def test_permission_denied_can_retry_after_five_minutes(self):
         from datetime import timedelta
