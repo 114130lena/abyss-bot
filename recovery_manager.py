@@ -31,7 +31,7 @@ def observe(name,ok,root=ROOT,now=None,reason=None):
             row={"status":"normal" if ok else "retrying","failures":0 if ok else min(100000,int(old.get("failures",0))+1),"checked_at":now,"last_success":now if ok else old.get("last_success"),"recovered":int(old.get("recovered",0))+int(ok and old.get("status")=="retrying")}
             if ok and old.get("status")=="retrying": row["last_recovered"]=now
             elif old.get("last_recovered"): row["last_recovered"]=old["last_recovered"]
-            if reason in ("authentication","permission","rate_limit","upstream","network","unknown","backup_retry"): row["reason"]=reason
+            if reason in ("authentication","permission","rate_limit","upstream","network","unknown","backup_retry","compatibility"): row["reason"]=reason
             state[name]=row
             root.mkdir(parents=True,exist_ok=True)
             fd,tmp=tempfile.mkstemp(dir=root,prefix=".recovery-")

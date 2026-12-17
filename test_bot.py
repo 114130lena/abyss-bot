@@ -978,6 +978,31 @@ class YouTubeFeedFallbackTests(unittest.TestCase):
         requested.assert_called_once()
 
 
+    def test_failed_channel_reason_survives_sibling_success_during_backoff(self):
+        import requests
+        failed = "UCHAr9pWGS30akL4MQCQT4uQ"
+        healthy = "UC0YQnenKBCu5sGb7H61n6HA"
+        def fetch(channel):
+            if channel == failed:
+                raise requests.ConnectionError("test")
+            return []
+        with patch.object(yt, "_channel_failures", {}), \
+             patch.object(yt, "_channel_failure_reasons", {}), \
+             patch.object(yt, "_channel_retry_at", {}), \
+             patch.object(yt, "_load_seen", return_value={failed: [], healthy: []}), \
+             patch.object(yt, "_fetch_uploads", side_effect=fetch), \
+             patch.object(yt, "warn_failure"), \
+             patch("recovery_manager.observe") as observe:
+            yt._check_youtube_channels([failed, healthy])
+            observe.assert_called_with("youtube", False, reason="network")
+            yt._check_youtube_channels([failed, healthy])
+            observe.assert_called_with("youtube", False, reason="network")
+            yt._channel_retry_at.clear()
+            with patch.object(yt, "_fetch_uploads", return_value=[]):
+                yt._check_youtube_channels([failed, healthy])
+            observe.assert_called_with("youtube", True, reason=None)
+
+
 class WebSubSafetyTests(unittest.TestCase):
     def test_websub_and_rss_share_seen_ledger(self):
         import youtube_notifier as notifier
