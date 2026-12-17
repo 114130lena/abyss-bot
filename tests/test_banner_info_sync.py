@@ -65,7 +65,7 @@ class BannerInfoTests(unittest.TestCase):
 
     def test_unchanged_banner_skips_discord_message_write(self):
         state = {"guild_banner_hash": "samehash", "banner_info_updated_hash": "samehash",
-                 "banner_info_message_id": "789", "banner_info_layout_version": 12,
+                 "banner_info_message_id": "789", "banner_info_layout_version": 13,
                  "banner_info_stats_checksum": "fixed-stats",
                  "banner_first_observed_at": "2026-11-08 18:00 KST"}
         with patch.object(banner, "_current_guild_banner", return_value="samehash"), \
@@ -103,7 +103,7 @@ class BannerInfoTests(unittest.TestCase):
 
     def test_card_always_shows_all_fields_and_current_image(self):
         card = banner._banner_card("123456", "livehash", {})
-        parts = card["components"][0]["components"]
+        parts = [p for container in card["components"] for p in container["components"]]
         full = "\n".join(p.get("content", "") for p in parts)
         for label in ("현재 적용된 서버 배너", "변경 방식", "변경 시각",
                       "원본 작가", "원본 게시물"):
@@ -115,6 +115,8 @@ class BannerInfoTests(unittest.TestCase):
         self.assertIn("/banners/123456/livehash.png",
                       galleries[0]["items"][0]["media"]["url"])
         self.assertEqual(card["flags"], 32768)
+        self.assertGreaterEqual(len(card["components"]), 3)
+        self.assertTrue(all(p["type"] == 17 and len(p["components"]) <= 10 for p in card["components"]))
 
     def test_card_shows_link_and_button_for_verified_source(self):
         source = "https://x.com/artist/status/12345"
@@ -122,10 +124,10 @@ class BannerInfoTests(unittest.TestCase):
             "artist": "@artist", "post_url": source,
             "banner_changed_at": "2026-11-08 18:00 KST",
             "banner_change_method": "봇 자동 교체"})
-        parts = card["components"][0]["components"]
+        parts = [p for container in card["components"] for p in container["components"]]
         full = "\n".join(p.get("content", "") for p in parts)
         self.assertIn("**변경 방식** · 자동 업데이트 / 필요에따라 수정 교체", full)
-        self.assertIn("**변경 시각** · 2026-11-08 18:00 KST", full)
+        self.assertIn("**변경 시각** · <t:1794128400:f>", full)
         self.assertIn("@artist", full)
         self.assertIn(source, full)
         buttons = [p for p in parts if p.get("type") == 1]
@@ -141,7 +143,7 @@ class BannerInfoTests(unittest.TestCase):
         card = banner._banner_card("123456", "livehash", {
             "artist": "@_WasaB", "post_url": source,
             "banner_change_method": "봇 자동 교체"})
-        parts = card["components"][0]["components"]
+        parts = [p for container in card["components"] for p in container["components"]]
         full = "\n".join(p.get("content", "") for p in parts)
         self.assertIn(r"**원본 작가** · @\_WasaB", full)
         self.assertIn("[X에서 보기](" + source + ")", full)
@@ -164,10 +166,10 @@ class BannerInfoTests(unittest.TestCase):
              patch.object(banner.requests, "patch", return_value=response({"id": "789"})) as edit:
             result = banner.sync_banner_info()
         self.assertEqual(result["status"], "updated")
-        components = edit.call_args.kwargs["json"]["components"][0]["components"]
+        components = [p for container in edit.call_args.kwargs["json"]["components"] for p in container["components"]]
         content = "\n".join(p.get("content", "") for p in components)
         self.assertIn(r"@\_WasaB", content)
-        self.assertEqual(save.call_args.args[0]["banner_info_layout_version"], 12)
+        self.assertEqual(save.call_args.args[0]["banner_info_layout_version"], 13)
         self.assertEqual(components[-1]["components"][0]["url"], "https://114130lena.github.io/abyss-bot/")
 
     def test_one_off_manual_update_uses_same_public_policy_without_losing_provenance(self):
@@ -191,7 +193,7 @@ class BannerInfoTests(unittest.TestCase):
     def test_no_banner_still_has_source_fields_without_inventing_an_artist(self):
         card = banner._banner_card("123456", "", {"artist": "@old",
             "post_url": "https://x.com/old/status/123"})
-        parts = card["components"][0]["components"]
+        parts = [p for container in card["components"] for p in container["components"]]
         full = "\n".join(p.get("content", "") for p in parts)
         self.assertIn("**원본 작가** · 확인되지 않음", full)
         self.assertIn("**원본 게시물** · 확인되지 않음", full)
