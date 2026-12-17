@@ -190,3 +190,66 @@ def discover(session=None):
                   else "partial",
         "added": added, "coverage_verified": False, "groups": results,
     }
+
+
+def discover_bluebird(path=None, now=None):
+    """Import a bounded local search snapshot, using exactly the FX validation rules."""
+    import json
+    import os
+    import time
+    from pathlib import Path
+    path = Path(path or os.getenv("BLUEBIRD_FANART_SNAPSHOT", "/home/ubuntu/bluebird-shadow/data/bluebird_fanart_search.json"))
+    now = int(time.time() if now is None else now)
+    groups = {g: {"status": "unverified", "added": 0, "new_artists": 0, "matched": 0} for g in TAGS}
+    result = {"status": "unavailable", "added": 0, "groups": groups, "coverage_verified": False}
+    try:
+        if path.stat().st_size > 512 * 1024:
+            return result
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        if snapshot.get("version") != 1 or not isinstance(snapshot.get("groups"), dict):
+            return result
+        try:
+            queue = json.loads(QUEUE.read_text(encoding="utf-8"))
+            if not isinstance(queue, dict):
+                return result
+        except FileNotFoundError:
+            queue = {}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return result
+    for group, tag in TAGS.items():
+        row = snapshot["groups"].get(group)
+        if not isinstance(row, dict) or type(row.get("checked_at")) is not int or not 0 <= now - row["checked_at"] <= 10800:
+            continue
+        status = row.get("status")
+        if status not in ("ok", "empty"):
+            groups[group]["status"] = "unavailable"
+            if row.get("reason") in ("authentication", "rate_limit", "network", "compatibility", "unknown"):
+                groups[group]["reason"] = row["reason"]
+            continue
+        posts = row.get("posts")
+        if not isinstance(posts, list) or len(posts) > 20:
+            continue
+        known = {str(x.get("artist") or "").casefold() for x in queue.values()
+                 if isinstance(x, dict) and x.get("group") == group}
+        for post in posts:
+            item = _record(group, tag, post)
+            if item is None:
+                continue
+            groups[group]["matched"] += 1
+            key = group + ":" + item["post_id"]
+            if key in queue:
+                continue
+            artist = item["artist"].casefold()
+            if artist not in known:
+                known.add(artist)
+                groups[group]["new_artists"] += 1
+            item["source"] = "bluebird_hashtag_search"
+            queue[key] = item
+            groups[group]["added"] += 1
+        groups[group]["status"] = "ok" if groups[group]["matched"] else "empty" if status == "empty" and not posts else "unavailable"
+    result["added"] = sum(v["added"] for v in groups.values())
+    if result["added"]:
+        write(QUEUE, queue)
+    healthy = sum(v["status"] in ("ok", "empty") for v in groups.values())
+    result["status"] = "ok" if healthy == len(TAGS) else "partial" if healthy else "unavailable"
+    return result
