@@ -301,17 +301,9 @@ def render(now=None):
         if url:
             label += " · [공지](" + url + ")"
         return label
-    today = []
-    for group, name in NAMES.items():
-        rows = [e for e in calendar if e[1] == group and e[0].date() == now.date()][:6]
-        today.append("**" + icons[group] + " " + name + "**\n" +
-                     ("\n".join(event_line(e) for e in rows) if rows else "-# 확인된 오늘 공지 일정 없음"))
     panels = [card(0x8391BB,
-                   text("-# " + MARKER + "\n# 커뮤니티 허브\n-# 방송 일정 · 기념일 · 활동 통계"),
-                   divider(),
-                   text("### 📅 오늘의 방송 일정\n-# " + now.strftime("%Y.%m.%d") +
-                        "\n" + "\n\n".join(today)),
-                   text("-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신"))]
+                   text("-# " + MARKER + "\n# 커뮤니티 허브\n-# 방송 일정 · 기념일 · 활동 통계\n"
+                        "-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신"))]
     for group, name in NAMES.items():
         events = [e for e in calendar if e[1] == group][:6]
         heading = text("-# " + identities[group] + "\n## " + icons[group] + " " + name)
