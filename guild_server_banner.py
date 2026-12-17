@@ -727,10 +727,18 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
         method = "자동 업데이트 / 필요에따라 수정 교체"
     elif not method or method.startswith(("기존 기록", "이전 기록")):
         method = "이전 배너 · 변경 방식 미확인"
-    changed_at = str(state.get("banner_changed_at") or "").strip()
-    if not changed_at and state.get("banner_first_observed_at"):
-        changed_at = ("정확한 변경 시각 미확인 (최초 확인 · "
-                      + str(state["banner_first_observed_at"]) + ")")
+    from schedule_display import format_saved_time
+    def saved_time(value):
+        raw = str(value or "").strip()
+        if raw.endswith(" KST"):
+            try:
+                return format_saved_time(datetime.fromisoformat(raw[:-4]).replace(tzinfo=KST))
+            except ValueError:
+                return "기록 없음"
+        return format_saved_time(raw)
+    changed_at = saved_time(state.get("banner_changed_at"))
+    if changed_at == "기록 없음" and state.get("banner_first_observed_at"):
+        changed_at = "정확한 변경 시각 미확인 (최초 확인 · " + saved_time(state["banner_first_observed_at"]) + ")"
 
     # One image, then short grouped labels. Avoid nested duplicated headings,
     # raw source URLs and a single overwhelming paragraph of metadata.
@@ -740,7 +748,7 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
                 if state.get("group", "hanayo") == "hanayo"
                 else "STELLIVE · FAN ART")
     parts = [{"type": 10, "content":
-              "## 서버 배너 정보\n-# " + subtitle}]
+              "-# ABYSS · SERVER BANNER\n# 서버 배너 정보\n-# " + subtitle}]
     if banner_hash:
         ext = "gif" if banner_hash.startswith("a_") else "png"
         media_url = f"https://cdn.discordapp.com/banners/{guild_id}/{banner_hash}.{ext}?size=1024"
@@ -770,21 +778,25 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
     from fanart_public_stats import snapshot, card_sections
     if fanart_stats is None:
         fanart_stats = snapshot()
-    parts.extend([
-        {"type": 14, "divider": True, "spacing": 1},
-        {"type": 10, "content": "**⏰ 업데이트 일정**\n" + schedule_label()},
-        {"type": 14, "divider": True, "spacing": 1},
-    ])
+    def card(color, items):
+        return {"type": 17, "accent_color": color, "components": items}
+    def text(content):
+        return {"type": 10, "content": content}
+    def divider():
+        return {"type": 14, "divider": True, "spacing": 1}
+    group = state.get("group", "hanayo")
+    color = {"hanayo": 0xE8A4B8, "sakihane": 0xA18CE0}.get(group, 0x8391BB) if banner_hash else 0x8391BB
+    panels = [card(color, parts),
+              card(0x8391BB, [text("## ⏰ 배너 업데이트"), divider(), text(schedule_label())])]
     for section in card_sections(fanart_stats):
-        parts.append({"type": 10, "content": section})
-    parts.append({"type": 14, "divider": True, "spacing": 1})
-    parts.append({"type": 10, "content":
-                  "-# 새 이미지가 없으면 기존 배너를 유지합니다 · 현황은 수집 시 갱신"})
-    parts.append({"type": 1, "components": [{"type": 2, "style": 5,
-        "label": "어비스봇 검증 운영 센터", "url": "https://114130lena.github.io/abyss-bot/"}]})
-    return {"flags": 32768, "components": [{
-        "type": 17, "accent_color": 0x8391BB, "components": parts
-    }], "allowed_mentions": {"parse": []}}
+        heading, _, detail = section.partition("\n")
+        heading = heading.strip("*")
+        panels.append(card(0x8391BB, [text("## " + heading), divider(), text(detail)]))
+    panels[-1]["components"].extend([divider(),
+        text("-# 새 이미지가 없으면 기존 배너를 유지합니다 · 현황은 수집 시 갱신"),
+        {"type": 1, "components": [{"type": 2, "style": 5,
+            "label": "어비스봇 검증 운영 센터", "url": "https://114130lena.github.io/abyss-bot/"}]}])
+    return {"flags": 32768, "components": panels, "allowed_mentions": {"parse": []}}
 
 
 def _find_existing_banner_info(headers, base):
@@ -908,7 +920,7 @@ def sync_banner_info(force=False):
             and str(state.get("banner_info_message_id")) == message_id
             and state.get("banner_info_updated_hash") == actual
             and state.get("banner_info_stats_checksum") == stats_checksum
-            and state.get("banner_info_layout_version") == 12):
+            and state.get("banner_info_layout_version") == 13):
         return {"status": "up_to_date", "message_id": message_id}
     payload = _banner_card(guild_id, actual, state, fanart_stats=fanart_stats)
     from discord_message_sync import update_original
@@ -921,7 +933,7 @@ def sync_banner_info(force=False):
                 "message_id": message_id, "reason": status}
     state["banner_info_message_id"] = message_id
     state["banner_info_updated_hash"] = actual
-    state["banner_info_layout_version"] = 12
+    state["banner_info_layout_version"] = 13
     state["banner_info_stats_checksum"] = stats_checksum
     write_state(state)
     logging.info("SERVER_BANNER_INFO_SYNC channel=%s banner=%s message=%s external=%s",
