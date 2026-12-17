@@ -149,5 +149,38 @@ class FxHashtagSearchTests(unittest.TestCase):
         self.assertEqual(health["groups"]["hanayo"]["status"], "unavailable")
 
 
+
+class BluebirdSnapshotTests(unittest.TestCase):
+    setUp = FxHashtagSearchTests.setUp
+    tearDown = FxHashtagSearchTests.tearDown
+
+    def test_bluebird_import_new_artist_and_dedup(self):
+        path = self.base / "bridge.json"
+        path.write_text(json.dumps({"version": 1, "groups": {
+            "hanayo": {"checked_at": 10000, "status": "ok", "posts": [
+                tweet("123456789", "newArtist", "hiyoriart_"),
+                tweet("234567890", "wrongTag", "huyart")]},
+            "sakihane": {"checked_at": 10000, "status": "ok", "posts": [
+                tweet("345678901", "huyaArtist", "huyart")]}}}))
+        first = search.discover_bluebird(path, now=10001)
+        self.assertEqual(first["added"], 2)
+        self.assertEqual(first["groups"]["hanayo"]["new_artists"], 1)
+        self.assertFalse(first["coverage_verified"])
+        second = search.discover_bluebird(path, now=10002)
+        self.assertEqual(second["added"], 0)
+        queue = json.loads(search.QUEUE.read_text())
+        self.assertEqual(queue["hanayo:123456789"]["source"], "bluebird_hashtag_search")
+        self.assertNotIn("hanayo:234567890", queue)
+        self.assertEqual(search.discover_bluebird(path, now=20801)["status"], "unavailable")
+
+    def test_bluebird_corrupt_queue_never_overwritten(self):
+        path = self.base / "bridge.json"
+        path.write_text(json.dumps({"version": 1, "groups": {
+            "hanayo": {"checked_at": 10000, "status": "ok", "posts": [
+                tweet("123456789", "newArtist", "hiyoriart_")]}}}))
+        search.QUEUE.write_text("damaged")
+        self.assertEqual(search.discover_bluebird(path, now=10001)["added"], 0)
+        self.assertEqual(search.QUEUE.read_text(), "damaged")
+
 if __name__ == "__main__":
     unittest.main()
