@@ -38,7 +38,7 @@ class CommunityDashboardTests(unittest.TestCase):
 
     def test_three_sections_and_no_fake_data(self):
         payload = hub.render(NOW)
-        parts = payload["components"][0]["components"]
+        parts = [p for container in payload["components"] for p in container["components"]]
         text = "\n".join(p.get("content", "") for p in parts)
         self.assertIn("방송 일정", text)
         self.assertIn("기념일", text)
@@ -48,6 +48,10 @@ class CommunityDashboardTests(unittest.TestCase):
         self.assertIn("데뷔", text)
         self.assertEqual(payload["allowed_mentions"], {"parse": []})
         self.assertEqual(payload["flags"], 32768)
+        self.assertEqual(len(payload["components"]), 5)
+        self.assertEqual([p["accent_color"] for p in payload["components"]],
+                         [0x8391BB, 0xE8A4B8, 0xA18CE0, 0xD5B77E, 0x8391BB])
+        self.assertTrue(all(p["type"] == 17 and len(p["components"]) <= 10 for p in payload["components"]))
 
     def test_verified_cafe_schedule_is_shown(self):
         hub.save_json(hub.SCHEDULE, {
@@ -57,9 +61,9 @@ class CommunityDashboardTests(unittest.TestCase):
             "sakihane:2026-11-18:unspecified": {
                 "time": "", "status": "break", "source": ""}})
         text = str(hub.render(NOW))
-        self.assertIn("11/17 21:00", text)
+        self.assertIn("<t:1794916800:t>", text)
         self.assertIn("🌙 휴방 · 11/18", text)
-        self.assertNotIn("11/18 시간 미정", text)
+        self.assertNotIn("11/18 · 시간 미정", text)
 
     def test_past_calendar_dates_disappear_automatically(self):
         hub.save_json(hub.SCHEDULE, {
@@ -70,12 +74,12 @@ class CommunityDashboardTests(unittest.TestCase):
             "hanayo:2026-11-17:unspecified": {
                 "time": "21:00", "status": "scheduled", "source": ""}})
         text = str(hub.render(NOW))
-        self.assertNotIn("11/15 21:00", text)
-        self.assertIn("11/16 09:00", text)
-        self.assertIn("11/17 21:00", text)
+        self.assertNotIn("<t:1794744000:t>", text)
+        self.assertIn("<t:1794787200:t>", text)
+        self.assertIn("<t:1794916800:t>", text)
         tomorrow = str(hub.render(NOW + timedelta(days=1)))
-        self.assertNotIn("11/16 09:00", tomorrow)
-        self.assertIn("11/17 21:00", tomorrow)
+        self.assertNotIn("<t:1794787200:t>", tomorrow)
+        self.assertIn("<t:1794916800:t>", tomorrow)
 
     def test_live_session_counted_once(self):
         channel = "49d2c3cf8f0b2843d934ec15e82bb54c"
@@ -102,7 +106,7 @@ class CommunityDashboardTests(unittest.TestCase):
 
     def test_milestone_groups_and_compact_stats(self):
         payload = hub.render(NOW)
-        parts = payload["components"][0]["components"]
+        parts = [p for container in payload["components"] for p in container["components"]]
         card = next(p["content"] for p in parts if p.get("content", "").startswith("### 🎉"))
         self.assertIn("**하나요 히요리**", card)
         self.assertIn("**사키하네 후야**", card)

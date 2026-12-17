@@ -104,10 +104,14 @@ def card_sections(report):
         return ("**🎨 팬아트 수집 현황**\n수집 데이터 확인 불가 · 서버 기록을 확인할 수 없습니다.",)
     h = report.get("groups", {}).get("hanayo", {})
     f = report.get("groups", {}).get("sakihane", {})
+    def combined(key, unit):
+        values = [h.get(key), f.get(key)]
+        return _value(sum(values), unit) if all(type(v) is int for v in values) else "집계 불가"
     stored = (
         "**🎨 팬아트 수집 현황**\n"
-        f"**수집 게시글**　히요리 {_value(h.get('posts'), '건')} · 후야 {_value(f.get('posts'), '건')}\n"
-        f"**저장된 이미지**　히요리 {_value(h.get('cached_images'), '장')} · 후야 {_value(f.get('cached_images'), '장')}"
+        f"**수집 게시글** · {combined('posts', '건')}　**저장된 이미지** · {combined('cached_images', '장')}\n\n"
+        f"**🌸 하나요 히요리**\n게시글 {_value(h.get('posts'), '건')} · 이미지 {_value(h.get('cached_images'), '장')}\n"
+        f"**🐲 사키하네 후야**\n게시글 {_value(f.get('posts'), '건')} · 이미지 {_value(f.get('cached_images'), '장')}"
     )
     counts = report.get("server_banner_by_group", {})
     if "hanayo" in counts and "sakihane" in counts:
@@ -121,10 +125,15 @@ def card_sections(report):
     available = (
         "**📌 사용 가능한 후보**\n"
         f"{banner_line}\n"
-        f"**알림 배너·팬아트 후보**　히요리 {_value(h.get('notification_posts'), '건')}"
-        f" · 후야 {_value(f.get('notification_posts'), '건')}\n"
+        f"**알림 배너·팬아트 후보**\n🌸 히요리 {_value(h.get('notification_posts'), '건')}"
+        f" · 🐲 후야 {_value(f.get('notification_posts'), '건')}\n"
         "-# 서버 배너는 사용 후 제외 · 알림 팬아트는 소진 시에만 재사용"
     )
+    unused, total = report.get("server_banner_images"), report.get("server_banner_total")
+    if type(unused) is int and type(total) is int and 0 <= unused <= total and total > 0:
+        filled = round(10 * unused / total)
+        bar = "▰" * filled + "▱" * (10 - filled)
+        available = available.replace("\n", f"\n**미사용 서버 배너** · {unused:,} / {total:,}장\n{bar} · {100 * unused / total:.1f}%\n\n", 1)
     checked = (
         "**🕒 수집 기록**\n"
         f"**마지막 수집 점검**　{format_saved_time(report.get('checked_at'))}\n"

@@ -127,7 +127,7 @@ class HuyaGuildBannerTests(unittest.TestCase):
             "banner_change_method": "봇 자동 교체",
             "banner_changed_at": "2026-11-09 18:00 KST"}, fanart_stats=report)
         text = "\n".join(
-            str(x.get("content", "")) for x in card["components"][0]["components"])
+            str(x.get("content", "")) for x in [p for container in card["components"] for p in container["components"]])
         self.assertIn("SAKIHANE HUYA", text)
         self.assertIn("히요리 1장 · 후야 2장", text)
         self.assertEqual(card["flags"], 32768)
