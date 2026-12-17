@@ -232,6 +232,20 @@ def _parse_korean_datetime(value):
         return None
 
 
+def _discord_timestamp(value):
+    """Format the original event time, not the time the notification was sent."""
+    try:
+        parsed = _parse_korean_datetime(value)
+        if parsed is None:
+            return None
+        epoch = int(parsed.timestamp())
+        if epoch < 0:
+            return None
+        return f"<t:{epoch}:f>"
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
 def _creator_theme(creator, handle):
     """Cosmetic only: do not change role IDs or platform color accents."""
     identity = (str(creator) + " " + str(handle)).casefold()
@@ -356,7 +370,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     if date and platform != "chzzk":
         label = ("방송 시작" if platform == "chzzk" and not replay else
                  "등록" if replay else "업로드" if platform == "youtube" else "작성")
-        footer.append(label + " · " + _korean_datetime(date) + " KST")
+        timestamp = _discord_timestamp(date)
+        footer.append(label + " · " + timestamp if timestamp else label + " 시간 정보 없음")
     if platform == "cafe" and not date:
         footer.append("작성 시간 정보 없음")
     if footer:
