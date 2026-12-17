@@ -70,7 +70,7 @@ def check_dashboard(now, get=None):
     # Compare the actual Discord schedule sections with the local, parsed
     # notice state. Fresh timestamps alone cannot establish correctness.
     from community_dashboard import render, NAMES
-    expected = render(now)["components"][0]["components"]
+    expected = render(now)["components"]
     def schedule_sections(parts):
         sections = {}
         for part in parts:
@@ -92,7 +92,11 @@ def check_dashboard(now, get=None):
                 actual_parts.append(part)
                 collect(part.get("components") or [])
     collect(actual)
-    expected_sections = schedule_sections(expected)
+    actual_flat = list(actual_parts)
+    actual_parts.clear()
+    collect(expected)
+    expected_sections = schedule_sections(actual_parts)
+    actual_parts = actual_flat
     actual_sections = schedule_sections(actual_parts)
     if actual_sections != expected_sections:
         return {**result, "status": "dashboard_schedule_mismatch",
