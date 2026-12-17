@@ -162,10 +162,14 @@ class ClearDiscordCardTests(unittest.TestCase):
             "banner_changed_at": "2026-11-08 18:00 KST",
             "artist": "@artist", "post_url": "https://x.com/artist/status/123"
         }, fanart_stats=report)
-        parts = [p for box in card["components"] for p in box["components"]]
-        self.assertEqual(len(card["components"]), 1)
+        parts = card["components"][0]["components"]
+        self.assertEqual([p["type"] for p in card["components"]], [17, 1])
         self.assertEqual(parts[0]["type"], 10)
         self.assertEqual(parts[1]["type"], 12)
+        self.assertEqual([p["type"] for p in parts], [10, 12, 14, 10, 14, 10, 14, 10, 14, 10])
+        self.assertTrue(all(p["divider"] and p["spacing"] == 1 for p in parts if p["type"] == 14))
+        self.assertTrue(all(p["content"].startswith("### ") for p in parts[3::2]))
+        self.assertEqual(card["components"][1]["components"][-1]["label"], "어비스봇 검증 운영 센터")
         text = "\n".join(item.get("content", "") for item in parts)
         for title in ("서버 배너 정보", "현재 적용된 서버 배너", "정기 업데이트",
                       "팬아트 수집 현황", "사용 가능한 후보", "수집 기록"):
