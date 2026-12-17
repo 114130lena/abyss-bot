@@ -169,6 +169,7 @@ class ClearDiscordCardTests(unittest.TestCase):
         self.assertEqual([p["type"] for p in parts], [10, 12, 14, 10, 14, 10, 14, 10, 14, 10])
         self.assertTrue(all(p["divider"] and p["spacing"] == 1 for p in parts if p["type"] == 14))
         self.assertTrue(all(p["content"].startswith("### ") for p in parts[3::2]))
+        self.assertTrue(all("\n\n" not in p["content"] and "\u3000" not in p["content"] for p in parts if p["type"] == 10))
         self.assertEqual(card["components"][1]["components"][-1]["label"], "어비스봇 검증 운영 센터")
         text = "\n".join(item.get("content", "") for item in parts)
         for title in ("서버 배너 정보", "현재 적용된 서버 배너", "정기 업데이트",
