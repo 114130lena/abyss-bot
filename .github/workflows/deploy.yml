@@ -491,6 +491,15 @@ jobs:
               provenance.get("banner_source_match_status", "not_checked"),
               bool(provenance.get("banner_changed_at")),
               bool(provenance.get("artist") and provenance.get("post_url"))))
+          containers = [p for p in parts if p.get("type") == 17]
+          if len(containers) != 1:
+              raise SystemExit("BANNER_INFO_LAYOUT: expected one information container")
+          children = containers[0].get("components", [])
+          if [p.get("type") for p in children] != [10, 12, 14, 10, 14, 10, 14, 10, 14, 10]:
+              raise SystemExit("BANNER_INFO_LAYOUT: expected four native section dividers")
+          if not all(p.get("divider") is True and p.get("spacing") == 1 for p in children if p.get("type") == 14):
+              raise SystemExit("BANNER_INFO_LAYOUT: inconsistent separator")
+          print("BANNER_INFO_DIVIDERS_VERIFIED count=4 one_container=true")
           print("BANNER_INFO_LIVE_VERIFIED all_five_fields=true original_message=true")
           PY
           REMOTE
