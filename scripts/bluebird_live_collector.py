@@ -297,11 +297,116 @@ def _observe_requests(module):
     print("X_HTTP_OBSERVER enabled", flush=True)
 
 
+
+FANART_SNAPSHOT = Path("/results/bluebird_fanart_search.json")
+FANART_TAGS = {"hanayo": "hiyoriart_", "sakihane": "huyart"}
+FANART_INTERVAL = 7200
+FANART_DEADLINE = 8
+
+
+def _fanart_post(tweet, tag):
+    """Convert public original photo posts only; consumer revalidates all fields."""
+    import re
+    user = getattr(tweet, "user", None)
+    if user is None or getattr(user, "protected", True) is not False:
+        return None
+    if getattr(tweet, "retweetedTweet", None) is not None:
+        return None
+    text = str(getattr(tweet, "rawContent", "") or "")
+    if not re.search(r"(?<![\w])#" + re.escape(tag) + r"(?![\w])", text, re.I):
+        return None
+    if re.search(r"^\s*RT\s+@", text, re.I):
+        return None
+    handle = str(getattr(user, "username", "") or "")
+    sid = str(getattr(tweet, "id", "") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle) or not re.fullmatch(r"[0-9]{2,20}", sid):
+        return None
+    photos = []
+    for photo in getattr(getattr(tweet, "media", None), "photos", ()) or ():
+        url = str(getattr(photo, "url", "") or "")
+        parts = urlsplit(url)
+        if parts.scheme == "https" and parts.hostname == "pbs.twimg.com" and parts.path.startswith("/media/") and url not in photos:
+            photos.append(url)
+        if len(photos) == 4:
+            break
+    if not photos:
+        return None
+    return {"type": "status", "id": sid, "author": {"screen_name": handle},
+            "text": text[:2800], "media": {"photos": [{"type": "photo", "url": u} for u in photos]}}
+
+
+async def _search_fanart(tag):
+    """Use the existing authorized DB and library limits; never add accounts or unlock."""
+    import asyncio
+    import inspect
+    from contextlib import aclosing
+    from twscrape import API
+    options = inspect.signature(API).parameters
+    if "raise_when_no_account" not in options:
+        raise RuntimeError("unsupported search account policy")
+    api = API(str(DB_FILE), raise_when_no_account=True)
+    posts = []
+    async def collect():
+        async with aclosing(api.search("#" + tag, limit=20, kv={"product": "Media"})) as stream:
+            async for tweet in stream:
+                item = _fanart_post(tweet, tag)
+                if item is not None:
+                    posts.append(item)
+                if len(posts) >= 20:
+                    break
+    await asyncio.wait_for(collect(), timeout=FANART_DEADLINE)
+    return posts
+
+
+def _fanart_slot(now, diagnostic, path=FANART_SNAPSHOT):
+    """At most one group per idle cycle; persistent per-group two-hour cooldown."""
+    import asyncio
+    import types
+    try:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        if snapshot.get("version") != 1 or not isinstance(snapshot.get("groups"), dict):
+            return
+    except FileNotFoundError:
+        snapshot = {"version": 1, "groups": {}}
+    except (OSError, ValueError, AttributeError):
+        return  # corrupt cooldown: fail closed
+    groups = snapshot["groups"]
+    # Stop both searches after an authentication or rate-limit failure.
+    for row in groups.values():
+        if not isinstance(row, dict) or type(row.get("checked_at")) is not int or row["checked_at"] > now:
+            return
+        if row.get("reason") in ("authentication", "rate_limit", "unknown") and now - row["checked_at"] < FANART_INTERVAL:
+            return
+    due = [g for g in FANART_TAGS if now - groups.get(g, {}).get("checked_at", 0) >= FANART_INTERVAL]
+    if not due:
+        return
+    group = min(due, key=lambda g: groups.get(g, {}).get("checked_at", 0))
+    # Persist attempt before making any request; a restart cannot reset cooldown.
+    groups[group] = {"checked_at": now, "status": "unavailable", "reason": "unknown", "posts": []}
+    _atomic_json(path, snapshot)
+    diagnostic.clear()
+    try:
+        posts = asyncio.run(_search_fanart(FANART_TAGS[group]))
+        reason = next((x for x in ("authentication", "rate_limit", "compatibility", "network", "unknown") if x in diagnostic), None)
+        groups[group] = {"checked_at": now, "status": "unavailable" if reason else "ok" if posts else "empty",
+                         "reason": reason, "posts": [] if reason else posts}
+    except Exception as exc:
+        reason = next((x for x in ("authentication", "rate_limit", "compatibility", "network", "unknown") if x in diagnostic), None)
+        reason = reason or _diagnostic_reason({"exception": types.SimpleNamespace(value=exc)})
+        if type(exc).__name__ in ("NoAccountError", "NoAccountAvailableError"):
+            reason = "rate_limit"
+        groups[group] = {"checked_at": now, "status": "unavailable", "reason": reason or "unknown", "posts": []}
+    _atomic_json(path, snapshot)
+    print("X_FANART_SEARCH group={} status={} reason={} count={}".format(
+        group, groups[group]["status"], groups[group]["reason"], len(groups[group]["posts"])), flush=True)
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=90)
     parser.add_argument("--healthy-interval", type=int, default=60)
+    parser.add_argument("--fanart-search", action="store_true", help="Opt in to bounded optional public hashtag search")
     args = parser.parse_args()
     if not 60 <= args.healthy_interval <= 1800:
         raise SystemExit("Safe healthy interval range: 60-1800s")
@@ -431,6 +536,12 @@ def main():
                 except OSError as exc:
                     print("X_BRIDGE_SNAPSHOT_ERROR type="+type(exc).__name__, flush=True)
             interval = min(args.interval, args.healthy_interval) if all_healthy else args.interval
+            # Optional search uses only idle time after BOTH notification feeds succeed.
+            if args.fanart_search and all_healthy and not STOP and interval - (time.monotonic()-cycle_started) >= FANART_DEADLINE + 15:
+                try:
+                    _fanart_slot(int(time.time()), diagnostic)
+                except (OSError, ValueError, TypeError):
+                    print("X_FANART_SEARCH state_unavailable", flush=True)
             remaining = max(0, interval - (time.monotonic()-cycle_started))
             while not STOP and remaining > 0:
                 delay = min(1.0, remaining)
