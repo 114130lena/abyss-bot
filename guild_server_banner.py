@@ -748,7 +748,7 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
                 if state.get("group", "hanayo") == "hanayo"
                 else "STELLIVE · FAN ART")
     parts = [{"type": 10, "content":
-              "-# ABYSS · SERVER BANNER\n# 서버 배너 정보\n-# " + subtitle}]
+              "-# ABYSS · SERVER BANNER\n## 서버 배너 정보\n-# " + subtitle}]
     if banner_hash:
         ext = "gif" if banner_hash.startswith("a_") else "png"
         media_url = f"https://cdn.discordapp.com/banners/{guild_id}/{banner_hash}.{ext}?size=1024"
@@ -767,36 +767,29 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
         (f"[X에서 보기]({source})" if known_source else "확인되지 않음")
     )})
     if known_source:
-        parts.append({"type": 1, "components": [{
-            "type": 2, "style": 5, "label": "원본 게시물", "url": source}]})
-        # Enable only after the signed interaction receiver is configured.
+        buttons = [{"type": 2, "style": 5, "label": "원본 게시물", "url": source}]
         if os.getenv("BANNER_BOOKMARK_INTERACTIONS_ENABLED", "0") == "1":
-            parts.append({"type": 1, "components": [{
-                "type": 2, "style": 1, "label": "☆ 배너 킵하기",
-                "custom_id": "abyss:banner:keep:" + str(banner_hash)}]})
+            buttons.append({"type": 2, "style": 1, "label": "☆ 배너 킵하기",
+                            "custom_id": "abyss:banner:keep:" + str(banner_hash)})
+        parts.append({"type": 1, "components": buttons})
 
     from fanart_public_stats import snapshot, card_sections
     if fanart_stats is None:
         fanart_stats = snapshot()
-    def card(color, items):
-        return {"type": 17, "accent_color": color, "components": items}
     def text(content):
         return {"type": 10, "content": content}
     def divider():
         return {"type": 14, "divider": True, "spacing": 1}
     group = state.get("group", "hanayo")
     color = {"hanayo": 0xE8A4B8, "sakihane": 0xA18CE0}.get(group, 0x8391BB) if banner_hash else 0x8391BB
-    panels = [card(color, parts),
-              card(0x8391BB, [text("## ⏰ 배너 업데이트"), divider(), text(schedule_label())])]
-    for section in card_sections(fanart_stats):
-        heading, _, detail = section.partition("\n")
-        heading = heading.strip("*")
-        panels.append(card(0x8391BB, [text("## " + heading), divider(), text(detail)]))
-    panels[-1]["components"].extend([divider(),
-        text("-# 새 이미지가 없으면 기존 배너를 유지합니다 · 현황은 수집 시 갱신"),
-        {"type": 1, "components": [{"type": 2, "style": 5,
-            "label": "어비스봇 검증 운영 센터", "url": "https://114130lena.github.io/abyss-bot/"}]}])
-    return {"flags": 32768, "components": panels, "allowed_mentions": {"parse": []}}
+    parts.extend([divider(), text("### ⏰ 배너 업데이트\n" + schedule_label()),
+                  divider(), text("\n\n".join(card_sections(fanart_stats))),
+                  text("-# 새 이미지가 없으면 기존 배너를 유지합니다 · 현황은 수집 시 갱신"),
+                  {"type": 1, "components": [{"type": 2, "style": 5,
+                    "label": "어비스봇 검증 운영 센터", "url": "https://114130lena.github.io/abyss-bot/"}]}])
+    return {"flags": 32768, "components": [
+        {"type": 17, "accent_color": color, "components": parts}
+    ], "allowed_mentions": {"parse": []}}
 
 
 def _find_existing_banner_info(headers, base):
@@ -920,7 +913,7 @@ def sync_banner_info(force=False):
             and str(state.get("banner_info_message_id")) == message_id
             and state.get("banner_info_updated_hash") == actual
             and state.get("banner_info_stats_checksum") == stats_checksum
-            and state.get("banner_info_layout_version") == 13):
+            and state.get("banner_info_layout_version") == 14):
         return {"status": "up_to_date", "message_id": message_id}
     payload = _banner_card(guild_id, actual, state, fanart_stats=fanart_stats)
     from discord_message_sync import update_original
@@ -933,7 +926,7 @@ def sync_banner_info(force=False):
                 "message_id": message_id, "reason": status}
     state["banner_info_message_id"] = message_id
     state["banner_info_updated_hash"] = actual
-    state["banner_info_layout_version"] = 13
+    state["banner_info_layout_version"] = 14
     state["banner_info_stats_checksum"] = stats_checksum
     write_state(state)
     logging.info("SERVER_BANNER_INFO_SYNC channel=%s banner=%s message=%s external=%s",

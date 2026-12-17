@@ -634,5 +634,39 @@ class CafeScheduleTimeTests(unittest.TestCase):
                      "1시 쯤 오겠습니다! 2시 방송합니다"):
             self.assertIsNone(scoped_return_clock(text,morning))
 
+    def test_midnight_x_tomorrow_requires_sleep_and_verified_weekly_plan(self):
+        published = "2026-12-18T00:11:34+09:00"
+        url = "https://x.com/SakihaneHuya/status/2133580873421426720"
+        body = ("청소~ 청소를 하쟈~\n방송을 안하니까 스케쥴 끝나고 집 와서 낮잠 자는게 루틴이 되어버렸어요\n"
+                "잠이 안 와서 뭐라도 해야겠습니다...\n내일은 방송도 하는 날이에요!\n메이플도 찍먹 하려고 하는데 스킬이 너무 다 화려해서 당황해하는 중이에요. 이게 메이플이구나...")
+        prior = {"group": "sakihane", "source": URL, "published": "2026-12-14T10:43:17+09:00",
+                 "body": "그리고 15~17일 휴방입니다!\n이번주는 오늘이랑 18일 방송 밖에 없네요 으아아\n컨디션 관리랑 크리스마스 콘서트 준비 잘 하고 올게요!"}
+        event = {"date": "2026-12-19", "status": "scheduled", "topic": "unspecified",
+                 "kind": "📺 방송 예고", "time": "", "time_note": "시간 미정"}
+        notice._save(notice._analysis_path(self.state), {"notices": [prior]})
+        context = notice._midnight_schedule_context
+        self.assertEqual(context("sakihane", "", body, published, url, [event], {})[0]["date"], "2026-12-18")
+        for candidate, stamp, state in (
+            ("내일은 방송도 하는 날이에요!", published, {}),
+            (body, "2026-12-18T10:11:34+09:00", {}),
+            (body + "\n19일 방송", published, {}),
+            (body + "\n일정 변경", published, {}),
+            (body, published, {"sakihane:2026-12-19:unspecified": {"source": URL, "status": "scheduled"}}),
+            (body, published, {"sakihane:2026-12-18:unspecified": {"source": URL, "status": "break"}}),
+        ):
+            self.assertEqual(context("sakihane", "", candidate, stamp, url, [event], state), [event])
+        # Repair an already-seen incorrect date without posting another alert.
+        notice._save(self.state, {"sakihane:2026-12-19:unspecified":
+                     {"source": url, "status": "scheduled", "published_at": published}})
+        notice._save(notice._analysis_path(self.state), {"notices": [prior, {
+            "group": "sakihane", "source": url, "published": published, "title": "", "body": body}]})
+        with patch.object(notice, "_record_analysis_evidence"):
+            self.assertEqual(notice.reconcile_midnight_x_schedules(datetime(2026, 12, 18, 1, tzinfo=KST)), 1)
+        state = notice._read(self.state)
+        self.assertNotIn("sakihane:2026-12-19:unspecified", state)
+        self.assertEqual(state["sakihane:2026-12-18:unspecified"]["published_at"], published)
+        self.assertEqual(state["sakihane:2026-12-18:unspecified"]["time_note"], "시간 미정")
+
+
 if __name__ == "__main__":
     unittest.main()

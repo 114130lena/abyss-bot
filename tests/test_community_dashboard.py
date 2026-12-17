@@ -51,9 +51,9 @@ class CommunityDashboardTests(unittest.TestCase):
         self.assertIn("데뷔", text)
         self.assertEqual(payload["allowed_mentions"], {"parse": []})
         self.assertEqual(payload["flags"], 32768)
-        self.assertEqual(len(payload["components"]), 5)
+        self.assertEqual(len(payload["components"]), 1)
         self.assertEqual([p["accent_color"] for p in payload["components"]],
-                         [0x8391BB, 0xE8A4B8, 0xA18CE0, 0xD5B77E, 0x8391BB])
+                         [0x8391BB])
         self.assertTrue(all(p["type"] == 17 and len(p["components"]) <= 10 for p in payload["components"]))
 
     def test_verified_cafe_schedule_is_shown(self):

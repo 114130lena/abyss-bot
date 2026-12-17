@@ -163,7 +163,7 @@ class ClearDiscordCardTests(unittest.TestCase):
             "artist": "@artist", "post_url": "https://x.com/artist/status/123"
         }, fanart_stats=report)
         parts = [p for box in card["components"] for p in box["components"]]
-        self.assertEqual(len(card["components"]), 5)
+        self.assertEqual(len(card["components"]), 1)
         self.assertEqual(parts[0]["type"], 10)
         self.assertEqual(parts[1]["type"], 12)
         text = "\n".join(item.get("content", "") for item in parts)

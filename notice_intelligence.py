@@ -318,6 +318,65 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     return validate_events(events, posted)
 
 
+def _midnight_schedule_context(group, title, body, published, url, events, state):
+    """Corroborate a sleep-boundary 'tomorrow' against an explicit weekly plan.
+
+    Never shift all overnight posts. Only a clockless return announcement with
+    a sleep cue, an exclusive verified Cafe plan for today, and no competing
+    date/change evidence qualifies. Publication timestamps remain untouched.
+    """
+    from discord_v2 import _parse_korean_datetime
+    from notice_analyzer import weekly_only_days
+    from notice_normalizer import clauses
+    from urllib.parse import urlsplit
+    posted = _parse_korean_datetime(published)
+    owner = {"hanayo": "hanayohiyori", "sakihane": "sakihanehuya"}.get(group)
+    parsed = urlsplit(str(url or ""))
+    if not owner or parsed.hostname != "x.com" or not parsed.path.casefold().startswith("/" + owner + "/status/"):
+        return events
+    if not posted or posted.hour >= 2 or len(events) != 1:
+        return events
+    event = events[0]
+    today, tomorrow = posted.date().isoformat(), (posted.date() + timedelta(days=1)).isoformat()
+    if (event.get("date"), event.get("status"), event.get("topic"), bool(event.get("time"))) != (tomorrow, "scheduled", "unspecified", False):
+        return events
+    source = str(title or "") + "\n" + str(body or "")
+    if (not re.search(r"내일\s*(?:은|는)?\s*(?:방송|생방|라이브)(?:도|을|이)?\s*(?:하는|할)\s*날", source)
+            or not re.search(r"잠이\s*안\s*(?:와|오)|아직\s*(?:안\s*잤|못\s*잤)|잠을?\s*못\s*자", source)
+            or re.search(r"오늘|금일|모레|다음\s*날|변경|연기|취소|휴방|[월화수목금토일]요일|\d{1,2}\s*(?:월|일)|\d{1,2}[./]\d{1,2}", source)):
+        return events
+    for key, row in state.items():
+        if not isinstance(row, dict) or not key.startswith(str(group) + ":") or key.endswith(":x_space"):
+            continue
+        if key.startswith(str(group) + ":" + today + ":") and row.get("status") in ("break", "cancelled"):
+            return events
+        if key.startswith(str(group) + ":" + tomorrow + ":") and row.get("source") != url:
+            return events
+    evidence = _read(_analysis_path(SCHEDULE_FILE))
+    prior_rows = [r for r in evidence.get("notices", []) if isinstance(r, dict)
+                  and r.get("group") == group
+                  and urlsplit(str(r.get("source") or "")).hostname == "cafe.naver.com"]
+    for prior in sorted(prior_rows, key=lambda r: str(r.get("published", "")), reverse=True):
+        stamp = _parse_korean_datetime(prior.get("published"))
+        if not stamp or not timedelta(0) < posted-stamp <= timedelta(days=7) or prior.get("truncated"):
+            continue
+        for line in clauses(prior.get("body", "")):
+            days = weekly_only_days(line, stamp, _event_key)
+            if days is None:
+                continue
+            if today not in days or tomorrow in days:
+                return events
+            corrected = dict(event, date=today, confidence="contextual",
+                             evidence="자정 이후 수면 문맥 · 기존 카페 주간 일정 " + str(prior.get("source", "")))
+            return [corrected]
+        # A later explicit conflicting schedule supersedes an older weekly plan.
+        if any(isinstance(e, dict) and e.get("date") in (today, tomorrow)
+               and (e.get("status") in ("break", "cancelled") or e.get("date") == tomorrow)
+               for e in prior.get("final", [])):
+            return events
+    return events
+
+
 def record_schedule(group, title, body, published, url, events=None, diagnostics=None):
     """Persist the same analysis used by the Cafe notification."""
     if events is None:
@@ -331,6 +390,9 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
             # valid calendar entry or diverge from the message correction.
             _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,state)
             return None
+        original_events = events
+        events = _midnight_schedule_context(group, title, body, published, url, events, state)
+        midnight_corrected = events != original_events
         valid_keys = {str(group) + ":" + event["date"] + ":" + event["topic"] for event in events}
         cleaned = {k: v for k, v in state.items()
                    if not (k.startswith(str(group) + ":") and
@@ -340,6 +402,16 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
             _save(SCHEDULE_FILE, cleaned)
         results = []
         for event in events:
+            if midnight_corrected:
+                # Keep a previously confirmed same-day schedule, including its
+                # original source and clock, rather than replacing it with TBD.
+                prior = next((v for k, v in cleaned.items()
+                              if k.startswith(str(group) + ":" + event["date"] + ":")
+                              and not k.endswith(":x_space") and isinstance(v, dict)
+                              and v.get("status") == "scheduled" and v.get("source") != url), None)
+                if prior:
+                    results.append(prior)
+                    continue
             result = _record_schedule_state(
                 group, event["date"], event["kind"], event["status"], event["time"],
                 event["topic"], url, time_note=event["time_note"], published=published,
@@ -425,8 +497,34 @@ def reconcile_recent_cafe_schedules(now=None):
             except Exception as exc:
                 logging.warning("COMMUNITY_CAFE_SCHEDULE_PARSE_FAILURE board=%s error=%s",
                                 board["menu_id"], type(exc).__name__)
+    inserted += reconcile_midnight_x_schedules(now)
     logging.info("COMMUNITY_CAFE_SCHEDULE_RECONCILED records=%d", inserted)
     return inserted
+
+
+def reconcile_midnight_x_schedules(now=None):
+    """Repair already-seen, still-visible X dates from the bounded local corpus."""
+    from discord_v2 import _parse_korean_datetime
+    now = (now or datetime.now(KST)).astimezone(KST)
+    state = _read(SCHEDULE_FILE)
+    urls = {v.get("source") for k, v in state.items() if isinstance(v, dict)
+            and v.get("status") == "scheduled" and str(v.get("source", "")).startswith("https://x.com/")
+            and k.split(":")[1:2] == [(now.date() + timedelta(days=1)).isoformat()]}
+    count = 0
+    for row in _read(_analysis_path(SCHEDULE_FILE)).get("notices", []):
+        if not isinstance(row, dict) or row.get("source") not in urls or row.get("truncated"):
+            continue
+        stamp = _parse_korean_datetime(row.get("published"))
+        if not stamp or stamp.date() != now.date() or stamp.hour >= 2:
+            continue
+        group, title, body, url = row.get("group"), row.get("title", ""), row.get("body", ""), row["source"]
+        diag = {}
+        events = analyze_schedule(title, body, stamp.isoformat(), group=group, diagnostics=diag)
+        if _midnight_schedule_context(group, title, body, stamp.isoformat(), url, events, state) != events:
+            if record_schedule(group, title, body, stamp.isoformat(), url, events=events, diagnostics=diag):
+                count += 1
+                urls.discard(url)
+    return count
 
 
 def report_source(name, ok, reason=""):
