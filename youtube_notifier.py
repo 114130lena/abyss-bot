@@ -130,6 +130,7 @@ last_check = 0.0
 _state_lock = threading.RLock()
 failures = 0
 _channel_failures = {}
+_channel_failure_reasons = {}
 _channel_retry_at = {}
 # WebSub remains primary, but RSS must recover quickly from temporary outages.
 _RSS_FAILURE_BASE = max(60, int(os.getenv("YOUTUBE_RSS_FAILURE_RETRY_SECONDS", "120")))
@@ -291,11 +292,17 @@ def _check_youtube_channels(channel_ids):
                             _save_seen(seen)
                             logging.info("YouTube notification sent: %s", video["url"])
                 _channel_failures[channel_id] = 0
+                _channel_failure_reasons.pop(channel_id, None)
                 _channel_retry_at.pop(channel_id, None)
             except (requests.RequestException, ET.ParseError, ValueError, OSError) as exc:
                 from recovery_manager import classify_failure
                 all_ok = False
                 reason = classify_failure(exc)
+                if isinstance(exc, ET.ParseError):
+                    reason = "compatibility"
+                elif isinstance(exc, ValueError) and str(exc).startswith(("Unexpected YouTube feed", "YouTube fallback feed", "YouTube feed channel mismatch")):
+                    reason = "compatibility"
+                _channel_failure_reasons[channel_id] = reason
                 count = _channel_failures.get(channel_id, 0) + 1
                 _channel_failures[channel_id] = count
                 delay = min(_RSS_FAILURE_MAX, _RSS_FAILURE_BASE * (2 ** min(count - 1, 3)))
@@ -303,12 +310,16 @@ def _check_youtube_channels(channel_ids):
                 if status_code in (403, 429):
                     delay = max(delay, 1800)
                 _channel_retry_at[channel_id] = time.monotonic() + delay
-                logging.warning("YOUTUBE_RSS_BACKOFF channel=%s seconds=%d failures=%d error=%s",
-                                channel_id, delay, count, type(exc).__name__)
+                logging.warning("YOUTUBE_RSS_BACKOFF channel=%s seconds=%d failures=%d error=%s http_status=%s reason=%s",
+                                channel_id, delay, count, type(exc).__name__, status_code, reason)
                 warn_failure("YouTube " + channel_id, count, exc)
                 continue
     from recovery_manager import observe
-    observe("youtube", all_ok and not any(_channel_failures.get(cid,0) for cid in channel_ids), reason=reason)
+    # A successful sibling feed must not erase the cause of a channel still in backoff.
+    active_reasons = {_channel_failure_reasons.get(cid, "unknown") for cid in channel_ids
+                      if _channel_failures.get(cid, 0)}
+    reason = next(iter(active_reasons)) if len(active_reasons) == 1 else "unknown" if active_reasons else None
+    observe("youtube", all_ok and not active_reasons, reason=reason)
 
 
 def receive_websub_feed(xml_bytes):
