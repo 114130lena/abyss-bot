@@ -422,6 +422,30 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(_korean_datetime(1761897600000),
                          _korean_datetime(1761897600))
 
+    def test_native_timestamp_preserves_original_instant(self):
+        from discord_v2 import _discord_timestamp
+        for value in (1761897600, 1761897600000, "2025-10-31T08:00:00Z",
+                      "2025-10-31T17:00:00+09:00", "2025-10-31 17:00:00",
+                      "Fri, 31 Oct 2025 08:00:00 GMT"):
+            with self.subTest(value=value):
+                self.assertEqual(_discord_timestamp(value), "<t:1761897600:f>")
+        for value in ("", "invalid", "2025-02-30T08:00:00Z"):
+            self.assertIsNone(_discord_timestamp(value))
+
+    def test_alert_native_footer_preserves_labels_and_missing_time(self):
+        for platform, label in (("x", "작성"), ("cafe", "작성"), ("youtube", "업로드")):
+            with self.subTest(platform=platform):
+                card = unified_alert(platform, "하나요 히요리", title="테스트",
+                                     date="2025-10-31T08:00:00Z", ping=False)
+                parts = card["components"][0]["components"]
+                self.assertIn(label + " · <t:1761897600:f>",
+                              [p.get("content") for p in parts])
+                self.assertNotIn(" KST", str(parts))
+                invalid = unified_alert(platform, "하나요 히요리", title="테스트",
+                                        date="invalid", ping=False)
+                self.assertIn(label + " 시간 정보 없음",
+                              [p.get("content") for p in invalid["components"][0]["components"]])
+
     def test_schedule_highlight_uses_explicit_facts(self):
         from discord_v2 import _schedule_facts
         facts = _schedule_facts("10월 31일 방송 일정", "본 방송: 10월 31일 오후 7시")
