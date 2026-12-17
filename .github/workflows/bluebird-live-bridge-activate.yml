@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   bridge:
-    if: ${{ github.event.issue.title == '[abyss-activate] bluebird-x-bridge' && github.event.issue.user.login == github.repository_owner }}
+    if: ${{ (github.event.issue.title == '[abyss-activate] bluebird-x-bridge' || github.event.issue.title == '[abyss-activate] bluebird-fanart-search') && github.event.issue.user.login == github.repository_owner }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -28,6 +28,7 @@ jobs:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
           SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          FANART_OPT_IN: ${{ github.event.issue.title == '[abyss-activate] bluebird-fanart-search' && '1' || '0' }}
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -35,7 +36,7 @@ jobs:
           chmod 600 ~/.ssh/abyss_blue_live_key
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
           scp -i ~/.ssh/abyss_blue_live_key -o IdentitiesOnly=yes scripts/bluebird_live_collector.py "$SSH_USER@$SSH_HOST:/tmp/abyss-bluebird-live-collector.py"
-          ssh -i ~/.ssh/abyss_blue_live_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          ssh -i ~/.ssh/abyss_blue_live_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" "bash -s -- $FANART_OPT_IN" <<'REMOTE'
           set -euo pipefail
           echo X_BRIDGE_PRECHECK
           test -f /home/ubuntu/bluebird-shadow/.abyss-shadow-marker
@@ -57,6 +58,12 @@ jobs:
           # Use the already installed and validated 0.21.1 image for script recovery.
           # Do not introduce another unverified image or reset persistent rate locks.
           CANDIDATE="$OLD_IMAGE"
+          FANART_ARGS=()
+          if [ "${1:-0}" = 1 ] || sudo docker inspect --format '{{json .Config.Cmd}}' abyss-bluebird-x-bridge | grep -Fq '"--fanart-search"'; then
+            # Check the installed image offline before touching the collector.
+            sudo docker run --rm --network none --memory 320m --cpus 0.5 --entrypoint python "$CANDIDATE" -c 'import inspect; from twscrape import API; assert "raise_when_no_account" in inspect.signature(API).parameters and callable(API.search); print("X_FANART_API_CAPABILITY_OK")'
+            FANART_ARGS+=(--fanart-search)
+          fi
           echo X_BRIDGE_IMAGE_CANDIDATE "$CANDIDATE"
           # Validate the image offline before replacing the running collector.
           sudo docker run --rm --network none --memory 320m --cpus 0.5 --entrypoint python "$CANDIDATE" -c 'from importlib.metadata import version; import re; from core.twscraper import Twscraper,TwscraperRuntime,validate_cookies; from core.service import ServiceCircuitBreaker; from core.state import XCursor; v=version("twscrape"); print("X_BRIDGE_CANDIDATE_TWSCRAPE",v); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) and tuple(map(int,v.split("."))) >= (0,21,1), "Twscrape fix unavailable"'
@@ -85,7 +92,7 @@ jobs:
             --log-opt max-size=1m --log-opt max-file=2 \
             --entrypoint python \
             "$CANDIDATE" \
-            /probe/bluebird_live_collector.py --interval 90
+            /probe/bluebird_live_collector.py --interval 90 "${FANART_ARGS[@]}"
           echo X_BRIDGE_WAIT_FIRST_BASELINE
           for attempt in $(seq 1 60); do
             if python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); h=p.get("health",{}); assert all(h.get(k,{}).get("checked_at",0)>=int(sys.argv[2])-2 for k in ("hanayohiyori","sakihanehuya"))' "$BASE/data/bluebird_bridge_events.json" "$STARTED" 2>/dev/null; then break; fi
