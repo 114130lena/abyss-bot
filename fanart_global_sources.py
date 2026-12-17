@@ -45,9 +45,16 @@ def update(provider, result):
              "checked_at": datetime.now(timezone.utc).isoformat()}
     # Distinguish a responding endpoint with valid photos from an endpoint
     # returning an empty page. Neither proves complete hashtag coverage.
+    now = datetime.now(timezone.utc)
+    def fresh(provider):
+        try:
+            stamp = datetime.fromisoformat(providers[provider]["checked_at"])
+            return 0 <= (now - stamp).total_seconds() <= 10800
+        except (KeyError, TypeError, ValueError):
+            return False
     state["groups"] = {}
     for group in ("hanayo", "sakihane"):
-        available = [p for p in PROVIDERS if p in providers
+        available = [p for p in PROVIDERS if p in providers and fresh(p)
                      and providers[p]["groups"][group]["status"] in ("ok", "empty")]
         state["groups"][group] = {
             "status": "source_responding" if available else "global_search_unavailable",
