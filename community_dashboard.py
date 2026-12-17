@@ -263,35 +263,75 @@ def _clean(value):
 
 
 def render(now=None):
+    from creator_profiles import avatar
     now = (now or datetime.now(KST)).astimezone(KST)
     calendar = _events(now)
     schedule_details = _read(SCHEDULE)
     milestones = _milestones(now)
     stats = _stats(now)
-    parts = [{"type": 10, "content": (
-        "**" + MARKER + "**\n## 방송 일정 · 기념일 · 활동 통계\n"
-        "-# 히요리 / 후야 · 한눈에 보는 통합 정보\n"
-        "-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신")}]
+    colors = {"hanayo": 0xE8A4B8, "sakihane": 0xA18CE0}
+    icons = {"hanayo": "🌸", "sakihane": "🐲"}
+    identities = {"hanayo": "HANAYO HIYORI · ABYSS", "sakihane": "SAKIHANE HUYA · EVERYS"}
+    def text(content):
+        return {"type": 10, "content": content}
+    def divider():
+        return {"type": 14, "divider": True, "spacing": 1}
+    def card(color, *parts):
+        return {"type": 17, "accent_color": color, "components": list(parts)}
+    def event_line(event):
+        dt, group, status, url, topic, precise, note = event
+        status_label = {"scheduled": "📺 방송 예정", "break": "🌙 휴방",
+                        "cancelled": "🚫 취소", "space": "🎙️ X 스페이스"}[status]
+        label = status_label + " · " + dt.strftime("%m/%d")
+        if status not in ("break", "cancelled"):
+            if precise:
+                label += " · <t:" + str(int(dt.timestamp())) + ":t>"
+                if note == "전후":
+                    label += " 전후"
+                elif re.fullmatch(r"~[0-2]\d:[0-5]\d", note):
+                    label += note + " KST"
+            else:
+                label += " · " + (note or "시간 미정")
+        details = schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
+        description = " · ".join(_clean(details.get(key)) for key in ("content", "play_type") if details.get(key))
+        if description:
+            label += " · " + description
+        elif topic not in ("unspecified", "x_space"):
+            label += " · " + _clean(topic).replace("|", ", ")
+        if url:
+            label += " · [공지](" + url + ")"
+        return label
+    today = []
+    for group, name in NAMES.items():
+        rows = [e for e in calendar if e[1] == group and e[0].date() == now.date()][:6]
+        today.append("**" + icons[group] + " " + name + "**\n" +
+                     ("\n".join(event_line(e) for e in rows) if rows else "-# 확인된 오늘 공지 일정 없음"))
+    panels = [card(0x8391BB,
+                   text("-# " + MARKER + "\n# 커뮤니티 허브\n-# 방송 일정 · 기념일 · 활동 통계"),
+                   divider(),
+                   text("### 📅 오늘의 방송 일정\n-# " + now.strftime("%Y.%m.%d") +
+                        "\n" + "\n\n".join(today)),
+                   text("-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신"))]
     for group, name in NAMES.items():
         events = [e for e in calendar if e[1] == group][:6]
+        heading = text("-# " + identities[group] + "\n## " + icons[group] + " " + name)
+        picture = avatar(group)
+        if picture.startswith("https://"):
+            heading = {"type": 9, "components": [heading],
+                       "accessory": {"type": 11, "media": {"url": picture},
+                                     "description": name + " 공식 프로필"}}
         lines = []
-        for dt, _, status, url, topic, precise, note in events:
-            status_label = {"scheduled": "📺 방송", "break": "🌙 휴방", "cancelled": "🚫 취소", "space": "🎙️ X 스페이스"}[status]
-            day = dt.strftime("%m/%d")
-            hour = (dt.strftime("%H:%M") + (" 전후" if note == "전후" else note if re.fullmatch(r"~[0-2]\\d:[0-5]\\d", note) else "")) if precise else (note or "시간 미정")
-            label = status_label + " · " + day + (" " + hour + " KST" if status not in ("break", "cancelled") else "")
-            details = schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
-            description = " · ".join(_clean(details.get(key)) for key in ("content", "play_type") if details.get(key))
-            if description:
-                label += " · " + description
-            elif topic not in ("unspecified", "x_space"):
-                label += " · " + _clean(topic).replace("|", ", ")
-            if url:
-                label += " · [공지](" + url + ")"
-            lines.append(label)
-        parts.append({"type": 10, "content": (
-            "### " + name + " · 방송 일정\n" +
-            ("\n".join(lines) if lines else "-# 확인된 향후 일정이 없습니다. (공지 기반)"))})
+        previous_day = None
+        for event in events:
+            day = event[0].date()
+            if day != previous_day:
+                day_label = "오늘" if day == now.date() else "내일" if day == now.date() + timedelta(days=1) else event[0].strftime("%m/%d")
+                lines.append("**" + day_label + "**")
+                previous_day = day
+            lines.append(event_line(event))
+        panels.append(card(colors[group], heading, divider(),
+                           text("### " + name + " · 방송 일정\n" +
+                                ("\n".join(lines) if lines else "-# 확인된 향후 일정이 없습니다. (공지 기반)"))))
     anniversary_lines = []
     for group, name in NAMES.items():
         anniversary_lines.append("**" + name + "**")
@@ -307,30 +347,21 @@ def render(now=None):
                 label += " · [출처](" + source + ")"
             anniversary_lines.append(label)
         anniversary_lines.append("")
-    parts.append({"type": 14, "divider": True, "spacing": 1})
-    parts.append({"type": 10, "content": (
-        "### 🎉 기념일 · 주요 기록\n" +
-        "\n".join(anniversary_lines).strip())})
-    parts.append({"type": 14, "divider": True, "spacing": 1})
-    month_label = now.strftime("%Y년 %m월")
+    panels.append(card(0xD5B77E, text("### 🎉 기념일 · 주요 기록\n" +
+                                      "\n".join(anniversary_lines).strip())))
     statlines = []
     for group, name in NAMES.items():
         data = stats[group]
         mins = data["seconds"] // 60
-        statlines.append("**" + name + "** · " + str(data["count"]) +
-                         "회 · 약 " + str(mins // 60) + "시간 " + str(mins % 60) + "분")
-    parts.append({"type": 10, "content": (
-        "### 📊 방송 활동 통계 · " + month_label + "\n" +
-        "\n".join(statlines) +
-        "\n-# 수집된 종료 방송 기준 · 누적 시간은 추정값")})
-    parts.append({"type": 14, "divider": True, "spacing": 1})
-    parts.append({"type": 10, "content": (
-        "-# 방송 예정 시간은 카페 공지 기준이며 실제 방송 시작 시간과 다를 수 있습니다."
-        "\n-# 기념일: 수동 검증 자료 · 방송: 치지직 상태 변화 기록"
-        "\n-# 클립 기능은 비활성 상태로 유지")})
-    return {"flags": 32768, "components": [
-        {"type": 17, "accent_color": 0x8391BB, "components": parts}],
-        "allowed_mentions": {"parse": []}}
+        statlines.append("**" + icons[group] + " " + name + "**\n" + str(data["count"]) +
+                         "회 방송 · 약 " + str(mins // 60) + "시간 " + str(mins % 60) + "분")
+    panels.append(card(0x8391BB, text("### 📊 방송 활동 통계 · " + now.strftime("%Y년 %m월") + "\n" +
+                                    "\n\n".join(statlines) +
+                                    "\n-# 수집된 종료 방송 기준 · 누적 시간은 추정값"),
+                       divider(), text("-# 방송 일정은 카페 공지 기준 · 실제 시작 시각과 다를 수 있습니다.\n"
+                                       "-# 기념일: 검증 자료 · 방송: 치지직 상태 기록\n"
+                                       "-# 클립 기능은 비활성 상태로 유지")))
+    return {"flags": 32768, "components": panels, "allowed_mentions": {"parse": []}}
 
 
 def _fingerprint(payload):
