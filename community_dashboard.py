@@ -263,15 +263,12 @@ def _clean(value):
 
 
 def render(now=None):
-    from creator_profiles import avatar
     now = (now or datetime.now(KST)).astimezone(KST)
     calendar = _events(now)
     schedule_details = _read(SCHEDULE)
     milestones = _milestones(now)
     stats = _stats(now)
-    colors = {"hanayo": 0xE8A4B8, "sakihane": 0xA18CE0}
     icons = {"hanayo": "🌸", "sakihane": "🐲"}
-    identities = {"hanayo": "HANAYO HIYORI · ABYSS", "sakihane": "SAKIHANE HUYA · EVERYS"}
     def text(content):
         return {"type": 10, "content": content}
     def divider():
@@ -301,29 +298,17 @@ def render(now=None):
         if url:
             label += " · [공지](" + url + ")"
         return label
-    panels = [card(0x8391BB,
-                   text("-# " + MARKER + "\n# 커뮤니티 허브\n-# 방송 일정 · 기념일 · 활동 통계\n"
-                        "-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신"))]
+    parts = [text("-# " + MARKER + "\n## 커뮤니티 허브\n-# 방송 일정 · 기념일 · 활동 통계\n"
+                  "-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신")]
     for group, name in NAMES.items():
         events = [e for e in calendar if e[1] == group][:6]
-        heading = text("-# " + identities[group] + "\n## " + icons[group] + " " + name)
-        picture = avatar(group)
-        if picture.startswith("https://"):
-            heading = {"type": 9, "components": [heading],
-                       "accessory": {"type": 11, "media": {"url": picture},
-                                     "description": name + " 공식 프로필"}}
         lines = []
-        previous_day = None
         for event in events:
             day = event[0].date()
-            if day != previous_day:
-                day_label = "오늘" if day == now.date() else "내일" if day == now.date() + timedelta(days=1) else event[0].strftime("%m/%d")
-                lines.append("**" + day_label + "**")
-                previous_day = day
-            lines.append(event_line(event))
-        panels.append(card(colors[group], heading, divider(),
-                           text("### " + name + " · 방송 일정\n" +
-                                ("\n".join(lines) if lines else "-# 확인된 향후 일정이 없습니다. (공지 기반)"))))
+            prefix = "**오늘** · " if day == now.date() else "**내일** · " if day == now.date() + timedelta(days=1) else ""
+            lines.append(prefix + event_line(event))
+        parts.extend([divider(), text("### " + name + " · 방송 일정\n" +
+                     ("\n".join(lines) if lines else "-# 확인된 향후 일정이 없습니다. (공지 기반)"))])
     anniversary_lines = []
     for group, name in NAMES.items():
         anniversary_lines.append("**" + name + "**")
@@ -339,21 +324,20 @@ def render(now=None):
                 label += " · [출처](" + source + ")"
             anniversary_lines.append(label)
         anniversary_lines.append("")
-    panels.append(card(0xD5B77E, text("### 🎉 기념일 · 주요 기록\n" +
-                                      "\n".join(anniversary_lines).strip())))
+    parts.extend([divider(), text("### 🎉 기념일 · 주요 기록\n" +
+                                  "\n".join(anniversary_lines).strip())])
     statlines = []
     for group, name in NAMES.items():
         data = stats[group]
         mins = data["seconds"] // 60
-        statlines.append("**" + icons[group] + " " + name + "**\n" + str(data["count"]) +
+        statlines.append("**" + icons[group] + " " + name + "** · " + str(data["count"]) +
                          "회 방송 · 약 " + str(mins // 60) + "시간 " + str(mins % 60) + "분")
-    panels.append(card(0x8391BB, text("### 📊 방송 활동 통계 · " + now.strftime("%Y년 %m월") + "\n" +
-                                    "\n\n".join(statlines) +
-                                    "\n-# 수집된 종료 방송 기준 · 누적 시간은 추정값"),
-                       divider(), text("-# 방송 일정은 카페 공지 기준 · 실제 시작 시각과 다를 수 있습니다.\n"
-                                       "-# 기념일: 검증 자료 · 방송: 치지직 상태 기록\n"
-                                       "-# 클립 기능은 비활성 상태로 유지")))
-    return {"flags": 32768, "components": panels, "allowed_mentions": {"parse": []}}
+    parts.extend([divider(), text("### 📊 방송 활동 통계 · " + now.strftime("%Y년 %m월") + "\n" +
+                                  "\n".join(statlines) +
+                                  "\n-# 수집된 종료 방송 기준 · 누적 시간은 추정값"
+                                  "\n-# 방송 일정은 카페 공지 기준 · 실제 시작 시각과 다를 수 있습니다."
+                                  "\n-# 기념일: 검증 자료 · 방송: 치지직 상태 기록")])
+    return {"flags": 32768, "components": [card(0x8391BB, *parts)], "allowed_mentions": {"parse": []}}
 
 
 def _fingerprint(payload):
