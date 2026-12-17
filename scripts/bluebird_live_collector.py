@@ -358,6 +358,20 @@ async def _search_fanart(tag):
     return posts
 
 
+def _fanart_has_headroom():
+    """Optional requests must leave host and container memory for alert work."""
+    try:
+        available = next(int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                         if line.startswith("MemAvailable:"))
+        if available < 256 * 1024:
+            return False
+        current = int(Path("/sys/fs/cgroup/memory.current").read_text())
+        maximum = int(Path("/sys/fs/cgroup/memory.max").read_text())
+        return maximum - current >= 64 * 1024 * 1024
+    except (OSError, ValueError, StopIteration):
+        return False
+
+
 def _fanart_slot(now, diagnostic, path=FANART_SNAPSHOT):
     """At most one group per idle cycle; persistent per-group two-hour cooldown."""
     import asyncio
@@ -537,7 +551,8 @@ def main():
                     print("X_BRIDGE_SNAPSHOT_ERROR type="+type(exc).__name__, flush=True)
             interval = min(args.interval, args.healthy_interval) if all_healthy else args.interval
             # Optional search uses only idle time after BOTH notification feeds succeed.
-            if args.fanart_search and all_healthy and not STOP and interval - (time.monotonic()-cycle_started) >= FANART_DEADLINE + 15:
+            if (args.fanart_search and all_healthy and not STOP and _fanart_has_headroom()
+                    and interval - (time.monotonic()-cycle_started) >= FANART_DEADLINE + 15):
                 try:
                     _fanart_slot(int(time.time()), diagnostic)
                 except (OSError, ValueError, TypeError):
