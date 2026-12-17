@@ -162,7 +162,8 @@ class ClearDiscordCardTests(unittest.TestCase):
             "banner_changed_at": "2026-11-08 18:00 KST",
             "artist": "@artist", "post_url": "https://x.com/artist/status/123"
         }, fanart_stats=report)
-        parts = card["components"][0]["components"]
+        parts = [p for box in card["components"] for p in box["components"]]
+        self.assertEqual(len(card["components"]), 5)
         self.assertEqual(parts[0]["type"], 10)
         self.assertEqual(parts[1]["type"], 12)
         text = "\n".join(item.get("content", "") for item in parts)
@@ -171,8 +172,9 @@ class ClearDiscordCardTests(unittest.TestCase):
             self.assertIn(title, text)
         self.assertIn("서버 배너용 후보", text)
         self.assertIn("히요리 2장 / 전체 6장", text)
-        self.assertIn("히요리 17건 · 후야 12건", text)
-        self.assertLess(len(parts), 16)
+        self.assertIn("🌸 히요리 17건 · 🐲 후야 12건", text)
+        self.assertTrue(all(len(box["components"]) <= 10 for box in card["components"]))
+        self.assertLess(len(parts) + len(card["components"]) + sum(len(p.get("components", [])) for p in parts), 40)
         self.assertEqual(card["flags"], 32768)
 
 
