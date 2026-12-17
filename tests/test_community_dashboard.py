@@ -63,7 +63,7 @@ class CommunityDashboardTests(unittest.TestCase):
         text = str(hub.render(NOW))
         self.assertIn("<t:1794916800:t>", text)
         self.assertIn("🌙 휴방 · 11/18", text)
-        self.assertNotIn("11/18 시간 미정", text)
+        self.assertNotIn("11/18 · 시간 미정", text)
 
     def test_past_calendar_dates_disappear_automatically(self):
         hub.save_json(hub.SCHEDULE, {
@@ -76,7 +76,7 @@ class CommunityDashboardTests(unittest.TestCase):
         text = str(hub.render(NOW))
         self.assertNotIn("<t:1794744000:t>", text)
         self.assertIn("<t:1794787200:t>", text)
-        self.assertIn("11/17 21:00", text)
+        self.assertIn("<t:1794916800:t>", text)
         tomorrow = str(hub.render(NOW + timedelta(days=1)))
         self.assertNotIn("<t:1794787200:t>", tomorrow)
         self.assertIn("<t:1794916800:t>", tomorrow)
