@@ -528,6 +528,12 @@ def reconcile_recent_cafe_schedules(now=None):
                 events=analyze_schedule(title,summary,article.get("date"),group=board["group"],diagnostics=diag)
                 result = record_schedule(board["group"],title,summary,article.get("date"),
                                          article.get("url",""),events=events,diagnostics=diag)
+                # Retrospective recovery may request an optional, bounded
+                # AI check without blocking the existing poll or Discord alert.
+                if str(board["menu_id"]) in ("431", "382"):
+                    from notice_ai import maybe_enqueue
+                    maybe_enqueue(board["group"],title,summary,article.get("date"),
+                                  article.get("url",""),events,diag)
                 reconcile_cafe_message(board,article,title,summary,events,diag,history_cache,now)
                 if result is not None:
                     inserted += 1
