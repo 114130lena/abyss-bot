@@ -158,6 +158,13 @@ def _verified_event(row, title, body, published):
         return None
     status = row.get("status")
     topic = row.get("topic")
+    # Qwen may label a planned X Space as a generic scheduled event.
+    # Normalize the platform only when the verbatim evidence itself says
+    # Space and does not negate/cancel that Space.
+    if (status == "scheduled" and topic == "x_space"
+            and re.search(r"스페(?:이스)?", snippet)
+            and not re.search(r"스페(?:이스)?.{0,15}(?:취소|없|안s*함|못s*함)", snippet)):
+        status = "space"
     if status not in ("scheduled", "break", "cancelled", "space"):
         return None
     if topic != ("x_space" if status == "space" else "unspecified"):
@@ -186,7 +193,19 @@ def _verified_event(row, title, body, published):
         time_value, clock_note = "", ""
     elif time_value:
         if time_value != parsed_clock:
-            return None
+            # A bare 11시 from an evening notice is not enough on its
+            # own to approve 23:00. Require the independent, established
+            # deterministic rule to derive the exact same date/time from
+            # the publication clock and a later '이따 스페' reference.
+            from notice_analyzer import replacement_space_and_return
+            independent = replacement_space_and_return(
+                title, body, posted, _clock_result) if status == "space" else None
+            if not any(
+                e.get("status") == "space" and e.get("date") == day
+                and e.get("time") == time_value and snippet in str(e.get("evidence", ""))
+                for e in (independent or [])
+            ):
+                return None
         clock_note = ""
     else:
         # Never invent AM/PM; normalize the model's commentary to a trusted
@@ -231,6 +250,8 @@ def _proposals(title, body, published):
                  "A sentence saying '11시 스페이스로 변경되었어요' plus later "
                  "'이따 스페에서 같이 이야기해요' in a notice published at 18:19 "
                  "means 23:00 today, but if certainty is insufficient use time ''. "
+                 "When topic is x_space, status MUST be space, NEVER scheduled; "
+                 "scheduled is reserved for the ordinary livestream. "
                  "For each event evidence MUST be a verbatim short substring from "
                  "title/body; a newline within the excerpt is allowed if verbatim. "
                  "For today's cancellation, evidence may include '오늘은..!!' and "
