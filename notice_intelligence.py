@@ -273,6 +273,13 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     if not posted:
         if diagnostics is not None: diagnostics["missing_publication"]=True
         return []
+    from notice_analyzer import replacement_space_and_return
+    replacement = replacement_space_and_return(title, body, posted, _clock_result)
+    if replacement is not None:
+        result = validate_events(replacement, posted)
+        if diagnostics is not None:
+            diagnostics["legacy"] = [dict(e) for e in result]
+        return result
     title_interval = rest_range(title, posted)
     primary_title = title if title_interval is None else ""
     analysis = analyze_notice(primary_title, body, posted, _event_key)
