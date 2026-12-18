@@ -311,6 +311,72 @@ def analyze_notice(title, body, posted, resolve_date):
                           False, tuple(evidence), tuple(broadcasts))
 
 
+
+def replacement_space_and_return(title, body, posted, resolve_clock):
+    """Detect a verified CHZZK-to-Space change and independently dated return.
+
+    Never carry the changed Space clock into a next-day broadcast. Bare
+    next-day clocks remain explicitly AM/PM-unknown rather than guessing.
+    """
+    lines = split_clauses(body)
+    changed = next((line for line in lines
+        if re.search(r"스페(?:이스)?(?:로)?\\s*변경(?:되|됐|하|할|됩)", line)
+        and not re.search(r"변경\\s*(?:취소|전)|변경(?:하|되)지\\s*않", line)), None)
+    if changed is None or not re.search(r"방송(?:에서\\s*만나|\\s*(?:대신|말고|하려|할|못|취소))|생방|라이브", body):
+        return None
+    weekday = ("월", "화", "수", "목", "금", "토", "일")[posted.weekday()]
+    if not (re.search(r"오늘|금일|이따", body)
+            or re.search(r"(?<![가-힣])" + weekday + r"요일", str(title or ""))):
+        return None
+    space_clock, space_note = resolve_clock(changed)
+    if space_clock is None or (not space_clock and not space_note):
+        return None
+    # "11시 스페이스로 변경", posted in the evening, and "이따 스페":
+    # today's 11 AM has already passed, while 11 PM is still ahead.
+    bare = re.search(r"(?<!\\d)(1[0-2]|[1-9])시(?:\\s*(?:반|[0-5]?\\d분))?\\s*스페", changed)
+    if (not space_clock and bare and posted.hour >= 12
+            and re.search(r"이따.{0,30}스페|스페.{0,30}이따", body)):
+        hour = int(bare.group(1))
+        if hour < 12 and hour + 12 > posted.hour:
+            space_clock, space_note = f"{hour+12:02d}:00", ""
+    today = posted.date().isoformat()
+    events = [
+        {"date": today, "kind": "🔄 방송 → 스페이스 변경",
+         "status": "cancelled", "topic": "unspecified",
+         "time": "", "time_note": "", "confidence": "explicit",
+         "content": "스페이스로 변경", "evidence": changed},
+        {"date": today, "kind": "🎙️ X 스페이스 안내",
+         "status": "space", "topic": "x_space", "platform": "x",
+         "time": space_clock or "", "time_note": space_note,
+         "confidence": "explicit" if space_clock else "contextual",
+         "evidence": changed},
+    ]
+    for line in lines:
+        candidate = re.search(
+            r"(?<![가-힣])([월화수목금토일])요일\\s*(?:은|는)?\\s*"
+            r"((?:오전|오후|아침|저녁|밤)\\s*)?(?:1[0-2]|[1-9])시"
+            r"(?:\\s*(?:반|[0-5]?\\d분))?\\s*(?:부터|에))"
+            r".{0,35}(?:바요|봐요|보아요|만나요|방송|생방)", line)
+        if not candidate or re.search(r"휴방|취소|안\\s*해|못\\s*해|미정", line):
+            continue
+        delta = (("월", "화", "수", "목", "금", "토", "일").index(candidate.group(1))
+                 - posted.weekday()) % 7
+        if delta < 1:
+            continue
+        event_clock, event_note = resolve_clock(candidate.group(2))
+        if event_clock is None:
+            continue
+        events.append({
+            "date": (posted.date() + timedelta(days=delta)).isoformat(),
+            "kind": "📺 방송 예고", "status": "scheduled", "topic": "unspecified",
+            "time": event_clock or "", "time_note": event_note or "시간 미정",
+            "confidence": "explicit" if event_clock else "contextual",
+            "evidence": line,
+        })
+        break
+    return events
+
+
 def content_details(body):
     """Extract explicitly marked content only, not speculative game names."""
     source = str(body or "")
