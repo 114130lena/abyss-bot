@@ -64,9 +64,9 @@ class CommunityDashboardTests(unittest.TestCase):
             "sakihane:2026-11-18:unspecified": {
                 "time": "", "status": "break", "source": ""}})
         text = str(hub.render(NOW))
-        self.assertIn("<t:1794916800:t>", text)
-        self.assertIn("🌙 휴방 · 11/18", text)
-        self.assertNotIn("11/18 · 시간 미정", text)
+        self.assertIn("**21:00**", text)
+        self.assertIn("🌙 **11/18 (수)** · 휴방", text)
+        self.assertNotIn("11/18 (수)** · 휴방 · 시간 미정", text)
 
     def test_past_calendar_dates_disappear_automatically(self):
         hub.save_json(hub.SCHEDULE, {
@@ -77,13 +77,13 @@ class CommunityDashboardTests(unittest.TestCase):
             "hanayo:2026-11-17:unspecified": {
                 "time": "21:00", "status": "scheduled", "source": ""}})
         text = str(hub.render(NOW))
-        self.assertNotIn("<t:1794744000:t>", text)
-        self.assertIn("<t:1794787200:t>", text)
-        self.assertEqual(text.count("<t:1794787200:t>"), 1)
-        self.assertIn("<t:1794916800:t>", text)
+        self.assertNotIn("11/15", text)
+        self.assertIn("**09:00**", text)
+        self.assertEqual(text.count("**09:00**"), 1)
+        self.assertIn("**21:00**", text)
         tomorrow = str(hub.render(NOW + timedelta(days=1)))
-        self.assertNotIn("<t:1794787200:t>", tomorrow)
-        self.assertIn("<t:1794916800:t>", tomorrow)
+        self.assertNotIn("**09:00**", tomorrow)
+        self.assertIn("**21:00**", tomorrow)
 
     def test_live_session_counted_once(self):
         channel = "49d2c3cf8f0b2843d934ec15e82bb54c"

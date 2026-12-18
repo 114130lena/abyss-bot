@@ -39,7 +39,7 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "scheduled")
         self.assertEqual(result["time"], "21:00")
         card = str(dashboard.render(datetime(2026, 11, 16, 17, tzinfo=KST)))
-        self.assertIn("<t:1794830400:t>", card)
+        self.assertIn("**21:00**", card)
 
     def test_same_day_saturday_evening_cafe_notice(self):
         result = notice.record_schedule(
@@ -51,7 +51,7 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "scheduled")
         self.assertEqual(result["time"], "21:00")
         card = str(dashboard.render(datetime(2026, 11, 21, 20, tzinfo=KST)))
-        self.assertIn("<t:1795262400:t>", card)
+        self.assertIn("**21:00**", card)
 
     def test_tomorrow_with_explicit_evening_clock(self):
         result = notice.record_schedule(
@@ -71,7 +71,8 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertEqual(result["time"], "")
         self.assertIn("오전/오후 미확인", result["time_note"])
         card = str(dashboard.render(datetime(2026, 11, 16, 17, tzinfo=KST)))
-        self.assertIn("9시 (오전/오후 미확인)", card)
+        self.assertIn("**9시**", card)
+        self.assertIn("오전·오후 미확정", card)
 
     def test_multiple_conflicting_times_dont_guess(self):
         result = notice.record_schedule(
@@ -153,11 +154,14 @@ class CafeScheduleTimeTests(unittest.TestCase):
         panels = card["components"][0]["components"]
         hiyori = panels[2]["content"]
         self.assertEqual(panels[0]["type"], 10)
-        self.assertIn("- **오늘** · 🔄 방송→스페이스 변경 · 12/18", hiyori)
-        self.assertIn("- **오늘** · 🎙️ X 스페이스 · 12/18", hiyori)
-        self.assertIn("- **내일** · 📺 방송 예정 · 12/19", hiyori)
-        self.assertIn("7시 (오전/오후 미확인)", hiyori)
-        self.assertTrue(all(line.startswith("- ") for line in hiyori.splitlines()[1:]))
+        self.assertNotIn("🔄", hiyori)
+        self.assertIn("기존 방송에서 스페이스로 변경", hiyori)
+        self.assertIn("🎙️ [**12/18 (금)**]", hiyori)
+        self.assertIn("X 스페이스 · **23:00**", hiyori)
+        self.assertIn("📺 [**12/19 (토)**]", hiyori)
+        self.assertIn("**7시**", hiyori)
+        self.assertIn("오전·오후 미확정", hiyori)
+        self.assertTrue(all(line.startswith(("🎙️", "📺", "-# ")) for line in hiyori.splitlines()[1:]))
 
     def test_space_change_without_explicit_broadcast_replacement_is_not_cancelled(self):
         events = notice.analyze_schedule("금요일 . . ! !",
@@ -196,7 +200,7 @@ class CafeScheduleTimeTests(unittest.TestCase):
         state = notice._read(self.state)
         self.assertEqual(state["hanayo:2026-11-25:unspecified"]["status"], "scheduled")
         card = str(dashboard.render(datetime(2026, 11, 25, 18, tzinfo=KST)))
-        self.assertIn("11/25 · 시간 미정", card)
+        self.assertIn("방송 예정 · 시간 미정", card)
         self.assertNotIn("11/24", card)
 
     def test_real_huya_nov29_connector_and_approximate_time(self):
@@ -218,9 +222,9 @@ class CafeScheduleTimeTests(unittest.TestCase):
                 self.assertFalse(events[0].get("content"))
         notice.record_schedule("sakihane", "11월 29일 방송 일정!", body, published, URL)
         card = str(dashboard.render(datetime(2026, 11, 29, 17, tzinfo=KST)))
-        self.assertIn("<t:1795946400:t> 전후", card)
-        self.assertIn("휴방 · 11/30", card)
-        self.assertNotIn("휴방 · 11/29", card)
+        self.assertIn("전후**", card)
+        self.assertIn("🌙 [**11/30 (월)**]", card)
+        self.assertNotIn("🌙 [**11/29 (일)**]", card)
         payload = str(alert("cafe", "사키하네 후야", title="11월 29일 방송 일정!",
                             body=body, date=published, url=URL))
         self.assertIn("방송 예고", payload)
@@ -242,9 +246,9 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertIn("찾아오도록", events[1]["evidence"])
         notice.record_schedule("sakihane", title, body, published, URL)
         card = str(dashboard.render(datetime(2026, 12, 2, 7, tzinfo=KST)))
-        self.assertIn("12/02 · 시간 미정", card)
-        self.assertNotIn("휴방 · 12/02", card)
-        self.assertNotIn("휴방 · 12/01", card)
+        self.assertIn("방송 예정 · 시간 미정", card)
+        self.assertNotIn("🌙 [**12/02 (수)**]", card)
+        self.assertNotIn("🌙 [**12/01 (화)**]", card)
 
     def test_context_return_variants_and_non_broadcast(self):
         published = "2026-12-01T16:16:00+09:00"
@@ -386,7 +390,7 @@ class CafeScheduleTimeTests(unittest.TestCase):
             self.assertIn("12/"+day+" · 휴방",payload)
         self.assertIn("12/13 · 19:00 · 방송 예정",payload)
         card=str(dashboard.render(datetime(2026,12,15,10,tzinfo=KST)))
-        self.assertIn("휴방 · 12/15",card)
+        self.assertIn("🌙 [**12/15 (화)**]",card)
 
     def test_inclusive_rest_range_variants(self):
         published="2026-12-13T15:08:00+09:00"

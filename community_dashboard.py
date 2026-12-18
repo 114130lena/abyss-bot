@@ -275,43 +275,64 @@ def render(now=None):
         return {"type": 14, "divider": True, "spacing": 1}
     def card(color, *parts):
         return {"type": 17, "accent_color": color, "components": list(parts)}
+    def details_for(event):
+        dt, group, _, _, topic, _, _ = event
+        return schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
+
+    def replacement_for(event):
+        dt, group, status, url, _, _, _ = event
+        if status != "space" or not url:
+            return None
+        return next((other for other in calendar
+                     if other[1] == group and other[0].date() == dt.date()
+                     and other[2] == "cancelled" and other[3] == url
+                     and details_for(other).get("kind") == "🔄 방송 → 스페이스 변경"), None)
+
+    merged = {replacement_for(event) for event in calendar} - {None}
+
     def event_line(event):
         dt, group, status, url, topic, precise, note = event
-        details = schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
-        status_label = {"scheduled": "📺 방송 예정", "break": "🌙 휴방",
-                        "cancelled": "🚫 취소", "space": "🎙️ X 스페이스"}[status]
+        details = details_for(event)
+        icon, status_label = {"scheduled": ("📺", "방송 예정"), "break": ("🌙", "휴방"),
+                              "cancelled": ("🚫", "취소"), "space": ("🎙️", "X 스페이스")}[status]
         if status == "cancelled" and details.get("kind") == "🔄 방송 → 스페이스 변경":
-            status_label = "🔄 방송→스페이스 변경"
-        label = status_label + " · " + dt.strftime("%m/%d")
+            icon, status_label = "🔄", "방송→스페이스 변경"
+        date_label = "**" + dt.strftime("%m/%d") + " (" + "월화수목금토일"[dt.weekday()] + ")**"
+        if url:
+            date_label = "[" + date_label + "](" + url + ")"
+        label = icon + " " + date_label + " · " + status_label
+        extra = []
+        if replacement_for(event):
+            extra.append("기존 방송에서 스페이스로 변경")
         if status not in ("break", "cancelled"):
             if precise:
-                label += " · <t:" + str(int(dt.timestamp())) + ":t>"
+                clock = dt.strftime("%H:%M")
                 if note == "전후":
-                    label += " 전후"
+                    clock += " 전후"
                 elif re.fullmatch(r"~[0-2]\d:[0-5]\d", note):
-                    label += note + " KST"
+                    clock += note + " KST"
+                label += " · **" + clock + "**"
             else:
-                label += " · " + (note or "시간 미정")
+                ambiguous = re.fullmatch(r"(.+?) \(오전/오후 미확인\)", note)
+                if ambiguous:
+                    label += " · **" + ambiguous.group(1) + "**"
+                    extra.append("오전·오후 미확정")
+                else:
+                    label += " · " + (note or "시간 미정")
         description = " · ".join(_clean(details.get(key)) for key in ("content", "play_type") if details.get(key))
         if description:
-            label += " · " + description
+            extra.append(description)
         elif topic not in ("unspecified", "x_space"):
-            label += " · " + _clean(topic).replace("|", ", ")
-        if url:
-            label += " · [공지](" + url + ")"
+            extra.append(_clean(topic).replace("|", ", "))
+        if extra:
+            label += "\n-# 　　" + " · ".join(extra)
         return label
     parts = [text("## 커뮤니티 허브\n-# " + MARKER +
                   " · 방송 일정 · 기념일 · 활동 통계\n"
                   "-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신")]
     for group, name in NAMES.items():
-        events = [e for e in calendar if e[1] == group][:6]
-        lines = []
-        for event in events:
-            day = event[0].date()
-            prefix = "**오늘** · " if day == now.date() else "**내일** · " if day == now.date() + timedelta(days=1) else ""
-            # Native Markdown bullets preserve each event as its own row on
-            # both desktop and narrow Discord mobile layouts.
-            lines.append("- " + prefix + event_line(event))
+        events = [e for e in calendar if e[1] == group and e not in merged][:6]
+        lines = [event_line(event) for event in events]
         parts.extend([divider(), text("### " + name + " · 방송 일정\n" +
                      ("\n".join(lines) if lines else "-# 확인된 향후 일정이 없습니다. (공지 기반)"))])
     anniversary_lines = []
