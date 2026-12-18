@@ -202,7 +202,8 @@ def _verified_event(row, title, body, published):
                 title, body, posted, _clock_result) if status == "space" else None
             if not any(
                 e.get("status") == "space" and e.get("date") == day
-                and e.get("time") == time_value and snippet in str(e.get("evidence", ""))
+                and e.get("time") == time_value
+                and str(e.get("evidence", "")).strip() in snippet
                 for e in (independent or [])
             ):
                 return None
