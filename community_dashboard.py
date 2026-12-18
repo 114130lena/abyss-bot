@@ -277,8 +277,11 @@ def render(now=None):
         return {"type": 17, "accent_color": color, "components": list(parts)}
     def event_line(event):
         dt, group, status, url, topic, precise, note = event
+        details = schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
         status_label = {"scheduled": "📺 방송 예정", "break": "🌙 휴방",
                         "cancelled": "🚫 취소", "space": "🎙️ X 스페이스"}[status]
+        if status == "cancelled" and details.get("kind") == "🔄 방송 → 스페이스 변경":
+            status_label = "🔄 방송→스페이스 변경"
         label = status_label + " · " + dt.strftime("%m/%d")
         if status not in ("break", "cancelled"):
             if precise:
@@ -289,7 +292,6 @@ def render(now=None):
                     label += note + " KST"
             else:
                 label += " · " + (note or "시간 미정")
-        details = schedule_details.get(group + ":" + dt.date().isoformat() + ":" + topic, {})
         description = " · ".join(_clean(details.get(key)) for key in ("content", "play_type") if details.get(key))
         if description:
             label += " · " + description
