@@ -363,7 +363,7 @@ def replacement_space_and_return(title, body, posted, resolve_clock):
                  - posted.weekday()) % 7
         if delta < 1:
             continue
-        event_clock, event_note = resolve_clock(candidate.group(2))
+        event_clock, event_note = resolve_clock(candidate.group(0))
         if event_clock is None:
             continue
         events.append({
