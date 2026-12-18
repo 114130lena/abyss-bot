@@ -298,7 +298,8 @@ def render(now=None):
         if url:
             label += " · [공지](" + url + ")"
         return label
-    parts = [text("-# " + MARKER + "\n## 커뮤니티 허브\n-# 방송 일정 · 기념일 · 활동 통계\n"
+    parts = [text("## 커뮤니티 허브\n-# " + MARKER +
+                  " · 방송 일정 · 기념일 · 활동 통계\n"
                   "-# 마지막 갱신 <t:" + str(int(now.timestamp())) + ":f> · 정보 변경 시 자동 갱신")]
     for group, name in NAMES.items():
         events = [e for e in calendar if e[1] == group][:6]
@@ -306,7 +307,9 @@ def render(now=None):
         for event in events:
             day = event[0].date()
             prefix = "**오늘** · " if day == now.date() else "**내일** · " if day == now.date() + timedelta(days=1) else ""
-            lines.append(prefix + event_line(event))
+            # Native Markdown bullets preserve each event as its own row on
+            # both desktop and narrow Discord mobile layouts.
+            lines.append("- " + prefix + event_line(event))
         parts.extend([divider(), text("### " + name + " · 방송 일정\n" +
                      ("\n".join(lines) if lines else "-# 확인된 향후 일정이 없습니다. (공지 기반)"))])
     anniversary_lines = []
@@ -322,7 +325,7 @@ def render(now=None):
             label += " (" + month_day + ") · **" + ("오늘" if days == 0 else "D-" + str(days)) + "**"
             if source:
                 label += " · [출처](" + source + ")"
-            anniversary_lines.append(label)
+            anniversary_lines.append("- " + label)
         anniversary_lines.append("")
     parts.extend([divider(), text("### 🎉 기념일 · 주요 기록\n" +
                                   "\n".join(anniversary_lines).strip())])
@@ -330,7 +333,7 @@ def render(now=None):
     for group, name in NAMES.items():
         data = stats[group]
         mins = data["seconds"] // 60
-        statlines.append("**" + icons[group] + " " + name + "** · " + str(data["count"]) +
+        statlines.append("- **" + icons[group] + " " + name + "** · " + str(data["count"]) +
                          "회 방송 · 약 " + str(mins // 60) + "시간 " + str(mins % 60) + "분")
     parts.extend([divider(), text("### 📊 방송 활동 통계 · " + now.strftime("%Y년 %m월") + "\n" +
                                   "\n".join(statlines) +
