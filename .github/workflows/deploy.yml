@@ -606,8 +606,12 @@ jobs:
           import requests
           from dotenv import load_dotenv
           load_dotenv("/home/ubuntu/chzzk-bot/.env")
-          from community_dashboard import STATE, MARKER
+          from community_dashboard import STATE, MARKER, sync_once
           from resilience import load_json
+          from notice_intelligence import reconcile_recent_cafe_schedules
+          repaired = reconcile_recent_cafe_schedules()
+          sync_once(force=True)
+          print("COMMUNITY_SCHEDULE_RECONCILED_BEFORE_VERIFY records=%s" % repaired)
           if os.getenv("CHZZK_CLIP_ENABLED") != "0":
               raise SystemExit("Clip collector was not disabled")
           if os.getenv("COMMUNITY_DASHBOARD_ENABLED") != "1":
