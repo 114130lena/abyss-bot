@@ -654,6 +654,76 @@ jobs:
                       calendar.get(key19) or {}).get("source") != notice_url:
                   raise SystemExit("Dec 19 break was not saved")
               print("COMMUNITY_HUYA_20261219_REPAIRED verified=true")
+          # Repair the Dec 18 Hiyori Cafe notice in-place if the Cafe detail API
+          # is still unavailable. Use the original retained full text first;
+          # otherwise identify exactly one matching public board entry by
+          # heading AND publication minute before using the user-supplied text.
+          from notice_intelligence import _analysis_path
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          expected_day = "2026-12-18"
+          expected_title = "금요일 . . ! !"
+          def hiyori_verified():
+              state_now = _read(SCHEDULE_FILE)
+              chzzk = state_now.get("hanayo:2026-12-18:unspecified") or {}
+              space = state_now.get("hanayo:2026-12-18:x_space") or {}
+              tomorrow = state_now.get("hanayo:2026-12-19:unspecified") or {}
+              sources = {chzzk.get("source"), space.get("source"), tomorrow.get("source")}
+              return (chzzk.get("status") == "cancelled"
+                      and space.get("status") == "space" and space.get("time") == "23:00"
+                      and tomorrow.get("status") == "scheduled" and "7시" in str(tomorrow.get("time_note"))
+                      and len(sources) == 1
+                      and all(str(url or "").startswith("https://cafe.naver.com/") for url in sources))
+          if not hiyori_verified():
+              evidence_rows = _read(_analysis_path(SCHEDULE_FILE)).get("notices", [])
+              candidates = []
+              for row in evidence_rows:
+                  if not isinstance(row, dict) or row.get("group") != "hanayo" or row.get("truncated"):
+                      continue
+                  stamp = _parse_korean_datetime(row.get("published"))
+                  title = " ".join(str(row.get("title", "")).split())
+                  body = str(row.get("body") or "")
+                  if (stamp and stamp.strftime("%Y-%m-%d %H:%M") == "2026-12-18 18:19"
+                          and title == expected_title
+                          and "11시 스페이스로 변경" in body and "토요일은 7시부터" in body
+                          and str(row.get("source") or "").startswith("https://cafe.naver.com/")):
+                      candidates.append((title, body, stamp.isoformat(), row["source"]))
+              if not candidates:
+                  from cafe_notifier import get_articles
+                  articles = get_articles("431")
+                  for article in articles:
+                      stamp = _parse_korean_datetime(article.get("date"))
+                      title = " ".join(str(article.get("title", "")).split())
+                      if (stamp and stamp.strftime("%Y-%m-%d %H:%M") == "2026-12-18 18:19"
+                              and title == expected_title
+                              and str(article.get("url") or "").startswith("https://cafe.naver.com/")):
+                          original_body = (
+                              "오늘은..!!\n"
+                              "11시 스페이스로 변경되었어요!\n"
+                              "방송에서 만나자구 했는데.. 미안해요🥲\n"
+                              "일 + 요리부 잘 마무리하구서 올께요!\n"
+                              "토요일은 7시부터 오래 바요 도리!!\n"
+                              "이따 스페에서 같이 이야기해요!!!\n"
+                              "저녁도 맛있게 무🍚🥄")
+                          candidates.append((title, original_body, stamp.isoformat(), article["url"]))
+              if len({item[3] for item in candidates}) != 1 or not candidates:
+                  raise SystemExit("Verified Dec 18 Hiyori Cafe notice not uniquely found")
+              title, body, published, url = candidates[-1]
+              diag = {}
+              events = analyze_schedule(title, body, published, group="hanayo", diagnostics=diag)
+              expected = {("2026-12-18", "cancelled"), ("2026-12-18", "space"),
+                          ("2026-12-19", "scheduled")}
+              actual = {(e.get("date"), e.get("status")) for e in events}
+              if (actual != expected
+                      or next((e.get("time") for e in events if e.get("status") == "space"), None) != "23:00"
+                      or any(diag.get(key) for key in ("conflicting_days", "cross_conflicts", "analysis_exception"))):
+                  raise SystemExit("Hiyori source did not parse to verified separate events")
+              record_schedule("hanayo", title, body, published, url,
+                              events=events, diagnostics=diag)
+              repaired += 1
+          if not hiyori_verified():
+              raise SystemExit("Hiyori CHZZK-to-Space replacement not persisted correctly")
+          print("COMMUNITY_HIYORI_DEC18_SPACE_REPAIRED verified=true")
           sync_once(force=True)
           print("COMMUNITY_SCHEDULE_RECONCILED_BEFORE_VERIFY records=%s" % repaired)
           if os.getenv("CHZZK_CLIP_ENABLED") != "0":
@@ -685,6 +755,11 @@ jobs:
                       "기념일", "방송 활동 통계")
           if not all(label in visual for label in required):
               raise SystemExit("Community dashboard sections missing")
+          expected_hiyori = ("🎙️ X 스페이스 · 12/18", "📺 방송 예정 · 12/19",
+                             "7시 (오전/오후 미확인)", "스페이스로 변경")
+          if not all(marker in visual for marker in expected_hiyori):
+              raise SystemExit("Hiyori Space change or Saturday time missing from original Discord hub")
+          print("COMMUNITY_HIYORI_DEC18_DISCORD_VERIFIED original_message=true")
           if (first.get("source") == notice_url and last.get("source") == notice_url
                   and "🌙 휴방 · 12/19" not in visual):
               raise SystemExit("Dec 19 Cafe break missing from the actual Discord hub message")
