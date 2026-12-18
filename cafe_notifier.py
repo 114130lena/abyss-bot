@@ -233,6 +233,14 @@ def notify(article, role_id, menu_id, group):
         record_schedule(group, title, summary, article.get("date", ""), article["url"], events=schedule_events,diagnostics=schedule_diagnostics)
     except Exception:
         logging.exception("카페 일정 추적 오류(알림은 정상 전송)")
+    # Optional async analysis cannot delay or duplicate the original notice.
+    if str(menu_id) in ("431", "382"):
+        try:
+            from notice_ai import maybe_enqueue
+            maybe_enqueue(group, title, summary, article.get("date", ""),
+                          article["url"], schedule_events, schedule_diagnostics)
+        except Exception as exc:
+            logging.warning("NOTICE_AI_QUEUE_FAILED class=%s", type(exc).__name__)
     logging.info("카페 게시판 %s 새 글 알림 전송: %s", menu_id, article["title"])
 
 
