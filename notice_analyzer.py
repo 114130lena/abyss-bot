@@ -344,7 +344,7 @@ def replacement_space_and_return(title, body, posted, resolve_clock):
         {"date": today, "kind": "🔄 방송 → 스페이스 변경",
          "status": "cancelled", "topic": "unspecified",
          "time": "", "time_note": "", "confidence": "explicit",
-         "content": "스페이스로 변경", "evidence": changed},
+         "evidence": changed},
         {"date": today, "kind": "🎙️ X 스페이스 안내",
          "status": "space", "topic": "x_space", "platform": "x",
          "time": space_clock or "", "time_note": space_note,
