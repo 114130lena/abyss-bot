@@ -1,9 +1,8 @@
-name: '검증 · 디스코드 이미지 진단'
+name: "검증 · 운영 공지 이미지 읽기 전용"
 on:
   push:
-    paths:
-      - '.github/workflows/diagnose-discord-media.yml'
-  workflow_dispatch:
+    branches: ['audit/cafe-media-live-20261219']
+    paths: ['.github/workflows/diagnose-discord-media.yml']
 permissions:
   contents: read
 jobs:
@@ -11,51 +10,72 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: 문제 메시지 및 주변 메시지 조회
+      - name: Inspect existing webhook messages without edits
         env:
-          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
         run: |
-          python - <<'PY'
-          import os,json,urllib.request,urllib.error,urllib.parse
-          token=os.environ['BOT_TOKEN']
-          assert token, 'Missing bot secret'
-          base='https://discord.com/api/v10/channels/1563496568462770208/messages'
-          def get(path):
-              req=urllib.request.Request(base+path,headers={'Authorization':'Bot '+token,'User-Agent':'DiscordBot (https://github.com/114130lena/abyss-bot, 1.0)'})
-              with urllib.request.urlopen(req,timeout=20) as r:
-                  return json.load(r)
-          def probe(url):
-              p=urllib.parse.urlsplit(url)
-              if p.scheme!='https' or p.hostname not in ('cdn.discordapp.com','media.discordapp.net'):
-                  return 'not_probed'
+          set -eu
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/oracle_key
+          chmod 600 ~/.ssh/oracle_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          set -eu
+          cd /home/ubuntu/chzzk-bot
+          if [ -x .venv/bin/python ]; then BOT_PY=.venv/bin/python; else BOT_PY=.venv-test/bin/python; fi
+          "$BOT_PY" - <<'PY'
+          import os, requests
+          from urllib.parse import urlsplit
+          from dotenv import load_dotenv
+          from discord_message_sync import cafe_webhook_identity
+          load_dotenv('.env')
+          channel='1563496568462770208'
+          token=os.environ['DISCORD_BOT_TOKEN']
+          hooks={}
+          for key,value in os.environ.items():
+              if 'WEBHOOK' in key and value.startswith('https://'):
+                  info=cafe_webhook_identity(value)
+                  if info: hooks[info[0]]=info
+          def inspect(mid):
               try:
-                  req=urllib.request.Request(url,headers={'Range':'bytes=0-31','User-Agent':'Mozilla/5.0'})
-                  with urllib.request.urlopen(req,timeout=10) as r:
-                      return str(r.status)+' '+str(r.headers.get('Content-Type'))
-              except urllib.error.HTTPError as e:
-                  return str(e.code)
-              except Exception as e:
-                  return type(e).__name__
-          def describe(url):
-              p=urllib.parse.urlsplit(url)
-              return {'host':p.hostname,'path':p.path if p.hostname in ('cdn.discordapp.com','media.discordapp.net') else '', 'scheme':p.scheme,'probe':probe(url)}
-          def inspect(m):
-              print('MESSAGE',m['id'],'edited',m.get('edited_timestamp'))
-              for a in m.get('attachments',[]):
-                  print('ATTACHMENT',a.get('id'),a.get('filename'),a.get('size'),describe(a.get('url','')))
-              def walk(x):
-                  if isinstance(x,dict):
-                      for k,v in x.items():
-                          if k in ('media','thumbnail','image') and isinstance(v,dict):
-                              print('MEDIA',k,describe(v.get('url','')), 'proxy',describe(v.get('proxy_url','')), 'dimensions',v.get('width'),v.get('height'))
-                          walk(v)
-                  elif isinstance(x,list):
-                      for v in x: walk(v)
-              walk(m.get('components',[]))
-              walk(m.get('embeds',[]))
-          seen=set()
+                  r=requests.get(f'https://discord.com/api/v10/channels/{channel}/messages/{mid}',headers={'Authorization':'Bot '+token},timeout=12)
+                  if r.status_code!=200:
+                      print('MESSAGE',mid,'lookup_http',r.status_code); return
+                  m=r.json()
+                  wid=str(m.get('webhook_id') or '')
+                  if wid in hooks:
+                      _,base,thread=hooks[wid]
+                      r=requests.get(base+'/messages/'+mid,params={'thread_id':thread} if thread else {},timeout=12)
+                      if r.status_code==200: m=r.json()
+                      else: print('MESSAGE',mid,'webhook_read_http',r.status_code); return
+                  else:
+                      print('MESSAGE',mid,'webhook_not_configured',bool(wid))
+                  media=[]
+                  def walk(parts):
+                      for c in parts:
+                          if c.get('type')==11: media.append(('profile',c.get('media',{})))
+                          if c.get('type')==12:
+                              media.extend(('gallery',i.get('media',{})) for i in c.get('items',[]))
+                          walk(c.get('components',[]))
+                          if c.get('accessory'): walk([c['accessory']])
+                  walk(m.get('components',[]))
+                  print('MESSAGE',mid,'attachments',len(m.get('attachments',[])),'media',len(media),'components',len(m.get('components',[])))
+                  for kind,item in media:
+                      url=item.get('url','')
+                      parsed=urlsplit(url)
+                      status='not_probed_external'
+                      if parsed.scheme=='https' and parsed.hostname in ('cdn.discordapp.com','media.discordapp.net'):
+                          try:
+                              with requests.get(url,headers={'Range':'bytes=0-31'},timeout=12,stream=True,allow_redirects=False) as image:
+                                  status=f'{image.status_code}:{image.headers.get("Content-Type","").split(";")[0]}'
+                          except requests.RequestException: status='request_failed'
+                      print('MEDIA',mid,kind,status,'dimensions',item.get('width'),item.get('height'))
+              except Exception as exc:
+                  print('MESSAGE',mid,'error_type',type(exc).__name__)
           for mid in ('1583413273896947804','1583366369200840735'):
-              for m in [get('/'+mid)]+get('?before='+mid+'&limit=1')+get('?after='+mid+'&limit=1'):
-                  if m['id'] not in seen:
-                      seen.add(m['id']); inspect(m)
+              inspect(mid)
           PY
+          REMOTE
