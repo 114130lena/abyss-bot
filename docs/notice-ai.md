@@ -25,6 +25,18 @@ GROQ_API_KEY=<개인 API 키>
 
 **개인정보 및 비용:** 활성화하면 **공개 카페 게시글의 제목·본문·게시 시각만** 외부 Groq API에 전송됩니다. 디스코드 토큰, 로그인 정보, 카페 쿠키, 개인 비공개 메시지, 서버 내부 데이터는 전송하지 않습니다. 키를 GitHub 코드/로그에 넣지 마세요. 기본 비활성화를 유지하면 외부 전송과 AI 비용이 발생하지 않습니다.
 
+## GitHub Secret으로 안전하게 활성화 (권장)
+
+기존 어비스봇 자동 배포는 GitHub Actions에서 Ubuntu 서버에 SSH 접속할 수 있으므로, Groq 키를 채팅이나 코드에 적을 필요가 없습니다.
+
+1. [어비스봇 Actions Secrets](https://github.com/114130lena/abyss-bot/settings/secrets/actions)에서 **New repository secret**을 선택합니다.
+2. **Name:** `GROQ_API_KEY` / **Secret:** Groq 콘솔에서 발급받은 전체 API 키를 붙여넣고 저장합니다.
+3. [운영 · 어비스봇 자동배포](https://github.com/114130lena/abyss-bot/actions/workflows/deploy.yml)에서 **Run workflow → main → Run workflow**를 실행합니다.
+4. 배포 과정에서 API 키를 노출하지 않고 Groq 모델 목록 API로 인증을 확인한 후, Ubuntu 서버의 `.env`에 `NOTICE_AI_ENABLED=1`과 `GROQ_API_KEY`를 반영하고 봇을 재시작합니다.
+5. 배포 로그의 `GROQ_AUTH_CHECK_OK`와 `GROQ_CONFIGURED`를 확인합니다. 실제 공지 AI 분석은 다음 모호한 공개 카페 방송 공지가 발생했을 때만 수행됩니다.
+
+Secret이 등록되지 않은 경우 자동 배포는 `GROQ_SETUP skipped=secret_not_configured`로 기존 기능을 유지합니다. 키가 잘못된 경우에는 인증 단계에서 배포를 중단하고 키 자체는 출력하지 않습니다. 재배포해도 기존 Discord 알림·허브 메시지는 새로 생성하지 않습니다.
+
 ## 검증 및 장애 시
 
 ```bash
