@@ -1,4 +1,4 @@
-name: Read-only Discord media diagnosis
+name: '검증 · 디스코드 이미지 진단'
 on:
   push:
     paths:
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Inspect target messages and adjacent controls
+      - name: 문제 메시지 및 주변 메시지 조회
         env:
           BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
         run: |
