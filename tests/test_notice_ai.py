@@ -71,6 +71,27 @@ class NoticeAIValidationTests(unittest.TestCase):
             self.row("토요일 방송합니다", status="space", topic="x_space"),
             TITLE, body, POST))
 
+    def test_real_hiyori_evening_space_label_corrected_only_with_rule_evidence(self):
+        title = "금요일 . . ! !"
+        body = ("오늘은..!!\n"
+                "11시 스페이스로 변경되었어요!\n"
+                "방송에서 만나자구 했는데.. 미안해요🥲\n"
+                "토요일은 7시부터 오래 바요 도리!!\n"
+                "이따 스페에서 같이 이야기해요!!!")
+        row = self.row("11시 스페이스로 변경되었어요!",
+                       date="2026-12-18", status="scheduled",
+                       topic="x_space", time="23:00")
+        verified = notice_ai._verified_event(row, title, body, POST)
+        self.assertIsNotNone(verified)
+        self.assertEqual(verified["status"], "space")
+        self.assertEqual(verified["time"], "23:00")
+        self.assertEqual(verified["topic"], "x_space")
+        wrong_time = dict(row, time="11:00")
+        self.assertIsNone(notice_ai._verified_event(wrong_time, title, body, POST))
+        missing_later_reference = body.replace("이따 스페에서 같이 이야기해요!!!", "")
+        self.assertIsNone(notice_ai._verified_event(
+            row, title, missing_later_reference, POST))
+
     def test_no_network_by_default(self):
         with patch.dict("os.environ", {"NOTICE_AI_ENABLED": "0"}), \
              patch.object(notice_ai.requests, "post") as post:
