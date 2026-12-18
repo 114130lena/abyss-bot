@@ -227,6 +227,35 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertIsNone(notice.record_schedule(
             "hanayo", "오늘 방송", "오후 9시 방송", "", URL))
 
+    def test_reconcile_cached_complete_cafe_notice_when_detail_api_unavailable(self):
+        article = {"id": "123", "title": "12월 18일 방송 일정!",
+                   "date": "2026-12-18T15:12:00+09:00", "url": URL}
+        original_body = ("오늘 방송은 오후 6시부터 시작합니다~!\n"
+                         "19일 20일은 휴방이니 오늘 재미있게 놀아봅시다!")
+        notice._save(notice._analysis_path(self.state), {"notices": [{
+            "group": "sakihane", "source": URL, "published": article["date"],
+            "body": original_body, "truncated": False}]})
+        boards = [{"menu_id": "382", "group": "sakihane"}]
+        with patch("cafe_notifier.BOARDS", boards), \
+             patch("cafe_notifier.get_articles", return_value=[article]), \
+             patch("cafe_notifier.article_detail", side_effect=ValueError("Full body unavailable")):
+            count = notice.reconcile_recent_cafe_schedules(
+                datetime(2026, 12, 18, 16, tzinfo=KST))
+        data = notice._read(self.state)
+        self.assertEqual(count, 1)
+        self.assertEqual(data["sakihane:2026-12-18:unspecified"]["time"], "18:00")
+        self.assertEqual(data["sakihane:2026-12-19:unspecified"]["status"], "break")
+        self.assertEqual(data["sakihane:2026-12-20:unspecified"]["status"], "break")
+
+    def test_cached_cafe_notice_rejects_truncated_or_wrong_publication(self):
+        article = {"date": "2026-12-18T15:12:00+09:00", "url": URL}
+        notice._save(notice._analysis_path(self.state), {"notices": [{
+            "group": "sakihane", "source": URL, "published": article["date"],
+            "body": "19일 20일 휴방", "truncated": True}]})
+        self.assertEqual(notice._saved_cafe_notice_body("sakihane", article), "")
+        article["date"] = "2026-12-19T15:12:00+09:00"
+        self.assertEqual(notice._saved_cafe_notice_body("sakihane", article), "")
+
     def test_reconcile_recent_seen_cafe_notice_without_notifying(self):
         article = {"id": "123", "title": "오늘 방송",
                    "date": POST, "url": URL}

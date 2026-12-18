@@ -610,6 +610,50 @@ jobs:
           from resilience import load_json
           from notice_intelligence import reconcile_recent_cafe_schedules
           repaired = reconcile_recent_cafe_schedules()
+          # One-time surgical repair for the verified Dec 18 Cafe notice if the
+          # public detail endpoint and saved-text replay both missed Dec 19.
+          # Reuse the original source and publication timestamp; never post
+          # a replacement alert or overwrite a competing source.
+          from notice_intelligence import SCHEDULE_FILE, _read, analyze_schedule, record_schedule
+          from discord_v2 import _parse_korean_datetime
+          notice_url = "https://cafe.naver.com/f-e/cafes/29424353/articles/1169278?menuid=382"
+          key18 = "sakihane:2026-12-18:unspecified"
+          key19 = "sakihane:2026-12-19:unspecified"
+          key20 = "sakihane:2026-12-20:unspecified"
+          calendar = _read(SCHEDULE_FILE)
+          first, last = calendar.get(key18) or {}, calendar.get(key20) or {}
+          if (first.get("source") == notice_url and last.get("source") == notice_url
+                  and first.get("status") == "scheduled" and first.get("time") == "18:00"
+                  and last.get("status") == "break"):
+              previous = calendar.get(key19) or {}
+              if previous and (previous.get("status") != "break" or previous.get("source") != notice_url):
+                  raise SystemExit("Dec 19 has a conflicting source; refusing repair")
+              if not previous:
+                  published = first.get("published_at")
+                  parsed = _parse_korean_datetime(published)
+                  if not parsed or parsed.date().isoformat() != "2026-12-18":
+                      raise SystemExit("Original Cafe publication timestamp missing or invalid")
+                  title = "12월 18일 방송 일정!"
+                  original_excerpt = ("오늘 방송은 오후 6시부터 시작합니다~!\n"
+                                      "19일 20일은 휴방이니 오늘 재미있게 놀아봅시다!")
+                  diagnostics = {}
+                  events = analyze_schedule(title, original_excerpt, published,
+                                            group="sakihane", diagnostics=diagnostics)
+                  expected = {("2026-12-18", "scheduled", "18:00"),
+                              ("2026-12-19", "break", ""),
+                              ("2026-12-20", "break", "")}
+                  actual = {(e.get("date"), e.get("status"), e.get("time")) for e in events}
+                  if actual != expected or any(diagnostics.get(k) for k in
+                                                ("conflicting_days", "cross_conflicts", "analysis_exception")):
+                      raise SystemExit("Verified Cafe excerpt did not parse to three expected dates")
+                  record_schedule("sakihane", title, original_excerpt, published,
+                                  notice_url, events=events, diagnostics=diagnostics)
+                  repaired += 1
+              calendar = _read(SCHEDULE_FILE)
+              if (calendar.get(key19) or {}).get("status") != "break" or (
+                      calendar.get(key19) or {}).get("source") != notice_url:
+                  raise SystemExit("Dec 19 break was not saved")
+              print("COMMUNITY_HUYA_20261219_REPAIRED verified=true")
           sync_once(force=True)
           print("COMMUNITY_SCHEDULE_RECONCILED_BEFORE_VERIFY records=%s" % repaired)
           if os.getenv("CHZZK_CLIP_ENABLED") != "0":
@@ -641,6 +685,11 @@ jobs:
                       "기념일", "방송 활동 통계")
           if not all(label in visual for label in required):
               raise SystemExit("Community dashboard sections missing")
+          if (first.get("source") == notice_url and last.get("source") == notice_url
+                  and "🌙 휴방 · 12/19" not in visual):
+              raise SystemExit("Dec 19 Cafe break missing from the actual Discord hub message")
+          if first.get("source") == notice_url and last.get("source") == notice_url:
+              print("COMMUNITY_HUYA_20261219_DISCORD_VERIFIED original_message=true")
           print("COMMUNITY_DASHBOARD_VERIFIED message_id=%s sections=3 clip_enabled=false" % message_id)
           PY
           REMOTE

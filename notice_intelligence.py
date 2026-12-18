@@ -456,6 +456,27 @@ def _record_schedule_state(group, key, kind, status, clock, topic, url, time_not
     return new
 
 
+def _saved_cafe_notice_body(group, article):
+    """Replay the original delivered notice when the public detail API is unavailable.
+
+    Refuse preview-only or truncated records; use the bounded, already-recorded
+    source text and publication timestamp, without inventing schedule details.
+    """
+    from discord_v2 import _parse_korean_datetime
+    source = str(article.get("url") or "")
+    published = _parse_korean_datetime(article.get("date"))
+    if not source.startswith("https://cafe.naver.com/") or published is None:
+        return ""
+    for row in reversed(_read(_analysis_path(SCHEDULE_FILE)).get("notices", [])):
+        if not isinstance(row, dict) or row.get("source") != source or row.get("group") != group or row.get("truncated"):
+            continue
+        recorded = _parse_korean_datetime(row.get("published"))
+        body = str(row.get("body") or "")
+        if recorded and abs((published - recorded).total_seconds()) <= 300 and body.strip():
+            return body
+    return ""
+
+
 def reconcile_recent_cafe_schedules(now=None):
     """Reanalyze complete recent public Cafe notices; never POST replacement alerts.
 
@@ -485,7 +506,16 @@ def reconcile_recent_cafe_schedules(now=None):
                 break
             examined += 1
             try:
-                summary, _ = article_detail(article, require_full=True)
+                try:
+                    summary, _ = article_detail(article, require_full=True)
+                except ValueError:
+                    summary = _saved_cafe_notice_body(board["group"], article)
+                    if not summary:
+                        logging.warning("COMMUNITY_CAFE_SCHEDULE_FULL_TEXT_UNAVAILABLE board=%s article=%s",
+                                        board["menu_id"], article.get("id"))
+                        continue
+                    logging.info("COMMUNITY_CAFE_SCHEDULE_SAVED_TEXT_REPLAY board=%s article=%s",
+                                 board["menu_id"], article.get("id"))
                 title=" ".join(str(article.get("title","")).split())[:300]
                 diag={}
                 events=analyze_schedule(title,summary,article.get("date"),group=board["group"],diagnostics=diag)
