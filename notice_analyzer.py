@@ -354,7 +354,7 @@ def replacement_space_and_return(title, body, posted, resolve_clock):
     for line in lines:
         candidate = re.search(
             r"(?<![가-힣])([월화수목금토일])요일\s*(?:은|는)?\s*"
-            r"((?:오전|오후|아침|저녁|밤)\s*)?(?:1[0-2]|[1-9])시"
+            r"((?:(?:오전|오후|아침|저녁|밤)\s*)?(?:1[0-2]|[1-9])시"
             r"(?:\s*(?:반|[0-5]?\d분))?\s*(?:부터|에))"
             r".{0,35}(?:바요|봐요|보아요|만나요|방송|생방)", line)
         if not candidate or re.search(r"휴방|취소|안\s*해|못\s*해|미정", line):
