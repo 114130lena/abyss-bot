@@ -320,9 +320,9 @@ def replacement_space_and_return(title, body, posted, resolve_clock):
     """
     lines = split_clauses(body)
     changed = next((line for line in lines
-        if re.search(r"스페(?:이스)?(?:로)?\\s*변경(?:되|됐|하|할|됩)", line)
-        and not re.search(r"변경\\s*(?:취소|전)|변경(?:하|되)지\\s*않", line)), None)
-    if changed is None or not re.search(r"방송(?:에서\\s*만나|\\s*(?:대신|말고|하려|할|못|취소))|생방|라이브", body):
+        if re.search(r"스페(?:이스)?(?:로)?\s*변경(?:되|됐|하|할|됩)", line)
+        and not re.search(r"변경\s*(?:취소|전)|변경(?:하|되)지\s*않", line)), None)
+    if changed is None or not re.search(r"방송(?:에서\s*만나|\s*(?:대신|말고|하려|할|못|취소))|생방|라이브", body):
         return None
     weekday = ("월", "화", "수", "목", "금", "토", "일")[posted.weekday()]
     if not (re.search(r"오늘|금일|이따", body)
@@ -333,7 +333,7 @@ def replacement_space_and_return(title, body, posted, resolve_clock):
         return None
     # "11시 스페이스로 변경", posted in the evening, and "이따 스페":
     # today's 11 AM has already passed, while 11 PM is still ahead.
-    bare = re.search(r"(?<!\\d)(1[0-2]|[1-9])시(?:\\s*(?:반|[0-5]?\\d분))?\\s*스페", changed)
+    bare = re.search(r"(?<!\d)(1[0-2]|[1-9])시(?:\s*(?:반|[0-5]?\d분))?\s*스페", changed)
     if (not space_clock and bare and posted.hour >= 12
             and re.search(r"이따.{0,30}스페|스페.{0,30}이따", body)):
         hour = int(bare.group(1))
@@ -353,11 +353,11 @@ def replacement_space_and_return(title, body, posted, resolve_clock):
     ]
     for line in lines:
         candidate = re.search(
-            r"(?<![가-힣])([월화수목금토일])요일\\s*(?:은|는)?\\s*"
-            r"((?:오전|오후|아침|저녁|밤)\\s*)?(?:1[0-2]|[1-9])시"
-            r"(?:\\s*(?:반|[0-5]?\\d분))?\\s*(?:부터|에))"
+            r"(?<![가-힣])([월화수목금토일])요일\s*(?:은|는)?\s*"
+            r"((?:오전|오후|아침|저녁|밤)\s*)?(?:1[0-2]|[1-9])시"
+            r"(?:\s*(?:반|[0-5]?\d분))?\s*(?:부터|에))"
             r".{0,35}(?:바요|봐요|보아요|만나요|방송|생방)", line)
-        if not candidate or re.search(r"휴방|취소|안\\s*해|못\\s*해|미정", line):
+        if not candidate or re.search(r"휴방|취소|안\s*해|못\s*해|미정", line):
             continue
         delta = (("월", "화", "수", "목", "금", "토", "일").index(candidate.group(1))
                  - posted.weekday()) % 7
