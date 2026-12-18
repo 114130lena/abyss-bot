@@ -1,0 +1,61 @@
+name: "검증 · Groq 실제 방송 공지 문맥 분석"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/notice-ai-one-shot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-notice-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      NOTICE_AI_ENABLED: "1"
+      BOT_DATA_DIR: "/tmp/abyss-live-groq-probe"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install minimal client dependencies
+        run: python -m pip install -q -r requirements.txt
+      - name: Query Groq using the exact public Cafe notice without touching Discord
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime
+
+          import notice_ai
+          from notice_intelligence import analyze_schedule
+
+          if not os.environ.get("GROQ_API_KEY"):
+              raise SystemExit("LIVE_NOTICE_GROQ_KEY_MISSING")
+          title = "금요일 . . ! !"
+          body = (
+              "오늘은..!!\n"
+              "11시 스페이스로 변경되었어요!\n"
+              "방송에서 만나자구 했는데.. 미안해요🥲\n"
+              "일 + 요리부 잘 마무리하구서 올께요!\n"
+              "토요일은 7시부터 오래 바요 도리!!\n"
+              "이따 스페에서 같이 이야기해요!!!\n"
+              "저녁도 맛있게 무🍚🥄"
+          )
+          published = "2026-12-18T18:19:00+09:00"
+          rules = analyze_schedule(title, body, published, group="hanayo")
+          print("LIVE_NOTICE_RULE_EVENTS " + json.dumps([
+              {k: row.get(k) for k in ("date", "status", "topic", "time", "time_note")}
+              for row in rules
+          ], ensure_ascii=False))
+          proposed = notice_ai._proposals(title, body, published)
+          print("LIVE_NOTICE_GROQ_PROPOSALS " + json.dumps(proposed, ensure_ascii=False))
+          verified = [notice_ai._verified_event(e, title, body, published) for e in proposed]
+          print("LIVE_NOTICE_VERIFIED_EVENTS " + json.dumps(
+              [e for e in verified if e], ensure_ascii=False))
+          print("LIVE_NOTICE_REJECTED_COUNT " + str(sum(1 for e in verified if e is None)))
+          print("LIVE_NOTICE_GROQ_TEST_COMPLETED=true")
+          PY
