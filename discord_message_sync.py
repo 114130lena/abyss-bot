@@ -191,7 +191,7 @@ def _writable_cafe_components(components,attachments):
             if a.get(key): by_url[a[key]]=a["filename"]
     def media(value):
         url=value.get("url")
-        if url in by_url: url="attachment://"+by_url[url]
+        # Existing CDN references are already resolved by Discord. Do not\n        # convert retained attachments into upload-only filename references.
         if not isinstance(url,str) or not url.startswith(("https://","attachment://")):
             raise ValueError("media URL")
         if url.startswith("attachment://") and url[13:] not in by_url.values():
@@ -260,6 +260,11 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
             parts,j=match
             bi=_cafe_body_index(parts,j)
             if parts[j]["content"]!=desired_parts[di]["content"] or (parts[bi]["content"] if bi is not None else "")!=new_body:
+                return "edit_unverified"
+            expected_ids={str(a["id"]) for a in attachments}
+            actual_ids={str(a.get("id")) for a in ack.get("attachments") or []}
+            if expected_ids != actual_ids:
+                logging.warning("CAFE_NOTICE_ATTACHMENT_MISMATCH message=%s",mid)
                 return "edit_unverified"
             return "updated"
         return "edit_"+str(result.status_code)
