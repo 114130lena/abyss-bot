@@ -757,10 +757,10 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
     parts = [text(
         "-# ABYSS · SERVER BANNER\n## 서버 배너 정보\n-# " + subtitle + "\n"
         "### 현재 적용된 서버 배너\n"
-        f"**변경 방식** · {method}\n"
-        f"**변경 시각** · {changed_at or '기록 없음'}\n"
-        f"**원본 작가** · {displayed_artist if known_source else '확인되지 않음'}\n"
-        "**원본 게시물** · " +
+        f"- **변경 방식** · {method}\n"
+        f"- **변경 시각** · {changed_at or '기록 없음'}\n"
+        f"- **원본 작가** · {displayed_artist if known_source else '확인되지 않음'}\n"
+        "- **원본 게시물** · " +
         (f"[X에서 보기]({source})" if known_source else "확인되지 않음")
     )]
     if banner_hash:
@@ -783,11 +783,18 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
     from fanart_public_stats import snapshot, card_sections
     if fanart_stats is None:
         fanart_stats = snapshot()
-    parts.extend([divider(), text("### ⏰ 배너 업데이트\n" + schedule_label())])
+    parts.extend([divider(), text("### ⏰ 배너 업데이트\n" +
+                                  "\n".join("- " + line.strip()
+                                            for line in schedule_label().splitlines()
+                                            if line.strip()))])
     sections = card_sections(fanart_stats)
     for i, section in enumerate(sections):
         heading, _, detail = section.partition("\n")
-        content = "### " + heading.strip("*") + "\n" + detail.replace("\n\n", "\n").replace("\u3000", " · ")
+        lines = [line.strip().replace("\u3000", " · ") for line in detail.splitlines()
+                 if line.strip()]
+        # Lists prevent Discord from flowing adjacent information rows together.
+        content = "### " + heading.strip("*") + "\n" + "\n".join(
+            line if line.startswith("-# ") else "- " + line for line in lines)
         if i == len(sections) - 1:
             content += "\n-# 새 이미지가 없으면 기존 배너를 유지합니다 · 현황은 수집 시 갱신"
         parts.extend([divider(), text(content)])
