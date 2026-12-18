@@ -230,7 +230,7 @@ class CafeScheduleTimeTests(unittest.TestCase):
     def test_reconcile_cached_complete_cafe_notice_when_detail_api_unavailable(self):
         article = {"id": "123", "title": "12월 18일 방송 일정!",
                    "date": "2026-12-18T15:12:00+09:00", "url": URL}
-        original_body = ("오늘 방송은 오후 6시부터 시작합니다~!\\n"
+        original_body = ("오늘 방송은 오후 6시부터 시작합니다~!\n"
                          "19일 20일은 휴방이니 오늘 재미있게 놀아봅시다!")
         notice._save(notice._analysis_path(self.state), {"notices": [{
             "group": "sakihane", "source": URL, "published": article["date"],
