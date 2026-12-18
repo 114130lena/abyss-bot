@@ -755,7 +755,7 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
     def divider():
         return {"type": 14, "divider": True, "spacing": 1}
     parts = [text(
-        "-# ABYSS · SERVER BANNER\n## 서버 배너 정보\n-# " + subtitle + "\n"
+        "## 서버 배너 정보\n-# ABYSS · SERVER BANNER · " + subtitle + "\n"
         "### 현재 적용된 서버 배너\n"
         f"- **변경 방식** · {method}\n"
         f"- **변경 시각** · {changed_at or '기록 없음'}\n"
