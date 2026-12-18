@@ -124,6 +124,47 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertIn("X 스페이스", card)
         self.assertNotIn("X 스페이스", str(dashboard.render(datetime(2026, 11, 24, 10, tzinfo=KST))))
 
+    def test_hiyori_dec18_broadcast_replaced_by_space_and_saturday_return(self):
+        published = "2026-12-18T18:19:00+09:00"
+        body = ("오늘은..!!\n"
+                "11시 스페이스로 변경되었어요!\n"
+                "방송에서 만나자구 했는데.. 미안해요🥲\n"
+                "일 + 요리부 잘 마무리하구서 올께요!\n"
+                "토요일은 7시부터 오래 바요 도리!!\n"
+                "이따 스페에서 같이 이야기해요!!!")
+        events = notice.analyze_schedule("금요일 . . ! !", body, published, group="hanayo")
+        self.assertEqual([(e["date"], e["status"]) for e in events], [
+            ("2026-12-18", "cancelled"),
+            ("2026-12-18", "space"),
+            ("2026-12-19", "scheduled"),
+        ])
+        self.assertEqual(next(e["time"] for e in events if e["status"] == "space"), "23:00")
+        tomorrow = next(e for e in events if e["date"] == "2026-12-19")
+        self.assertEqual(tomorrow["time"], "")
+        self.assertIn("7시", tomorrow["time_note"])
+        self.assertIn("오전/오후 미확인", tomorrow["time_note"])
+        notice.record_schedule("hanayo", "금요일 . . ! !", body, published, URL,
+                               events=events)
+        state = notice._read(self.state)
+        self.assertEqual(state["hanayo:2026-12-18:unspecified"]["status"], "cancelled")
+        self.assertEqual(state["hanayo:2026-12-18:x_space"]["time"], "23:00")
+        self.assertEqual(state["hanayo:2026-12-19:unspecified"]["status"], "scheduled")
+        card = dashboard.render(datetime(2026, 12, 18, 19, tzinfo=KST))
+        panels = card["components"][0]["components"]
+        hiyori = panels[2]["content"]
+        self.assertEqual(panels[0]["type"], 10)
+        self.assertIn("- **오늘** · 🔄 방송→스페이스 변경 · 12/18", hiyori)
+        self.assertIn("- **오늘** · 🎙️ X 스페이스 · 12/18", hiyori)
+        self.assertIn("- **내일** · 📺 방송 예정 · 12/19", hiyori)
+        self.assertIn("7시 (오전/오후 미확인)", hiyori)
+        self.assertTrue(all(line.startswith("- ") for line in hiyori.splitlines()[1:]))
+
+    def test_space_change_without_explicit_broadcast_replacement_is_not_cancelled(self):
+        events = notice.analyze_schedule("금요일 . . ! !",
+            "오늘은 11시 스페이스로 변경되었어요! 이따 스페에서 이야기해요!",
+            "2026-12-18T18:19:00+09:00", group="hanayo")
+        self.assertFalse(any(e["status"] == "cancelled" for e in events))
+
     def test_space_only_notice_is_not_chzzk_broadcast(self):
         events = notice.analyze_schedule("오늘 공지", "오늘 밤 11시 스페이스 진행합니다", POST)
         self.assertEqual(len(events), 1)

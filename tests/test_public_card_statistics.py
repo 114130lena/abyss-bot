@@ -120,8 +120,8 @@ class PublicCardSyncTests(unittest.TestCase):
         self.assertEqual(edit.call_count, 1)
         self.assertEqual(edit.call_args.args[1], "789")
         contents = "\n".join(p.get("content", "") for box in edit.call_args.args[2]["components"] for p in box["components"])
-        self.assertIn("**🌸 하나요 히요리**\n게시글 2건 · 이미지 3장", contents)
-        self.assertIn("**🐲 사키하네 후야**\n게시글 1건 · 이미지 2장", contents)
+        self.assertIn("**🌸 하나요 히요리**\n- 게시글 2건 · 이미지 3장", contents)
+        self.assertIn("**🐲 사키하네 후야**\n- 게시글 1건 · 이미지 2장", contents)
         new_state = saved.call_args.args[0]
         self.assertEqual(new_state["banner_info_stats_checksum"], stats.checksum(report))
         with patch.dict("os.environ", {"DISCORD_BOT_TOKEN": "token", "DISCORD_GUILD_ID": "123",
