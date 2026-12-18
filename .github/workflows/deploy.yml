@@ -174,6 +174,9 @@ jobs:
           try:
               with urllib.request.urlopen(req, timeout=9) as response:
                   data = json.load(response)
+          except urllib.error.HTTPError as exc:
+              # Status only: never print response bodies, URLs with keys, or tokens.
+              raise SystemExit("GROQ_AUTH_CHECK_FAILED http_status=" + str(exc.code))
           except Exception as exc:
               raise SystemExit("GROQ_AUTH_CHECK_FAILED class=" + type(exc).__name__)
           available = any(isinstance(row, dict) and row.get("id") == "qwen/qwen3.8-27b"
