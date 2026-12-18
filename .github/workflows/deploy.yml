@@ -756,7 +756,7 @@ jobs:
           if not all(label in visual for label in required):
               raise SystemExit("Community dashboard sections missing")
           expected_hiyori = ("🎙️ X 스페이스 · 12/18", "📺 방송 예정 · 12/19",
-                             "7시 (오전/오후 미확인)", "스페이스로 변경")
+                             "7시 (오전/오후 미확인)", "방송→스페이스 변경")
           if not all(marker in visual for marker in expected_hiyori):
               raise SystemExit("Hiyori Space change or Saturday time missing from original Discord hub")
           print("COMMUNITY_HIYORI_DEC18_DISCORD_VERIFIED original_message=true")
