@@ -125,6 +125,25 @@ _RANGE_UNCERTAIN = re.compile(
     r"예정\s*미정|미정|아마|어쩌면|가능하면|상황에\s*따라|같(?:아요|습니다)|"
     r"지난|어제|휴방\s*여부")
 
+_REST_LIST = re.compile(
+    r"(?<![\d가-힣])(?P<days>\d{1,2}일(?:\s*(?:,|、|및|과|와|이랑|하고)\s*\d{1,2}일|\s+\d{1,2}일){1,6})"
+    r"\s*(?:은|는|에|에는)?\s*(?:방송(?:은|을)?\s*)?휴방")
+
+def rest_list(line, posted):
+    match = _REST_LIST.search(line)
+    if not match:
+        return None
+    if _RANGE_UNCERTAIN.search(line):
+        return ()
+    days = []
+    for token in re.findall(r"(\d{1,2})일", match["days"]):
+        day = next((d for d in (posted.date() + timedelta(days=i) for i in range(31))
+                    if d.day == int(token)), None)
+        if day is None or day.month != posted.month or (days and day.isoformat() <= days[-1]):
+            return ()
+        days.append(day.isoformat())
+    return tuple(days)
+
 def rest_range(line, posted):
     """None means no range. Empty days means a recognized but unsafe range.
     Unqualified endpoints share a month; rollover requires an explicit month.
@@ -228,6 +247,14 @@ def analyze_notice(title, body, posted, resolve_date):
             evidence.append(line)
             continue
         # Handle the entire date interval before looking for an isolated day.
+        listed = rest_list(line, posted)
+        if listed is not None:
+            breaks.extend(listed)
+            evidence.append(line)
+            prefix = line[:_REST_LIST.search(line).start()].strip(" ,;")
+            if _LIVE_WORD.search(prefix) and _has_clock(prefix):
+                kept.append(prefix)
+            continue
         interval = rest_range(line, posted)
         if interval is not None:
             breaks.extend(interval)
