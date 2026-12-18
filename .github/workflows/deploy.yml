@@ -167,17 +167,17 @@ jobs:
           # Verify credentials without submitting public notices or printing
           # the token. Stop before editing production if authentication fails.
           python3 - <<'PY'
-          import json, os, urllib.request
-          req = urllib.request.Request(
-              "https://api.groq.com/openai/v1/models",
-              headers={"Authorization": "Bearer " + os.environ["GROQ_KEY"]})
+          import os, requests
           try:
-              with urllib.request.urlopen(req, timeout=9) as response:
-                  data = json.load(response)
-          except urllib.error.HTTPError as exc:
-              # Status only: never print response bodies, URLs with keys, or tokens.
-              raise SystemExit("GROQ_AUTH_CHECK_FAILED http_status=" + str(exc.code))
-          except Exception as exc:
+              response = requests.get(
+                  "https://api.groq.com/openai/v1/models",
+                  headers={"Authorization": "Bearer " + os.environ["GROQ_KEY"],
+                           "User-Agent": "abyss-bot-groq-auth/1.0"},
+                  timeout=9)
+              if response.status_code != 200:
+                  raise SystemExit("GROQ_AUTH_CHECK_FAILED http_status=" + str(response.status_code))
+              data = response.json()
+          except requests.RequestException as exc:
               raise SystemExit("GROQ_AUTH_CHECK_FAILED class=" + type(exc).__name__)
           available = any(isinstance(row, dict) and row.get("id") == "qwen/qwen3.8-27b"
                           for row in data.get("data", []))
