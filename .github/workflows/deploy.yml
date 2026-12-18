@@ -78,6 +78,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_archive*.py' -v
           python -m unittest discover -s tests -p 'test_community_schedule_notice.py' -v
           python -m unittest discover -s tests -p 'test_notice_ai.py' -v
+          python -m unittest discover -s tests -p 'test_configure_groq_env.py' -v
           python -m unittest discover -s tests -p 'test_original_message_edit.py' -v
           python -m unittest -v test_bot.py
 
@@ -151,6 +152,46 @@ jobs:
           ' | ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes \
               "$SSH_USER@$SSH_HOST" \
               'python3 /home/ubuntu/chzzk-bot/.deploy-staging/configure_banner_env.py'
+
+      - name: Configure optional Groq AI from repository Secret
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          GROQ_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GROQ_KEY" ]; then
+            echo "GROQ_SETUP skipped=secret_not_configured"
+            exit 0
+          fi
+          # Verify credentials without submitting public notices or printing
+          # the token. Stop before editing production if authentication fails.
+          python3 - <<'PY'
+          import json, os, urllib.request
+          req = urllib.request.Request(
+              "https://api.groq.com/openai/v1/models",
+              headers={"Authorization": "Bearer " + os.environ["GROQ_KEY"]})
+          try:
+              with urllib.request.urlopen(req, timeout=9) as response:
+                  data = json.load(response)
+          except Exception as exc:
+              raise SystemExit("GROQ_AUTH_CHECK_FAILED class=" + type(exc).__name__)
+          available = any(isinstance(row, dict) and row.get("id") == "qwen/qwen3.8-27b"
+                          for row in data.get("data", []))
+          if not available:
+              raise SystemExit("GROQ_AUTH_CHECK_FAILED model_unavailable")
+          print("GROQ_AUTH_CHECK_OK model=qwen/qwen3.8-27b key_hidden=true")
+          PY
+          scp -i ~/.ssh/oracle_key -o IdentitiesOnly=yes \
+            scripts/configure_groq_env.py \
+            "$SSH_USER@$SSH_HOST:/home/ubuntu/chzzk-bot/.deploy-staging/configure_groq_env.py"
+          python3 -c '
+          import json, os, sys
+          json.dump({"GROQ_API_KEY": os.environ["GROQ_KEY"],
+                     "NOTICE_AI_ENABLED": "1"}, sys.stdout)
+          ' | ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes \
+              "$SSH_USER@$SSH_HOST" \
+              'python3 /home/ubuntu/chzzk-bot/.deploy-staging/configure_groq_env.py'
 
       - name: Validate and deploy, then restart
         env:
