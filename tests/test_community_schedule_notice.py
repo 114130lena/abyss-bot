@@ -153,7 +153,7 @@ class CafeScheduleTimeTests(unittest.TestCase):
         panels = card["components"][0]["components"]
         hiyori = panels[2]["content"]
         self.assertEqual(panels[0]["type"], 10)
-        self.assertIn("- **오늘** · 🚫 취소 · 12/18", hiyori)
+        self.assertIn("- **오늘** · 🔄 방송→스페이스 변경 · 12/18", hiyori)
         self.assertIn("- **오늘** · 🎙️ X 스페이스 · 12/18", hiyori)
         self.assertIn("- **내일** · 📺 방송 예정 · 12/19", hiyori)
         self.assertIn("7시 (오전/오후 미확인)", hiyori)
