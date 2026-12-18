@@ -634,7 +634,7 @@ jobs:
                   if not parsed or parsed.date().isoformat() != "2026-12-18":
                       raise SystemExit("Original Cafe publication timestamp missing or invalid")
                   title = "12월 18일 방송 일정!"
-                  original_excerpt = ("오늘 방송은 오후 6시부터 시작합니다~!\\n"
+                  original_excerpt = ("오늘 방송은 오후 6시부터 시작합니다~!\n"
                                       "19일 20일은 휴방이니 오늘 재미있게 놀아봅시다!")
                   diagnostics = {}
                   events = analyze_schedule(title, original_excerpt, published,
