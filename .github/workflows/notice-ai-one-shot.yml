@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/notice-ai-one-shot.yml"
+      - "notice_ai.py"
   workflow_dispatch:
 
 permissions:
