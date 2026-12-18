@@ -126,11 +126,11 @@ class CafeScheduleTimeTests(unittest.TestCase):
 
     def test_hiyori_dec18_broadcast_replaced_by_space_and_saturday_return(self):
         published = "2026-12-18T18:19:00+09:00"
-        body = ("오늘은..!!\\n"
-                "11시 스페이스로 변경되었어요!\\n"
-                "방송에서 만나자구 했는데.. 미안해요🥲\\n"
-                "일 + 요리부 잘 마무리하구서 올께요!\\n"
-                "토요일은 7시부터 오래 바요 도리!!\\n"
+        body = ("오늘은..!!\n"
+                "11시 스페이스로 변경되었어요!\n"
+                "방송에서 만나자구 했는데.. 미안해요🥲\n"
+                "일 + 요리부 잘 마무리하구서 올께요!\n"
+                "토요일은 7시부터 오래 바요 도리!!\n"
                 "이따 스페에서 같이 이야기해요!!!")
         events = notice.analyze_schedule("금요일 . . ! !", body, published, group="hanayo")
         self.assertEqual([(e["date"], e["status"]) for e in events], [
