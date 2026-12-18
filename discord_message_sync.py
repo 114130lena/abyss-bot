@@ -213,6 +213,40 @@ def _writable_cafe_components(components,attachments):
         return out
     return [clean(c) for c in components]
 
+def _cafe_media_identity(components, attachments):
+    """Compare retained media by identity, not short-lived CDN signatures."""
+    by_name = {}
+    for attachment in attachments:
+        by_name.setdefault(attachment["filename"], []).append(attachment)
+    def key(url):
+        if url.startswith("attachment://"):
+            matches = by_name.get(url[13:], [])
+            if len(matches) != 1:
+                raise ValueError("ambiguous attachment")
+            url = matches[0]["url"]
+        parsed = urlsplit(url)
+        if (parsed.scheme == "https" and parsed.hostname in
+                ("cdn.discordapp.com", "media.discordapp.net")
+                and parsed.path.startswith("/attachments/")):
+            return ("discord_attachment", parsed.path)
+        return ("external", url)
+    def walk(parts):
+        result = []
+        for part in parts:
+            kind = part["type"]
+            if kind == 11:
+                result.append(("thumbnail", key(part["media"]["url"])))
+            elif kind == 12:
+                result.extend(("gallery", key(item["media"]["url"]))
+                              for item in part["items"])
+            elif kind in (17, 9, 1):
+                result.extend(walk(part["components"]))
+                if kind == 9:
+                    result.extend(walk([part["accessory"]]))
+        return result
+    return walk(_writable_cafe_components(components, attachments))
+
+
 def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,patch=requests.patch):
     """Read and edit only the exact known original message, preserving media.
     No POST, new mentions, attachment downloads or new fanart selection.
@@ -251,6 +285,7 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
                  "attachments":[{"id":str(a["id"]),"filename":a["filename"],
                                   **({"description":a["description"]} if a.get("description") else {})} for a in attachments],
                  "allowed_mentions":{"parse":[],"roles":[],"users":[],"replied_user":False}}
+        expected_media = _cafe_media_identity(payload["components"], attachments)
         edit_url=url+("&" if "?" in url else "?")+"with_components=true"
         result=patch(edit_url,json=payload,timeout=12)
         if result.status_code==200:
@@ -265,6 +300,10 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
             actual_ids={str(a.get("id")) for a in ack.get("attachments") or []}
             if expected_ids != actual_ids:
                 logging.warning("CAFE_NOTICE_ATTACHMENT_MISMATCH message=%s",mid)
+                return "edit_unverified"
+            if expected_media != _cafe_media_identity(ack.get("components") or [],
+                                                     ack.get("attachments") or []):
+                logging.warning("CAFE_NOTICE_MEDIA_MISMATCH message=%s",mid)
                 return "edit_unverified"
             return "updated"
         return "edit_"+str(result.status_code)

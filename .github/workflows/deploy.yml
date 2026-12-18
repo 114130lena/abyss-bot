@@ -85,6 +85,9 @@ jobs:
           python -m unittest -v test_bot.py
 
           python -m unittest discover -s tests -p 'test_banner_bookmarks.py' -v
+          # Include every offline regression module, including newly added tests.
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          python -m unittest -v log_power.test_store log_power.test_router
 
       - name: Set up SSH
         env:
@@ -199,6 +202,7 @@ jobs:
               'python3 /home/ubuntu/chzzk-bot/.deploy-staging/configure_groq_env.py'
 
       - name: Validate and deploy, then restart
+        id: activate
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
@@ -233,6 +237,7 @@ jobs:
           echo "::endgroup::"
           echo "::group::Backup and activate bot version"
           backup_dir=$(mktemp -d /tmp/chzzk-bot-backup.XXXXXX)
+          if [ -f .deployed_revision ]; then cp .deployed_revision "$backup_dir/"; fi
           cp main.py cafe_notifier.py twitter_notifier.py requirements.txt "$backup_dir/"
           if [ -f twitter_huya_notifier.py ]; then cp twitter_huya_notifier.py "$backup_dir/"; fi
           if [ -f chzzk_replay_notifier.py ]; then cp chzzk_replay_notifier.py "$backup_dir/"; fi
@@ -290,6 +295,7 @@ jobs:
           sudo systemctl is-active --quiet chzzk-bot
           # Record the actual source revision independently of the server's git log:
           # deployment copies files over SSH and does not advance its local git HEAD.
+          printf '%s\n' "$backup_dir" > ".deploy-staging/rollback-$DEPLOY_SHA"
           printf '%s\n' "$DEPLOY_SHA" > .deploy-staging/deployed_revision
           mv .deploy-staging/deployed_revision .deployed_revision
           echo "DEPLOYED_REVISION=$DEPLOY_SHA"
@@ -872,6 +878,36 @@ jobs:
           else
             .venv/bin/python test_alert.py --group hanayo --platform youtube --premium --send
           fi
+          REMOTE
+
+      - name: Roll back runtime code if post-deployment verification fails
+        if: ${{ failure() && steps.activate.outcome == 'success' }}
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" "DEPLOY_SHA='$GITHUB_SHA' bash -se" <<'REMOTE'
+          set -euo pipefail
+          cd /home/ubuntu/chzzk-bot
+          test "$(cat .deployed_revision)" = "$DEPLOY_SHA"
+          backup_dir=$(cat ".deploy-staging/rollback-$DEPLOY_SHA")
+          case "$backup_dir" in /tmp/chzzk-bot-backup.*) ;; *) exit 1 ;; esac
+          test -d "$backup_dir"
+          test -f "$backup_dir/main.py"
+          test -f "$backup_dir/requirements.txt"
+          for module in main.py chzzk_replay_notifier.py cafe_notifier.py twitter_notifier.py twitter_huya_notifier.py youtube_notifier.py youtube_websub.py health_monitor.py delivery_review.py delivery_latency.py banner_manager.py creator_profiles.py creator_groups.py discord_v2.py notice_intelligence.py notice_analyzer.py notice_normalizer.py notice_ai.py notice_context.py notice_validator.py notice_time_roles.py recovery_manager.py archive_store.py resource_guard.py archive_gallery.py resilience.py test_alert.py test_image_card.py requirements.txt youtube_channels.txt x_post_media.py x_repost_notifier.py x_repost_delivery_ledger.py x_post_classification.py discord_event_dedup.py x_spaces_notifier.py x_feed_health.py x_fx_feed.py fanart_discovery.py fanart_url_media.py random_media.py guild_server_banner.py schedule_display.py fanart_public_stats.py guild_banner_timer_runner.py guild_banner_healthcheck.py clip_healthcheck.py fanart_fx_rss.py fanart_fx_search.py fanart_global_sources.py fanart_free_search.py fanart_artist_watch.py fanart_weekly_cleanup.py fanart_review.py fanart_library.py fanart_candidate_cache.py fanart_refresh.py fanart_usage.py fanart_relevance.py fanart_vision.py fanart_reference_dataset.py chzzk_clip_digest.py discord_message_sync.py community_dashboard.py banner_bookmarks.py banner_bookmark_interactions.py; do
+            if [ -f "$backup_dir/$module" ]; then cp "$backup_dir/$module" .; else rm -f "$module"; fi
+          done
+          if [ -f "$backup_dir/.deployed_revision" ]; then
+            cp "$backup_dir/.deployed_revision" .deployed_revision
+          else
+            rm -f .deployed_revision
+          fi
+          sudo systemctl restart chzzk-bot
+          sleep 3
+          sudo systemctl is-active --quiet chzzk-bot
+          echo "POST_DEPLOY_RUNTIME_ROLLBACK_VERIFIED"
           REMOTE
 
       - name: Report production deployment and banner verification status

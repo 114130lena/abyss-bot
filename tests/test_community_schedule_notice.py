@@ -603,7 +603,51 @@ class CafeScheduleTimeTests(unittest.TestCase):
         original=[{"type":12,"items":[{"media":{"url":media,"width":200,"proxy_url":media},"description":"팬아트"}]}]
         attachments=[{"id":"2","filename":"pic.png","url":media}]
         result=_writable_cafe_components(original,attachments)
-        self.assertEqual(result,[{"type":12,"items":[{"media":{"url":"attachment://pic.png"},"description":"팬아트"}]}])
+        # A retained CDN attachment is not a new multipart upload.
+        self.assertEqual(result,[{"type":12,"items":[{"media":{"url":media},"description":"팬아트"}]}])
+
+    def test_cafe_correction_retains_profile_and_fanart_through_patch(self):
+        from copy import deepcopy
+        from unittest.mock import Mock
+        from discord_message_sync import cafe_existing_message
+        receipt={"id":"12345","channel_id":"678","webhook_id":"999"}
+        hook="https://discord.com/api/webhooks/999/token"
+        urls=["https://cdn.discordapp.com/attachments/678/111/profile.png?ex=old",
+              "https://cdn.discordapp.com/attachments/678/222/art.png?ex=old"]
+        attachments=[{"id":str(i),"filename":name,"url":url}
+                     for i,name,url in zip((111,222),("profile.png","art.png"),urls)]
+        parts=[{"type":9,"components":[{"type":10,"content":"하나요 히요리"}],
+                "accessory":{"type":11,"media":{"url":urls[0]}}},
+               {"type":10,"content":"**🟢 NAVER CAFE**"},
+               {"type":10,"content":"## [공지]("+URL+")"},
+               {"type":10,"content":"기존 일정"},
+               {"type":12,"items":[{"media":{"url":urls[1]},"description":"팬아트"}]}]
+        original={**receipt,"flags":32768,"attachments":attachments,
+                  "components":[{"type":17,"components":parts}]}
+        target=deepcopy(original)
+        target["components"][0]["components"][3]["content"]="변경 일정"
+        get=Mock(side_effect=lambda *a,**kw: Mock(status_code=200,json=lambda:deepcopy(original)))
+        def accepted(url,**kwargs):
+            payload=kwargs["json"]
+            self.assertEqual(payload["attachments"],[{"id":"111","filename":"profile.png"},
+                                                    {"id":"222","filename":"art.png"}])
+            self.assertEqual(payload["components"][0]["components"][0]["accessory"]["media"]["url"],urls[0])
+            self.assertEqual(payload["components"][0]["components"][-1]["items"][0]["media"]["url"],urls[1])
+            ack={**receipt,"attachments":deepcopy(attachments),"components":deepcopy(payload["components"])}
+            # Discord may refresh signed URLs or use its media proxy.
+            for item in ack["attachments"]:
+                item["url"]=item["url"].replace("ex=old","ex=new")
+            ack["components"][0]["components"][0]["accessory"]["media"]["url"]=urls[0].replace("cdn.discordapp.com","media.discordapp.net").replace("ex=old","ex=new")
+            ack["components"][0]["components"][-1]["items"][0]["media"]["url"]=urls[1].replace("ex=old","ex=new")
+            return ack
+        def patch_ok(url,**kwargs):
+            return Mock(status_code=200,json=lambda:accepted(url,**kwargs))
+        self.assertEqual(cafe_existing_message(receipt,hook,URL,target,get=get,patch=Mock(side_effect=patch_ok)),"updated")
+        def patch_bad(url,**kwargs):
+            ack=accepted(url,**kwargs)
+            ack["components"][0]["components"][-1]["items"][0]["media"]["url"]="https://example.org/wrong.png"
+            return Mock(status_code=200,json=lambda:ack)
+        self.assertEqual(cafe_existing_message(receipt,hook,URL,target,get=get,patch=Mock(side_effect=patch_bad)),"edit_unverified")
 
     def test_cafe_correction_bounded_legacy_lookup_unique_source(self):
         from unittest.mock import Mock

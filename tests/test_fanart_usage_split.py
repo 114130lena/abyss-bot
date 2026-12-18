@@ -32,7 +32,7 @@ class FanartSeparationTests(unittest.TestCase):
             if path.name == "guild_banner_rotation_state.json":
                 return state
             return {}
-        with patch.object(fanart_usage, "read", side_effect=usage_read), \\
+        with patch.object(fanart_usage, "read", side_effect=usage_read), \
              patch.object(fanart_url_media, "read", return_value=queue):
             result = fanart_url_media.candidates("hanayo")
         self.assertEqual([p["post_url"] for p in result],
@@ -52,7 +52,7 @@ class FanartSeparationTests(unittest.TestCase):
         entries = {"pending": review_entry(1, approved=False),
                    "blocked": dict(review_entry(2), review_status="blocked"),
                    "approved": review_entry(3)}
-        with patch.object(fanart_usage, "read", return_value={}), \\
+        with patch.object(fanart_usage, "read", return_value={}), \
              patch.object(fanart_url_media, "read", return_value=entries):
             result = fanart_url_media.candidates("hanayo")
         self.assertEqual(len(result), 2)
@@ -64,7 +64,7 @@ class FanartSeparationTests(unittest.TestCase):
             title="Test", url="https://chzzk.naver.com/live/123",
             avatar="https://example.org/avatar.jpg", ping=False)
         queue = {"approved": review_entry(555)}
-        with patch.object(fanart_usage, "read", return_value={}), \\
+        with patch.object(fanart_usage, "read", return_value={}), \
              patch.object(fanart_url_media, "read", side_effect=lambda path: queue if path == fanart_url_media.QUEUE else {}):
             changed, choice = fanart_url_media.apply(original)
         self.assertIsNotNone(choice)
