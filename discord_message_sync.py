@@ -247,9 +247,131 @@ def _cafe_media_identity(components, attachments):
     return walk(_writable_cafe_components(components, attachments))
 
 
+def _cafe_media_slots(components):
+    """Media objects in visual order, including component-only uploads."""
+    result = []
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("media"), dict):
+                result.append(node["media"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(components)
+    return result
+
+
+def _discord_attachment_url(url):
+    p = urlsplit(str(url or ""))
+    return (p.scheme == "https" and p.hostname in ("cdn.discordapp.com", "media.discordapp.net")
+            and p.path.startswith("/attachments/"))
+
+
+def _read_cafe_image(url, get):
+    """Fetch only Discord-owned attachment URLs; fail before any PATCH on loss."""
+    import io
+    from PIL import Image
+    if not _discord_attachment_url(url):
+        raise ValueError("unsupported attachment origin")
+    with get(url, stream=True, timeout=12, allow_redirects=False) as response:
+        if response.status_code != 200:
+            raise ValueError("attachment download")
+        data = bytearray()
+        for chunk in response.iter_content(65536):
+            data.extend(chunk)
+            if len(data) > 8_000_000:
+                raise ValueError("attachment size")
+    raw = bytes(data)
+    with Image.open(io.BytesIO(raw)) as image:
+        fmt = image.format
+        image.verify()
+    extensions = {"PNG":("png","image/png"), "JPEG":("jpg","image/jpeg"),
+                  "WEBP":("webp","image/webp"), "GIF":("gif","image/gif")}
+    if fmt not in extensions:
+        raise ValueError("unsupported attachment type")
+    return raw, extensions[fmt]
+
+
+def _prepare_cafe_uploads(original_components, writable, attachments, get):
+    """Discord V2 consumes component uploads, so attachments can be empty.
+    Recover the bytes BEFORE editing instead of treating a CDN URL as durable.
+    """
+    raw_slots = _cafe_media_slots(original_components)
+    slots = _cafe_media_slots(writable)
+    if len(raw_slots) != len(slots):
+        raise ValueError("media layout")
+    files = {}
+    replaced = set()
+    total = 0
+    for source, dest in zip(raw_slots, slots):
+        url = source.get("url", "")
+        candidates = [url, source.get("proxy_url", "")]
+        if url.startswith("attachment://"):
+            matches = [a for a in attachments if a.get("filename") == url[13:]]
+            if len(matches) != 1:
+                raise ValueError("ambiguous attachment")
+            candidates = [matches[0].get("url"), matches[0].get("proxy_url")]
+        if not any(_discord_attachment_url(u) for u in candidates):
+            continue  # external images remain unchanged
+        data = None
+        for candidate in dict.fromkeys(candidates):
+            if not _discord_attachment_url(candidate):
+                continue
+            try:
+                data, (ext, mime) = _read_cafe_image(candidate, get)
+                break
+            except (requests.RequestException, OSError, ValueError):
+                continue
+        if data is None:
+            raise ValueError("original media unavailable")
+        total += len(data)
+        if total > 20_000_000:
+            raise ValueError("attachment total size")
+        for a in attachments:
+            if a.get("filename") == url.removeprefix("attachment://") and url.startswith("attachment://"):
+                replaced.add(str(a["id"]))
+            elif any(_discord_attachment_url(v) and urlsplit(v).path == urlsplit(a.get("url","")).path
+                     for v in candidates):
+                replaced.add(str(a["id"]))
+        index = len(files)
+        filename = "abyss_cafe_media_" + str(index) + "." + ext
+        files["files[%d]" % index] = (filename, data, mime)
+        dest["url"] = "attachment://" + filename
+    return files, replaced
+
+
+def _verify_cafe_uploaded_media(expected, actual, get):
+    """Prove each upload displays and is readable, not merely a matching URL."""
+    from pathlib import PurePosixPath
+    left = _cafe_media_slots(expected)
+    right = _cafe_media_slots(actual)
+    if len(left) != len(right):
+        return False
+    for old, new in zip(left, right):
+        url = old["url"]
+        observed = new.get("url", "")
+        if url.startswith("attachment://"):
+            name = url[13:]
+            if not (_discord_attachment_url(observed)
+                    and PurePosixPath(urlsplit(observed).path).name == name):
+                return False
+            if not (new.get("width") and new.get("height")):
+                return False
+            # The new upload must actually be retrievable and decode as an image.
+            try:
+                _read_cafe_image(observed, get)
+            except (requests.RequestException, OSError, ValueError):
+                return False
+        elif observed != url:
+            return False
+    return True
+
+
 def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,patch=requests.patch):
     """Read and edit only the exact known original message, preserving media.
-    No POST, new mentions, attachment downloads or new fanart selection.
+    No POST, new mentions or new fanart selection; preserve component images via fresh uploads.
     """
     identity=cafe_webhook_identity(configured)
     if not identity or not isinstance(receipt,dict): return "identity_unverified"
@@ -272,7 +394,11 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
         ob=_cafe_body_index(old_parts,oi); db=_cafe_body_index(desired_parts,di)
         old_body=old_parts[ob]["content"] if ob is not None else ""
         new_body=desired_parts[db]["content"] if db is not None else ""
-        if old_parts[oi]["content"]==desired_parts[di]["content"] and old_body==new_body:
+        same_text = old_parts[oi]["content"]==desired_parts[di]["content"] and old_body==new_body
+        incomplete_media = any(_discord_attachment_url(v.get("url"))
+                               and not (v.get("width") and v.get("height"))
+                               for v in _cafe_media_slots(original.get("components", [])))
+        if same_text and not incomplete_media:
             return "unchanged"
         old_parts[oi]["content"]=desired_parts[di]["content"]
         if ob is not None and db is not None: old_parts[ob]["content"]=new_body
@@ -281,13 +407,26 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
             if len(old_parts)>=10: return "layout_unverified"
             old_parts.insert(oi+1,{"type":10,"content":new_body})
         attachments=original.get("attachments") or []
-        payload={"flags":32768,"components":_writable_cafe_components(original["components"],attachments),
-                 "attachments":[{"id":str(a["id"]),"filename":a["filename"],
-                                  **({"description":a["description"]} if a.get("description") else {})} for a in attachments],
+        writable=_writable_cafe_components(original["components"],attachments)
+        try:
+            files,replaced=_prepare_cafe_uploads(original["components"],writable,attachments,get)
+        except (ValueError,OSError,requests.RequestException):
+            logging.warning("CAFE_NOTICE_MEDIA_PRECHECK_FAILED message=%s; no edit",mid)
+            return "media_unavailable"
+        retained=[{"id":str(a["id"]),"filename":a["filename"],
+                   **({"description":a["description"]} if a.get("description") else {})}
+                  for a in attachments if str(a["id"]) not in replaced]
+        payload={"flags":32768,"components":writable,
                  "allowed_mentions":{"parse":[],"roles":[],"users":[],"replied_user":False}}
-        expected_media = _cafe_media_identity(payload["components"], attachments)
+        if retained:
+            payload["attachments"]=retained+[
+                {"id":i,"filename":data[0]} for i,data in enumerate(files.values())]
         edit_url=url+("&" if "?" in url else "?")+"with_components=true"
-        result=patch(edit_url,json=payload,timeout=12)
+        if files:
+            import json
+            result=patch(edit_url,data={"payload_json":json.dumps(payload,ensure_ascii=False)},files=files,timeout=30)
+        else:
+            result=patch(edit_url,json=payload,timeout=12)
         if result.status_code==200:
             ack=result.json()
             match=_cafe_parts(ack.get("components"),source)
@@ -296,13 +435,11 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
             bi=_cafe_body_index(parts,j)
             if parts[j]["content"]!=desired_parts[di]["content"] or (parts[bi]["content"] if bi is not None else "")!=new_body:
                 return "edit_unverified"
-            expected_ids={str(a["id"]) for a in attachments}
             actual_ids={str(a.get("id")) for a in ack.get("attachments") or []}
-            if expected_ids != actual_ids:
+            if not {a["id"] for a in retained}.issubset(actual_ids):
                 logging.warning("CAFE_NOTICE_ATTACHMENT_MISMATCH message=%s",mid)
                 return "edit_unverified"
-            if expected_media != _cafe_media_identity(ack.get("components") or [],
-                                                     ack.get("attachments") or []):
+            if not _verify_cafe_uploaded_media(payload["components"],ack.get("components") or [],get):
                 logging.warning("CAFE_NOTICE_MEDIA_MISMATCH message=%s",mid)
                 return "edit_unverified"
             return "updated"
@@ -338,3 +475,4 @@ def cafe_history_receipt(configured,source,bot_token,cache,*,get=requests.get):
         return {k:str(m[k]) for k in ("id","channel_id","webhook_id")}
     except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError):
         return None
+
