@@ -134,7 +134,10 @@ def collect():
         live = content(f"{API}/v3.3/channels/{cid}/live-detail")
         state = live.get("status")
         if state not in ("OPEN", "CLOSED"):
-            state = "CLOSED" if channel.get("openLive") is False else "UNKNOWN"
+            state = "CLOSED" if channel.get("openLive") is False else "OPEN" if channel.get("openLive") is True else "UNKNOWN"
+        elif state == "CLOSED" and channel.get("openLive") is True:
+            # Two contradictory current responses are not evidence of offline.
+            state = "UNKNOWN"
         live_channel=live.get("channel")
         image=profile_url(channel.get("channelImageUrl"))
         if not image and isinstance(live_channel,dict):
