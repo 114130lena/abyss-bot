@@ -159,6 +159,50 @@ class NoticeAIValidationTests(unittest.TestCase):
                 self.assertEqual(notice._read(path), entry)
                 sync.assert_not_called()
 
+    def test_verified_learning_retrieves_similar_example_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice_schedule_state.json"
+            body = "19일 휴방입니다."
+            with patch.object(notice, "SCHEDULE_FILE", path), \
+                 patch.object(notice_ai, "_proposals", return_value=[self.row(body)]), \
+                 patch("community_dashboard.sync_once", return_value={"status": "updated"}):
+                notice_ai._apply("sakihane", TITLE, body, POST, URL, [], {})
+                examples = notice_ai._learning_examples("방송 일정", "20일 휴방입니다")
+                self.assertEqual(len(examples), 1)
+                self.assertEqual(examples[0]["status"], "break")
+                self.assertEqual(examples[0]["day_offset"], 1)
+                self.assertEqual(notice_ai._learning_examples("점심", "맛있는 파스타 먹었어요"), [])
+                # Repeated processing must not produce duplicate learning rows.
+                notice_ai._apply("sakihane", TITLE, body, POST, URL, [], {})
+                self.assertEqual(len(notice._read(path.with_name("notice_ai_learning.json"))["examples"]), 1)
+
+    def test_learning_rejects_unverified_model_proposal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice_schedule_state.json"
+            body = "19일 휴방입니다."
+            with patch.object(notice, "SCHEDULE_FILE", path), \
+                 patch.object(notice_ai, "_proposals", return_value=[self.row("20일 휴방입니다.")]), \
+                 patch("community_dashboard.sync_once") as sync:
+                notice_ai._apply("sakihane", TITLE, body, POST, URL, [], {})
+                self.assertFalse(path.with_name("notice_ai_learning.json").exists())
+                sync.assert_not_called()
+
+    def test_learned_examples_do_not_replace_current_evidence(self):
+        body = "19일 휴방입니다."
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(notice, "SCHEDULE_FILE", Path(tmp) / "notice_schedule_state.json"):
+                event = notice_ai._verified_event(self.row(body), TITLE, body, POST)
+                notice_ai._remember_verified(TITLE, body, POST, event)
+                self.assertTrue(notice_ai._learning_examples(TITLE, body))
+                self.assertIsNone(notice_ai._verified_event(self.row(body), TITLE, "20일 휴방입니다.", POST))
+                reply = MagicMock()
+                reply.json.return_value = {"choices": [{"message": {"content": '{"events":[]}'}}]}
+                with patch.object(notice_ai.requests, "post", return_value=reply) as post:
+                    notice_ai._proposals(TITLE, "20일 휴방입니다.", POST)
+                    context = json.loads(post.call_args.kwargs["json"]["messages"][1]["content"])
+                    self.assertEqual(context["body"], "20일 휴방입니다.")
+                    self.assertEqual(context["verified_examples"][0]["evidence"], body)
+
     def test_bounded_queue_deduplicates_and_never_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(notice_ai, "USAGE_FILE", Path(tmp) / "usage.json"), \
@@ -175,3 +219,4 @@ class NoticeAIValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
