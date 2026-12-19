@@ -11,53 +11,67 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: 문제 메시지 및 주변 메시지 조회
+      - name: Set up SSH
         env:
-          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
         run: |
-          python - <<'PY'
-          import os,json,urllib.request,urllib.error,urllib.parse
-          token=os.environ['BOT_TOKEN']
-          assert token, 'Missing bot secret'
-          base='https://discord.com/api/v10/channels/1563496568462770208/messages'
-          def get(path):
-              req=urllib.request.Request(base+path,headers={'Authorization':'Bot '+token,'User-Agent':'DiscordBot (https://github.com/114130lena/abyss-bot, 1.0)'})
-              with urllib.request.urlopen(req,timeout=20) as r:
-                  return json.load(r)
-          def probe(url):
-              p=urllib.parse.urlsplit(url)
-              if p.scheme!='https' or p.hostname not in ('cdn.discordapp.com','media.discordapp.net'):
-                  return 'not_probed'
-              try:
-                  req=urllib.request.Request(url,headers={'Range':'bytes=0-31','User-Agent':'Mozilla/5.0'})
-                  with urllib.request.urlopen(req,timeout=10) as r:
-                      return str(r.status)+' '+str(r.headers.get('Content-Type'))
-              except urllib.error.HTTPError as e:
-                  return str(e.code)
-              except Exception as e:
-                  return type(e).__name__
-          def describe(url):
-              p=urllib.parse.urlsplit(url)
-              return {'host':p.hostname,'path':p.path if p.hostname in ('cdn.discordapp.com','media.discordapp.net') else '', 'scheme':p.scheme,'probe':probe(url)}
-          def inspect(m):
-              print('MESSAGE',m['id'],'edited',m.get('edited_timestamp'))
-              for a in m.get('attachments',[]):
-                  print('ATTACHMENT',a.get('id'),a.get('filename'),a.get('size'),describe(a.get('url','')))
-              def walk(x):
-                  if isinstance(x,dict):
-                      for k,v in x.items():
-                          if k in ('media','thumbnail','image') and isinstance(v,dict):
-                              print('MEDIA',k,describe(v.get('url','')), 'proxy',describe(v.get('proxy_url','')), 'dimensions',v.get('width'),v.get('height'))
-                          walk(v)
-                  elif isinstance(x,list):
-                      for v in x: walk(v)
-              walk(m.get('components',[]))
-              walk(m.get('embeds',[]))
-          seen=set()
+          set -eu
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/oracle_key
+          chmod 600 ~/.ssh/oracle_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+      - name: 실제 카페 알림의 첨부 및 허브 확인
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -eu
+          ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          .venv/bin/python - <<'PY'
+          import os,json,requests
+          from urllib.parse import urlsplit
+          from dotenv import load_dotenv
+          load_dotenv()
+          from cafe_notifier import WEBHOOK_URL
+          from discord_event_dedup import get_receipt
+          from discord_message_sync import cafe_webhook_identity,cafe_history_receipt
+          from notice_intelligence import _read,SCHEDULE_FILE
           source='https://cafe.naver.com/f-e/cafes/29424353/articles/1170213?menuid=431'
-          for m in get('?limit=100'):
-              if source in json.dumps(m.get('components',[]),ensure_ascii=False):
-                  seen.add(m['id']); inspect(m)
-          if len(seen)!=1:
-              raise SystemExit('Expected exactly one latest Cafe message, found '+str(len(seen)))
+          receipt=get_receipt('cafe:431:1170213') or cafe_history_receipt(WEBHOOK_URL,source,os.getenv('DISCORD_BOT_TOKEN'),{})
+          if not receipt: raise SystemExit('Exact original receipt not found')
+          wid,base,thread=cafe_webhook_identity(WEBHOOK_URL)
+          if receipt.get('webhook_id')!=wid: raise SystemExit('Identity mismatch')
+          endpoint=base+'/messages/'+receipt['id']+('?thread_id='+thread if thread else '')
+          r=requests.get(endpoint,timeout=10)
+          if r.status_code!=200: raise SystemExit('Original message HTTP '+str(r.status_code))
+          m=r.json()
+          print('MESSAGE',m['id'],'channel',m['channel_id'],'edited',m.get('edited_timestamp'))
+          def desc(u):
+              p=urlsplit(u or '')
+              result={'host':p.hostname,'path':p.path if p.hostname in ('cdn.discordapp.com','media.discordapp.net') else '', 'scheme':p.scheme}
+              if p.scheme=='https' and p.hostname in ('cdn.discordapp.com','media.discordapp.net'):
+                  try:
+                      with requests.get(u,headers={'Range':'bytes=0-31'},stream=True,timeout=8) as rd:
+                          result['http']=rd.status_code
+                          result['type']=rd.headers.get('Content-Type')
+                  except requests.RequestException: result['http']='error'
+              return result
+          for a in m.get('attachments',[]):
+              print('ATTACHMENT',a.get('id'),a.get('filename'),a.get('size'),desc(a.get('url')))
+          def walk(node):
+              if isinstance(node,dict):
+                  if isinstance(node.get('media'),dict):
+                      v=node['media']
+                      print('MEDIA',desc(v.get('url')),'proxy',desc(v.get('proxy_url')),'size',v.get('width'),v.get('height'))
+                  if node.get('type')==10 and '20:00' in node.get('content',''): print('NOTICE_20_00_VISIBLE')
+                  for v in node.values(): walk(v)
+              elif isinstance(node,list):
+                  for v in node: walk(v)
+          walk(m.get('components',[]))
+          entry=_read(SCHEDULE_FILE).get('hanayo:2026-12-19:unspecified',{})
+          print('HUB_STATE',entry.get('time'),entry.get('status'))
           PY
+          REMOTE
