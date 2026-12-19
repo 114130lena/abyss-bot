@@ -147,7 +147,7 @@ def collect():
                  "started": clean(live.get("openDate"), 40) if state == "OPEN" else "",
                  "live_id": str(live.get("liveId") or "")[:40] if state == "OPEN" else "",
                  "rank": None, "youtube": None}
-        value["youtube"] = youtube_subscribers(key, yt)
+        # Subscriber statistics are collected separately once daily.
         result["creators"][key] = value
     ranks = rank_list(content(f"{API}/v1/lives?size=20"))
     result["ranking_size"] = ranks.get("size")
