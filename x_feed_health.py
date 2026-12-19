@@ -67,7 +67,7 @@ def note_failure(url, exc):
         # Shared provider status applies to both creator endpoints.
         # Nitter hosts stay independent from each other and from FxTwitter.
         _host_until[host] = max(_host_until.get(host, 0), until)
-    logging.warning("X_SOURCE_BACKOFF host=%s status=%s cooldown_s=%d", host, code, seconds)
+    logging.info("X_SOURCE_BACKOFF host=%s status=%s cooldown_s=%d", host, code, seconds)
 
 
 def timed_fetch(fetch, url):
@@ -82,3 +82,4 @@ def timed_fetch(fetch, url):
         _until.pop(url, None)
     logging.info("X_RSS_FETCH host=%s seconds=%.2f", _host(url), time.monotonic() - start)
     return result
+

@@ -59,18 +59,32 @@ def _fetch_posts(feed):
     return posts
 
 
+_BACKUP_SWEEP_SECONDS = 900
+_last_backup_sweep = float("-inf")
+
+
 def _fetch_merged_posts(on_batch=None):
     posts = {}
     successes = 0
     # Preserve the existing X notifier and repost-only thread; Bluebird is data only.
-    from x_fx_feed import fetch_bluebird_events
+    global _last_backup_sweep
+    from x_fx_feed import fetch_bluebird_events, bluebird_primary_health
     bluebird = fetch_bluebird_events(USERNAME)
+    health = bluebird_primary_health(USERNAME)
+    primary_ok = bluebird is not None and health is True
     if bluebird is not None:
-        successes = 1
+        # An explicit failed account with buffered events is not a healthy poll.
+        successes = int(health is not False)
         for item in bluebird:
             posts[item["id"]] = item
         if on_batch is not None and bluebird:
             on_batch(bluebird)
+    now = time.monotonic()
+    if primary_ok and now - _last_backup_sweep < _BACKUP_SWEEP_SECONDS:
+        return sorted(posts.values(), key=lambda p: int(p["id"]))
+    # Healthy primary: infrequent independent backfill. Otherwise immediately
+    # try every available backup, still respecting each provider's breaker.
+    _last_backup_sweep = now
     with ThreadPoolExecutor(max_workers=min(len(FEEDS) + 1, 5)) as pool:
         jobs = {pool.submit(feed_health.timed_fetch, _fetch_posts, url): url for url in FEEDS if feed_health.active(url)}
         from x_fx_feed import fetch_creator_originals
@@ -87,7 +101,7 @@ def _fetch_merged_posts(on_batch=None):
             try:
                 items = job.result()
             except (requests.RequestException, ValueError, ET.ParseError, OSError) as exc:
-                logging.warning("후야 X RSS 소스 실패 %s: %s", jobs[job], exc)
+                (logging.info if primary_ok else logging.warning)("후야 X 보조 수집 실패 %s: %s", jobs[job], type(exc).__name__)
                 continue
             successes += 1
             for item in items:

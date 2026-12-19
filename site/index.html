@@ -263,7 +263,11 @@ function sourceStatus(d,key,now=Date.now()/1000){
  if(!row||!Number.isFinite(row.checked_at))return {label:'수집 기록 없음',style:'neutral'};
  if(d.checked_at-row.checked_at>thresholds[key]||d.checked_at-row.checked_at< -60)return {label:'수집 확인 지연',style:'pending'};
  if(row.status==='retrying')return {label:'재시도 중',style:'pending'};
- if(row.status==='normal'&&Number.isFinite(row.last_success))return {label:'정상 수집',style:'ok'};
+ if(row.status==='normal'&&Number.isFinite(row.last_success)){
+  if(key==='youtube'&&row.route==='websub')return {label:'주 경로 구독 정상',style:'ok'};
+  if(key==='youtube'&&row.route==='mixed')return {label:'대체 경로 포함 정상',style:'ok'};
+  return {label:'정상 수집',style:'ok'};
+ }
  return {label:'수집 결과 미확인',style:'neutral'};
 }
 
@@ -289,8 +293,9 @@ function platformRender(d){
  const reasons={authentication:'인증 확인 필요',permission:'권한 확인 필요',rate_limit:'호출 제한',upstream:'원본 서버 장애',network:'연결 오류',unknown:'실패 원인 미확인'};
  opsPlatforms=[['chzzk','치지직 방송'],['archive','치지직 다시보기 수집'],['x_hanayo','히요리 X'],['x_huya','후야 X'],['cafe','네이버 카페'],['youtube','YouTube']].map(([key,name])=>{
   const state=sourceStatus(d,key,now),row=d?.services?.[key]||{};const primary=d?.bluebird_bridge?.accounts?.[key==='x_hanayo'?'hanayohiyori':key==='x_huya'?'sakihanehuya':''];if(primary&&state.style==='ok'&&primary.status!=='normal'){state.label=primary.status==='failed'?'주 수집 실패 · 보조 수집':'주 수집 확인 필요';state.style='pending'}
-  return {key,name,...state,preview:Number.isFinite(row.last_success)?'최근 성공 '+date(row.last_success*1000):'성공 기록 없음',body:p=>{
-   if(Number.isFinite(row.last_success))node('p','마지막 수집 성공 '+date(row.last_success*1000),p);
+  return {key,name,...state,preview:Number.isFinite(row.last_success)?(key==='youtube'&&row.route&&row.route!=='rss'?'최근 가용 확인 ':'최근 성공 ')+date(row.last_success*1000):'성공 기록 없음',body:p=>{
+   if(Number.isFinite(row.last_success))node('p',(key==='youtube'&&row.route&&row.route!=='rss'?'마지막 경로 가용 확인 ':'마지막 수집 성공 ')+date(row.last_success*1000),p);
+   if(key==='youtube'&&row.route)node('small','주 경로 WebSub · 보조 RSS (주 경로 확인 시 보조 오류는 장애 집계 제외)',p);
    if(Number.isFinite(row.checked_at))node('small','마지막 점검 '+date(row.checked_at*1000),p);
    if(Number.isInteger(row.failures))node('small','연속 실패 '+row.failures+'회',p);
    if(row.reason)node('p',reasons[row.reason]||'수집 오류 원인 미확인',p);
@@ -452,7 +457,7 @@ function renderRecovery(d,stale,root){
  if(!stale&&d.diagnosis?.version===1&&d.diagnosis.checked_at===d.checked_at){const dg=group('장애 판단 및 복구 방향');for(const row of d.diagnosis.incidents.filter(x=>x.confirmed)){const c=node('div','',dg);c.className='recovery-box';node('strong',row.label+' · '+row.cause,c);node('small',row.evidence+(row.persistent?' · 반복 실패':''),c);node('p',row.action,c);node('small',row.mode==='automatic'?'기존 자동 복구 경로 · 실제 성공은 아래 기록 확인':row.mode==='review'?'관리자 확인 필요':'추가 진단 필요',c);}if(!dg.querySelector('.recovery-box'))node('p','현재 확인된 장애 없음',dg);}
  const services=group('서비스별 복구 기록');const list=node('div','',services);list.className='recovery-list';const head=node('div','',list);head.className='recovery-head';for(const title of ['서비스','상태','연속 실패','누적 복구','마지막 성공 (KST)'])node('span',title,head);
  const rank={retrying:0,unverified:1,normal:2};const entries=Object.entries(names).sort(([a],[b])=>(rank[d.services?.[a]?.status]??1)-(rank[d.services?.[b]?.status]??1));
- for(const [key,label] of entries){const v=d.services?.[key]||{};const row=node('div','',list);row.className='recovery-row';node('strong',label,row);const result=sourceStatus(d,key);const status=stale?'집계 지연':result.label==='정상 수집'?'정상':result.label;node('span',status,row).className='rec-state '+(status==='정상'?'ok':status==='재시도 중'?'pending':'neutral');for(const [caption,value] of [['연속 실패',Number.isInteger(v.failures)?v.failures+'회':'—'],['누적 복구',Number.isInteger(v.recovered)?v.recovered+'회':'—'],['마지막 성공 (KST)',Number.isFinite(v.last_success)&&v.last_success>0?date(v.last_success*1000):'기록 없음']]){const cell=node('div','',row);cell.className='rec-num';node('span',caption,cell).className='rec-caption';node('span',value,cell);}if(v.reason)node('p','원인 · '+(reasons[v.reason]||'원인 미확인'),row).className='rec-reason';}
+ for(const [key,label] of entries){const v=d.services?.[key]||{};const row=node('div','',list);row.className='recovery-row';node('strong',label,row);const result=sourceStatus(d,key);const status=stale?'집계 지연':result.label==='정상 수집'?'정상':result.label;node('span',status,row).className='rec-state '+(stale?'neutral':result.style);for(const [caption,value] of [['연속 실패',Number.isInteger(v.failures)?v.failures+'회':'—'],['누적 복구',Number.isInteger(v.recovered)?v.recovered+'회':'—'],['마지막 성공 (KST)',Number.isFinite(v.last_success)&&v.last_success>0?date(v.last_success*1000):'기록 없음']]){const cell=node('div','',row);cell.className='rec-num';node('span',caption,cell).className='rec-caption';node('span',value,cell);}if(v.reason)node('p','원인 · '+(reasons[v.reason]||'원인 미확인'),row).className='rec-reason';}
  const bridge=d.bluebird_bridge||{},blue=d.bluebird_container||{};const bg=group('Bluebird 수집 및 실행 상태'),boxes=node('div','',bg);boxes.className='recovery-bridge';for(const [title,status,detail] of [['원본 수집 브리지',stale?'오래된 기록':({fresh:bridge.accounts&&['hanayohiyori','sakihanehuya'].every(k=>bridge.accounts[k]?.status==='normal')?'실제 수집 정상':'파일 갱신 · 원본 별도',degraded:'일부 계정 실패',failed:'원본 수집 실패',stale:'갱신 지연',disabled:'비활성화'}[bridge.status]||'브리지 확인 실패'),Number.isInteger(bridge.age_seconds)?'집계 기준 '+bridge.age_seconds+'초 전 갱신':'갱신 기록 없음'],['Bluebird 컨테이너',stale?'집계 지연':({healthy:'헬스체크 정상',running:'실행 중',starting:'시작 중',unhealthy:'헬스체크 실패',stopped:'중지'}[blue.status]||'컨테이너 식별 실패'),'프로세스 실행 여부 · 실제 X 수집 성공과 별도']]){const box=node('div','',boxes);box.className='recovery-box';node('small',title,box);node('div',status,box).className='rec-state '+(stale?'neutral':/실패|중지/.test(status)?'bad':/지연|일부|시작 중/.test(status)?'pending':/정상|실행 중/.test(status)?'ok':'neutral');node('small',detail,box);}
  const wg=group('내부 작업 응답 상태');if(Number.isFinite(d.workers_checked_at))node('small','측정 '+date(d.workers_checked_at*1000),wg);const workers=node('div','',wg);workers.className='worker-list';for(const name of ['네이버 카페','X RSS','후야 X RSS','유튜브','치지직 다시보기','치지직']){const w=d.workers?.[name];const status=!stale&&w?({responsive:'응답 기록 있음',stalled:'응답 지연'}[w.status]||'미확인'):stale?'집계 지연':'응답 기록 없음';const row=node('div','',workers);row.className='worker-line';node('span',name,row);node('span',status,row).className=status==='응답 지연'?'pending':status==='응답 기록 있음'?'ok':'neutral';}
  for(const [name,w] of Object.entries(d.workers||{})){if(!stale&&w.status==='stalled'&&!['네이버 카페','X RSS','후야 X RSS','유튜브','치지직 다시보기','치지직'].includes(name))node('p',name+' · 내부 작업 응답 지연',wg).className='rec-warning';}
@@ -515,3 +520,4 @@ $('mobileRoute').onchange=()=>{location.hash=$('mobileRoute').value};window.addE
 function setTheme(theme){document.documentElement.dataset.theme=theme;$('themeToggle').textContent=theme==='dark'?'라이트 모드':'다크 모드';try{localStorage.setItem('abyss-ops-theme',theme)}catch(e){}}
 let savedTheme='dark';try{savedTheme=localStorage.getItem('abyss-ops-theme')==='light'?'light':'dark'}catch(e){}setTheme(savedTheme);$('themeToggle').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 </script></body></html>
+

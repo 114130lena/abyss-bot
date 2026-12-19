@@ -99,6 +99,11 @@ def snapshot(*, quick=False):
     # Source health is separate from artist-only fallback and cannot imply full
     # hashtag coverage without a new-artist production verification.
     result["fanart"]["global_sources"] = global_state.get("groups", {})
+    try:
+        checked = datetime.fromisoformat(global_state["checked_at"])
+        result["fanart"]["global_search_age_hours"] = (datetime.now(timezone.utc)-checked).total_seconds()/3600
+    except (KeyError, TypeError, ValueError):
+        result["fanart"]["global_search_age_hours"] = None
     result["fanart"]["global_providers"] = {
         name: {"status": str(data.get("status") or "unverified")}
         for name, data in (global_state.get("providers") or {}).items()
@@ -124,6 +129,7 @@ def snapshot(*, quick=False):
         except (ValueError, OverflowError, OSError):
             return None
     result["clip"] = {
+        "enabled": os.getenv("CHZZK_CLIP_ENABLED", "0") == "1",
         "configured": bool(os.getenv("DISCORD_BOT_TOKEN", "").strip()
                            and os.getenv("CHZZK_CLIP_CHANNEL_ID", "").strip().isdigit()
                            and os.getenv("CHZZK_CLIP_MESSAGE_ID", "").strip().isdigit()),
@@ -238,7 +244,7 @@ def health_warnings(report):
                 and (banner["collected_candidates"] + banner["approved_candidates"])
                 < max(2, int(os.getenv("SERVER_BANNER_MIN_CANDIDATES", "2")))):
             warnings["server_banner_pool"] = "서버 배너 후보가 최소 개수보다 부족합니다."
-    if report.get("clip", {}).get("configured"):
+    if report.get("clip", {}).get("configured") and report["clip"].get("enabled", True):
         clip = report["clip"]
         if not clip.get("state_exists") or clip.get("collected_age_hours") is None:
             warnings["clip_collection"] = "클립 수집 상태 파일이나 성공 기록이 없습니다."
@@ -253,7 +259,14 @@ def health_warnings(report):
         for group in ("hanayo", "sakihane"):
             # Empty search is not proof of usable fanart. Prefer fresh valid
             # multi-provider results; retain the old FX-only behavior if absent.
-            if global_search.get(group, {}).get("verified_photo_results") is True:
+            row = global_search.get(group, {})
+            age = fanart.get("global_search_age_hours")
+            # A responsive empty search is a valid source health response, not
+            # proof of complete coverage. Only all-source outage is an alarm.
+            if (type(age) in (int,float) and 0 <= age <= 3
+                    and row.get("status") == "source_responding"):
+                continue
+            if "global_search_age_hours" not in fanart and row.get("verified_photo_results") is True:
                 continue
             if search.get(group, {}).get("status") != "ok" or fanart.get("search_age_hours", 0) > 3:
                 warnings["fanart_hashtag_search"] = "팬아트 전체 해시태그 검색이 성공 기록을 남기지 못했습니다."
@@ -296,3 +309,4 @@ def run():
 
 def start():
     threading.Thread(target=run, name="abyss-health", daemon=True).start()
+
