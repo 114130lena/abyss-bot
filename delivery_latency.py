@@ -105,7 +105,8 @@ def parse_source_time(raw):
 
 def record_source_lag(platform, source_time, now=None):
     """Record source publication to successful Discord HTTP response, no post IDs."""
-    if platform not in ("x-original", "x-repost", "cafe", "youtube",
+    if platform not in ("x-original", "x-repost", "x-original-bluebird", "x-original-legacy",
+                        "x-repost-bluebird", "x-repost-legacy", "cafe", "youtube",
                         "chzzk-live", "chzzk-replay"):
         return None
     published = parse_source_time(source_time)
@@ -173,3 +174,4 @@ def source_lag_summary():
                 "max_seconds": round(samples[-1], 2),
             }
     return result
+

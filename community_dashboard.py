@@ -295,6 +295,8 @@ def render(now=None):
         details = details_for(event)
         icon, status_label = {"scheduled": ("📺", "방송 예정"), "break": ("🌙", "휴방"),
                               "cancelled": ("🚫", "취소"), "space": ("🎙️", "X 스페이스")}[status]
+        if status == "cancelled" and topic == "x_space":
+            status_label = "X 스페이스 취소"
         if status == "cancelled" and details.get("kind") == "🔄 방송 → 스페이스 변경":
             icon, status_label = "🔄", "방송→스페이스 변경"
         date_label = "**" + dt.strftime("%m/%d") + " (" + "월화수목금토일"[dt.weekday()] + ")**"
@@ -460,3 +462,4 @@ def run_scheduler():
             from recovery_manager import observe
             observe("hub", False)
         time.sleep(delay)
+

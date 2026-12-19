@@ -220,6 +220,7 @@ def _notify(post):
     else:
         logging.warning("X_ORIGINAL_EVENT_ID_MISSING creator=%s", USERNAME)
     payload["_abyss_source_platform"] = "x-original"
+    payload["_abyss_source_collector"] = "bluebird" if post.get("source") == "bluebird-twscraper" else "legacy"
     payload["_abyss_source_time"] = post.get("pub_date", "")
     send_webhook(WEBHOOK_URL, payload)
     try:
@@ -448,3 +449,4 @@ def check_twitter():
         next_check = time.monotonic() + delay
         warn_failure("X RSS", failures, exc)
         logging.warning("X RSS %d초 후 재시도", delay)
+

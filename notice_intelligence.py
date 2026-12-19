@@ -260,6 +260,40 @@ def _analyze_primary(title, body, published, posted):
             "time_note": time_note, "topic": topic, **details}
 
 
+_NEGATIVE_ACTION = re.compile(
+    r"(방송|생방|라이브|스페이스|스페)(?:은|는|을|이|가|를)?\s*"
+    r"(?:취소|안\s*(?:합니|해|하겠|할|함)|하지\s*않|없(?:습니|어|음)|못\s*(?:합니|해|하겠|함))")
+
+
+def negative_schedule_action(text):
+    m = _NEGATIVE_ACTION.search(str(text or ""))
+    return ("space" if m.group(1).startswith("스페") else "broadcast") if m else None
+
+
+def _apply_negative_actions(events, title, body, published, posted):
+    # Only remove/replace the explicit date/platform of the negative clause.
+    # Never let a negative clause turn a separate positive date into a cancellation.
+    from notice_normalizer import clauses
+    for line in clauses(str(title or "") + "\n" + str(body or "")):
+        kind = negative_schedule_action(line)
+        if not kind:
+            continue
+        day = _event_key(line, "", published) or _event_key(title, "", published)
+        if not day:
+            continue
+        topic = "x_space" if kind == "space" else "unspecified"
+        # A generic broadcast-schedule heading must not transform a cancelled
+        # Space's clock into a broadcast when the body has no broadcast at all.
+        space_only = kind == "space" and not re.search(r"방송|생방|라이브", str(body or ""))
+        events = [e for e in events if not (e["date"] == day and
+                  ((e.get("topic") == "x_space") == (topic == "x_space")
+                   or (space_only and e.get("status") == "scheduled")))]
+        events.append({"date": day, "topic": topic, "status": "cancelled",
+                       "kind": "🚫 스페이스 취소 안내" if kind == "space" else "🚫 방송 취소 안내",
+                       "time": "", "time_note": "", "confidence": "explicit", "evidence": line})
+    return events
+
+
 def analyze_schedule(title, body, published, group=None, diagnostics=None):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
@@ -276,7 +310,7 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     from notice_analyzer import replacement_space_and_return
     replacement = replacement_space_and_return(title, body, posted, _clock_result)
     if replacement is not None:
-        result = validate_events(replacement, posted)
+        result = validate_events(_apply_negative_actions(replacement,title,body,published,posted), posted)
         if diagnostics is not None:
             diagnostics["legacy"] = [dict(e) for e in result]
         return result
@@ -295,7 +329,7 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
         # A Space is a separate platform event, not the time of the CHZZK break.
         from notice_analyzer import space_events
         events.extend(space_events(title, body, posted, _event_key, _clock_result))
-        result=validate_events(events, posted)
+        result=validate_events(_apply_negative_actions(events,title,body,published,posted), posted)
         if diagnostics is not None: diagnostics["legacy"]=[dict(e) for e in result]
         return result
     context = contextual_events(title, body, posted, _event_key)
@@ -332,7 +366,7 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
             event["evidence"] = correction["evidence"]
         event.setdefault("confidence", "rule")
         event.setdefault("evidence", "")
-    return validate_events(events, posted)
+    return validate_events(_apply_negative_actions(events,title,body,published,posted), posted)
 
 
 def _midnight_schedule_context(group, title, body, published, url, events, state):
@@ -394,7 +428,52 @@ def _midnight_schedule_context(group, title, body, published, url, events, state
     return events
 
 
-def record_schedule(group, title, body, published, url, events=None, diagnostics=None):
+def _notice_revision(group, title, body, published, url):
+    import hashlib
+    from discord_v2 import _parse_korean_datetime
+    stamp = _parse_korean_datetime(published)
+    return hashlib.sha256(json.dumps([group, url, stamp.isoformat() if stamp else str(published),
+                                     title, body], ensure_ascii=False).encode()).hexdigest()
+
+
+def _revision_path():
+    return SCHEDULE_FILE.with_name("notice_ai_revisions.json")
+
+
+def _revision_key(group, url):
+    return str(group) + "|" + str(url)
+
+
+def _current_revision(group, url):
+    return _read(_revision_path()).get(_revision_key(group, url), {})
+
+
+def _remember_revision(group, url, digest, events):
+    path = _revision_path()
+    rows = _read(path)
+    previous = rows.get(_revision_key(group, url), {})
+    if previous.get("digest") == digest and previous.get("events") == events:
+        return
+    rows.pop(_revision_key(group, url), None)
+    rows[_revision_key(group, url)] = {"digest": digest, "events": events,
+                                      "observed": datetime.now(KST).isoformat()}
+    cutoff = (datetime.now(KST) - timedelta(days=35)).isoformat()
+    rows = {k: v for k, v in rows.items() if v.get("observed", "") >= cutoff}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_private_evidence(path, rows)
+
+
+def accepted_notice_events(group, title, body, published, url, events):
+    """Only reuse accepted AI facts from the exact current source revision."""
+    digest = _notice_revision(group, title, body, published, url)
+    with _STATE_LOCK:
+        latest = _current_revision(group, url)
+        if latest.get("digest") == digest:
+            return latest.get("events", events)
+        return events
+
+
+def record_schedule(group, title, body, published, url, events=None, diagnostics=None, ai_revision=None):
     """Persist the same analysis used by the Cafe notification."""
     if events is None:
         diagnostics={}
@@ -402,7 +481,25 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
     with _STATE_LOCK:
         state = _read(SCHEDULE_FILE)
         diag=diagnostics or {}
-        if not events or any(diag.get(k) for k in ("conflicting_days","cross_conflicts","missing_publication","analysis_exception")):
+        is_cafe = str(url).startswith("https://cafe.naver.com/")
+        digest = _notice_revision(group, title, body, published, url) if is_cafe else None
+        latest = _current_revision(group, url) if is_cafe else {}
+        if ai_revision is not None and (digest != ai_revision or latest.get("digest") != ai_revision):
+            return None
+        conflict = any(diag.get(k) for k in ("conflicting_days","cross_conflicts","missing_publication","analysis_exception"))
+        if is_cafe and ai_revision is None and latest.get("digest") == digest and not conflict:
+            from notice_validator import validate_events
+            from discord_v2 import _parse_korean_datetime
+            keys = {(e["date"], e["topic"]) for e in events}
+            additions = [e for e in latest.get("events", []) if e.get("confidence") == "ai_verified"
+                         and (e["date"], e["topic"]) not in keys]
+            merged = validate_events(list(events) + additions, _parse_korean_datetime(published))
+            if len(merged) == len(events) + len(additions):
+                events = merged
+        if not events or conflict:
+            # Observe even an unresolved edit so an older in-flight AI result cannot win.
+            if is_cafe:
+                _remember_revision(group, url, digest, [])
             # A partial parse containing a conflict must not erase a prior
             # valid calendar entry or diverge from the message correction.
             _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,state)
@@ -442,7 +539,13 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
                         _remember_verified(title, body, published, event, source=url, group=group)
                     except Exception:
                         logging.warning("NOTICE_AI_LEARNING_UNAVAILABLE")
-        _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,_read(SCHEDULE_FILE))
+        after = _read(SCHEDULE_FILE)
+        if is_cafe:
+            accepted = [e for e in events if e.get("confidence") != "ai_verified" or (
+                after.get(str(group)+":"+e["date"]+":"+e["topic"], {}).get("source") == url
+                and after.get(str(group)+":"+e["date"]+":"+e["topic"], {}).get("evidence") == e.get("evidence"))]
+            _remember_revision(group, url, digest, accepted)
+        _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,after)
         return results[0] if results else None
 
 
@@ -550,6 +653,7 @@ def reconcile_recent_cafe_schedules(now=None):
                     from notice_ai import maybe_enqueue
                     maybe_enqueue(board["group"],title,summary,article.get("date"),
                                   article.get("url",""),events,diag)
+                events = accepted_notice_events(board["group"],title,summary,article.get("date"),article.get("url",""),events)
                 reconcile_cafe_message(board,article,title,summary,events,diag,history_cache,now)
                 if result is not None:
                     inserted += 1
@@ -802,7 +906,22 @@ _CORRECTION_LIMIT=240
 def _correction_path(root):
     return Path(root)/"notice_correction_state.json"
 
+_CARD_CORRECTION_LOCK = threading.Lock()
+
+
 def reconcile_cafe_message(board,article,title,body,events,diagnostics,history_cache,now=None):
+    with _CARD_CORRECTION_LOCK:
+        group, url = board.get("group"), article.get("url","")
+        with _STATE_LOCK:
+            latest = _current_revision(group,url)
+            if latest and latest.get("digest") != _notice_revision(group,title,body,article.get("date"),url):
+                return
+            if latest and latest.get("events"):
+                events = latest["events"]
+        return _reconcile_cafe_message(board,article,title,body,events,diagnostics,history_cache,now)
+
+
+def _reconcile_cafe_message(board,article,title,body,events,diagnostics,history_cache,now=None):
     """Bounded, content-addressed correction of an already delivered notice."""
     import hashlib
     from discord_event_dedup import get_status,get_receipt,remember_receipt
@@ -873,5 +992,6 @@ def public_correction_quality(root=ROOT,now=None):
             "unchanged":sum(v.get("status")=="unchanged" for v in rows),
             "review_required":sum(v.get("status")=="review_required" for v in rows),
             "unverified":sum(v.get("status") not in ("updated","unchanged","review_required") for v in rows)}
+
 
 

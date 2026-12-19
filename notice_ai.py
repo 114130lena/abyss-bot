@@ -131,7 +131,7 @@ def _needs_assistance(title, body, published, rule_events, diagnostics):
 def _verified_event(row, title, body, published):
     """Independently verify exact evidence, date, predicate and clock."""
     from discord_v2 import _parse_korean_datetime
-    from notice_intelligence import _clock_result, _event_key
+    from notice_intelligence import _clock_result, _event_key, negative_schedule_action
     if not isinstance(row, dict):
         return None
     posted = _parse_korean_datetime(published)
@@ -164,11 +164,16 @@ def _verified_event(row, title, body, published):
     # Space and does not negate/cancel that Space.
     if (status == "scheduled" and topic == "x_space"
             and re.search(r"스페(?:이스)?", snippet)
-            and not re.search(r"스페(?:이스)?.{0,15}(?:취소|없|안s*함|못s*함)", snippet)):
+            and not re.search(r"스페(?:이스)?.{0,15}(?:취소|없|안\s*함|못\s*함)", snippet)):
         status = "space"
     if status not in ("scheduled", "break", "cancelled", "space"):
         return None
     if topic != ("x_space" if status == "space" else "unspecified"):
+        return None
+    # Negated actions must never be accepted as positive events.
+    from notice_normalizer import clauses
+    if status in ("scheduled", "space") and (negative_schedule_action(snippet)
+            or any(snippet in line and negative_schedule_action(line) for line in clauses(source))):
         return None
     if status == "scheduled":
         if (not re.search(r"방송|생방|라이브|(?:요일).{0,25}(?:바요|봐요|보아요)", snippet)
@@ -250,6 +255,9 @@ def _valid_learning_row(row):
     if row["status"] not in ("scheduled", "break", "cancelled", "space"):
         return False
     if row["topic"] != ("x_space" if row["status"] == "space" else "unspecified"):
+        return False
+    from notice_intelligence import negative_schedule_action
+    if row["status"] in ("scheduled", "space") and negative_schedule_action(row["evidence"]):
         return False
     clock = row["time"]
     if clock and (row["status"] in ("break", "cancelled")
@@ -439,10 +447,23 @@ def _proposals(title, body, published):
     return rows
 
 
-def _apply(group, title, body, published, url, rule_events, diagnostics):
+def _apply(group, title, body, published, url, rule_events, diagnostics, revision=None):
     global _PAUSED_UNTIL
     if not _enabled() or time.monotonic() < _PAUSED_UNTIL:
         return
+    from notice_intelligence import (_STATE_LOCK, _notice_revision, _current_revision,
+                                     record_schedule, accepted_notice_events, _read, SCHEDULE_FILE)
+    digest = _notice_revision(group, title, body, published, url)
+    if revision is None:
+        # Direct invocations must also observe the original source first.
+        with _STATE_LOCK:
+            if not _current_revision(group, url):
+                record_schedule(group, title, body, published, url, events=rule_events, diagnostics=diagnostics)
+        revision = digest
+    with _STATE_LOCK:
+        if revision != digest or _current_revision(group, url).get("digest") != revision:
+            logging.info("NOTICE_AI_STALE_REQUEST")
+            return
     try:
         proposals = _proposals(title, body, published)
     except requests.HTTPError as exc:
@@ -461,43 +482,61 @@ def _apply(group, title, body, published, url, rule_events, diagnostics):
     posted = _parse_korean_datetime(published)
     if not posted:
         return
-    current = _read(SCHEDULE_FILE)
-    original = list(rule_events)
-    add = []
-    for row in proposals:
-        event = _verified_event(row, title, body, published)
-        if not event:
-            continue
-        event_id = group + ":" + event["date"] + ":" + event["topic"]
-        previous = current.get(event_id)
-        if previous and previous.get("source") != url:
-            continue
-        same_platform = [v for v in original + add
-                         if v.get("date") == event["date"]
-                         and (v.get("topic") == "x_space") == (event["topic"] == "x_space")]
-        # AI cannot overwrite or change any accepted deterministic fact.
-        if same_platform or previous:
-            continue
-        add.append(event)
-    if not add:
-        logging.info("NOTICE_AI_NO_ADDITIONS")
-        return
-    merged = validate_events(original + add, posted)
-    if len(merged) != len(original) + len(add):
-        logging.warning("NOTICE_AI_CONFLICT_REJECTED")
-        return
-    if record_schedule(group, title, body, published, url, events=merged,
-                       diagnostics=diagnostics) is None:
-        return
-    # Learn only additions actually accepted by the schedule store. A rejected
-    # proposal, stale source, or unverified model response never becomes a lesson.
-    saved = _read(SCHEDULE_FILE)
-    for event in add:
-        key = group + ":" + event["date"] + ":" + event["topic"]
-        actual = saved.get(key, {})
-        if (actual.get("source") == url and actual.get("evidence") == event["evidence"]
-                and actual.get("status") == event["status"] and actual.get("time") == event["time"]):
-            _remember_verified(title, body, published, event, source=url, group=group)
+    with _STATE_LOCK:
+        if _current_revision(group, url).get("digest") != revision:
+            logging.info("NOTICE_AI_STALE_RESULT")
+            return
+        current = _read(SCHEDULE_FILE)
+        original = list(_current_revision(group, url).get("events", []))
+        add = []
+        for row in proposals:
+            event = _verified_event(row, title, body, published)
+            if not event:
+                continue
+            event_id = group + ":" + event["date"] + ":" + event["topic"]
+            previous = current.get(event_id)
+            if previous and previous.get("source") != url:
+                continue
+            same_platform = [v for v in original + add
+                             if v.get("date") == event["date"]
+                             and (v.get("topic") == "x_space") == (event["topic"] == "x_space")]
+            # AI cannot overwrite or change any accepted deterministic fact.
+            if same_platform or previous:
+                continue
+            add.append(event)
+        if not add:
+            logging.info("NOTICE_AI_NO_ADDITIONS")
+            return
+        merged = validate_events(original + add, posted)
+        if len(merged) != len(original) + len(add):
+            logging.warning("NOTICE_AI_CONFLICT_REJECTED")
+            return
+        if record_schedule(group, title, body, published, url, events=merged,
+                           diagnostics=diagnostics, ai_revision=revision) is None:
+            return
+        # Learn only additions actually accepted by the schedule store. A rejected
+        # proposal, stale source, or unverified model response never becomes a lesson.
+        saved = _read(SCHEDULE_FILE)
+        for event in add:
+            key = group + ":" + event["date"] + ":" + event["topic"]
+            actual = saved.get(key, {})
+            if (actual.get("source") == url and actual.get("evidence") == event["evidence"]
+                    and actual.get("status") == event["status"] and actual.get("time") == event["time"]):
+                _remember_verified(title, body, published, event, source=url, group=group)
+    try:
+        from urllib.parse import parse_qs
+        from cafe_notifier import BOARDS
+        from notice_intelligence import reconcile_cafe_message
+        parsed = urlsplit(url)
+        menu = parse_qs(parsed.query).get("menuid", [""])[0]
+        article = {"id": parsed.path.rsplit("/", 1)[-1], "date": published, "url": url}
+        board = next((b for b in BOARDS if str(b["menu_id"]) == menu and b["group"] == group), None)
+        with _STATE_LOCK:
+            still_current = _current_revision(group, url).get("digest") == revision
+        if board and still_current:
+            reconcile_cafe_message(board, article, title, body, merged, diagnostics, {})
+    except Exception:
+        logging.warning("NOTICE_AI_CARD_SYNC_FAILED")
     try:
         from community_dashboard import sync_once
         result = sync_once(force=True)
@@ -525,9 +564,12 @@ def maybe_enqueue(group, title, body, published, url, rule_events, diagnostics=N
         return False
     if not _needs_assistance(title, body, published, rule_events, diagnostics):
         return False
-    key = hashlib.sha256(json.dumps(
-        [group, str(url), str(published), title, body],
-        ensure_ascii=False).encode("utf-8")).hexdigest()
+    from notice_intelligence import _notice_revision, _current_revision, _STATE_LOCK
+    key = _notice_revision(group, title, body, published, url)
+    # Production callers record the observed revision before queueing.
+    with _STATE_LOCK:
+        if _current_revision(group, url).get("digest") != key:
+            return False
     today = datetime.now(KST).date().isoformat()
     with _LOCK:
         try:
@@ -551,11 +593,12 @@ def maybe_enqueue(group, title, body, published, url, rule_events, diagnostics=N
             logging.warning("NOTICE_AI_USAGE_UNWRITABLE")
             return False
         _QUEUE.put_nowait((group, title, body, published, url, list(rule_events),
-                           dict(diagnostics or {})))
+                           dict(diagnostics or {}), key))
         if _WORKER is None or not _WORKER.is_alive():
             _WORKER = threading.Thread(target=_worker_loop,
                                        name="notice-ai-optional", daemon=True)
             _WORKER.start()
     return True
+
 
 

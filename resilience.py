@@ -257,6 +257,7 @@ def _send_webhook_transport(url, payload, attempts=3):
             prepared.pop('_abyss_verified_text_only', None)
             source_lag_platform = prepared.pop('_abyss_source_platform', None)
             source_lag_time = prepared.pop('_abyss_source_time', None)
+            source_collector = prepared.pop('_abyss_source_collector', None)
             chosen = None
             selected_urls = None
             # X/Cafe posts with their own photos keep the original official banner.
@@ -388,6 +389,8 @@ def _send_webhook_transport(url, payload, attempts=3):
                     if source_lag_platform and source_lag_time:
                         from delivery_latency import record_source_lag
                         record_source_lag(source_lag_platform, source_lag_time)
+                        if source_lag_platform in ("x-original","x-repost") and source_collector in ("bluebird","legacy"):
+                            record_source_lag(source_lag_platform+"-"+source_collector, source_lag_time)
                 except (OSError, ValueError, TypeError) as exc:
                     logging.warning("DISCORD_SOURCE_LAG_UNAVAILABLE reason=%s", type(exc).__name__)
                 logging.info("DISCORD_WEBHOOK_DELIVERED attempt=%d elapsed_seconds=%.2f files=%d",
@@ -469,3 +472,4 @@ def warn_failure(service, failures, error):
         }, attempts=2)
     except Exception as exc:
         logging.warning("관리자 경고 전송 실패: %s", exc)
+

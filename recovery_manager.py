@@ -81,6 +81,76 @@ def _valid_backup(path):
     except (OSError,sqlite3.Error):
         return False
 
+PRIVATE_JSON_BACKUPS = ("notice_ai_learning.json", "notice_ai_revisions.json",
+                        "notice_schedule_state.json", "notice_analysis_evidence.json")
+
+
+def _read_backup_json(path):
+    if path.is_symlink():
+        raise ValueError("backup symlink")
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("backup JSON")
+    if path.name.startswith("notice_ai_learning.json") and (
+            data.get("version") != 1 or not isinstance(data.get("examples"), list)):
+        raise ValueError("learning format")
+    return raw
+
+
+def _backup_notice_json(root, dest):
+    names = []
+    for name in PRIVATE_JSON_BACKUPS:
+        source = root / name
+        if not source.exists():
+            continue
+        raw = _read_backup_json(source)
+        latest, previous = dest/(name+".latest"), dest/(name+".previous")
+        if latest.exists():
+            try:
+                prior = _read_backup_json(latest)
+            except (OSError, ValueError):
+                prior = None
+            if prior is not None and prior != raw:
+                _atomic_backup_bytes(dest, previous, prior)
+        _atomic_backup_bytes(dest, latest, raw)
+        names.append(name)
+    return names
+
+
+def _atomic_backup_bytes(directory, path, raw):
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".backup-")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _verify_isolated_restore(dest, json_names):
+    # Restore actual copies into an isolated temporary directory, never live paths.
+    with tempfile.TemporaryDirectory(prefix=".restore-", dir=dest) as tmp:
+        target = Path(tmp)
+        for name in ("archive_auth.sqlite3", "abyss_archive.sqlite3"):
+            source = dest/(name+".latest")
+            if not _valid_backup(source):
+                return False
+            with closing(sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True)) as src, closing(sqlite3.connect(target/name)) as dst:
+                src.backup(dst)
+            if not _valid_backup(target/name):
+                return False
+        for name in json_names:
+            raw = _read_backup_json(dest/(name+".latest"))
+            _atomic_backup_bytes(target, target/name, raw)
+            if _read_backup_json(target/name) != raw:
+                return False
+    return True
+
+
 def backup_databases(root=ROOT):
     """Keep two verified generations; never delete source DBs or artwork."""
     root=Path(root)
@@ -120,7 +190,11 @@ def backup_databases(root=ROOT):
             finally: os.close(dirfd)
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
-    return True
+    json_names = _backup_notice_json(root, dest)
+    restored = _verify_isolated_restore(dest, json_names)
+    _atomic_backup_bytes(dest, dest/"restore-evidence.json", json.dumps(
+        {"checked_at": int(time.time()), "verified": restored, "notice_files": json_names}).encode())
+    return restored
 def run_backup_loop():
     def attempt():
         try:
@@ -626,10 +700,17 @@ def public_backup_evidence(root,service,now=None):
                     else: previous+=1
     last=service.get("last_success")
     age=now-last if type(last) is int and 0<=last<=now else None
+    try:
+        proof = json.loads((dest/"restore-evidence.json").read_text())
+        restored = proof.get("verified") is True and 0 <= now-int(proof["checked_at"]) <= 43200
+        notice_files = sum((dest/(name+".latest")).is_file() for name in PRIVATE_JSON_BACKUPS)
+    except (OSError, ValueError, TypeError, KeyError):
+        restored, notice_files = False, 0
     return {"latest_present":latest,"previous_present":previous,"expected_databases":2,
+            "notice_files_present":notice_files,
             "last_verified_backup_at":last if age is not None else None,
             "age_seconds":age,"status":"observed" if age is not None else "unverified",
-            "offsite_verified":False,"restore_verified":False}
+            "offsite_verified":False,"restore_verified":restored}
 
 def operational_indicators(data,now=None):
     """Observed incident transitions, not exact downtime or fault-free uptime."""
@@ -649,3 +730,4 @@ def operational_indicators(data,now=None):
                        "mean_observed_recovery_seconds":round(sum(durations)/len(durations),1) if durations else None,
                        "max_observed_recovery_seconds":max(durations) if durations else None}
     return {"window_days":7,"incidents":groups}
+
