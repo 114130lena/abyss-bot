@@ -142,7 +142,7 @@ function operationalRun(r){
  const file=String(r.path||'').split('@')[0].split('/').pop().replace(/\.ya?ml$/,'');
  return !historicalWorkflows.has(file)&&!(r.name||'').includes('클립 · 정기 게시 일정 점검');
 }
-function latest(){return [...new Map([...workflowRuns,...runs.slice().reverse()].map(r=>[r.workflow_id||r.path||r.name,r])).values()].filter(r=>!(r.name||'').includes('클립 · 정기 게시 일정 점검')).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))}
+function latest(){return [...new Map([...workflowRuns,...runs.slice().reverse()].map(r=>[r.workflow_id||r.path||r.name,r])).values()].filter(operationalRun).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))}
 function statusBadge(parent,r){const s=r?status(r):'unknown';const n=node('span',labels[s]||s,parent);n.className='badge '+css(s)}
 function overview(ok){const list=latest(), bad=list.filter(isFailed), dep=list.find(r=>/\/deploy\.yml(?:$|@)/.test(r.path||''));$('failure').textContent=ok?bad.length:'—';$('deploy').textContent=dep?labels[status(dep)]||status(dep):'—';$('deploy').className='metric '+css(dep?status(dep):'unknown');$('deployTime').textContent=dep?date(dep.created_at):'최근 배포 기록 없음';$('headline').textContent=!ok?'검증 조회 실패':!runs.length?'확인된 실행 없음':bad.length?'확인이 필요한 검증 '+bad.length+'건':'조회 범위 내 최신 검증 실패 없음';$('headline').className=!ok?'neutral':bad.length?'bad':'ok';$('headlineDetail').textContent='워크플로 '+list.length+'개 최신 결과 · 실서버 별도 확인';const root=$('alertRows');root.replaceChildren();if(!bad.length)node('p',ok?'최신 실패 기록이 없습니다.':'조회 실패',root);for(const r of bad){const row=node('div','',root),d=node('div','',row);link(d,r.name,r.html_url);node('p',date(r.created_at),d).className='muted';statusBadge(row,r)}}
 
@@ -224,7 +224,7 @@ function durationText(value){
  return [h?h+'시간':'',m?m+'분':'',sec?sec+'초':''].filter(Boolean).join(' ')||'0초';
 }
 function qualityReport(d){
- const metrics=[['chzzk-live','치지직 방송'],['chzzk-replay','치지직 다시보기'],['cafe','네이버 카페'],['x-original','X 일반 게시글'],['x-repost','X 리트윗'],['youtube','유튜브']];
+ const metrics=[['chzzk-live','치지직 방송'],['chzzk-replay','치지직 다시보기'],['cafe','네이버 카페'],['x-original','X 일반 게시글 (전체 이력)'],['x-repost','X 리트윗 (전체 이력)'],['x-original-bluebird','X 일반 · Bluebird'],['x-original-legacy','X 일반 · 기존 수집원'],['x-repost-bluebird','X 리트윗 · Bluebird'],['x-repost-legacy','X 리트윗 · 기존 수집원'],['youtube','유튜브']];
  const rows=Array.isArray(d.quality)?d.quality:[];
  const valid=q=>Number.isFinite(q.samples)&&q.samples>0;
  const time=v=>Number.isFinite(v)&&v>=0;
@@ -374,7 +374,8 @@ function renderIncidentTimeline(d,stale){
  const bk=d.backup_evidence;
  if(bk){
   node('p','DB 백업 파일 · 최신 '+bk.latest_present+'/'+bk.expected_databases+' · 이전 '+bk.previous_present+'/'+bk.expected_databases,root);
-  node('small','마지막 무결성 검사 통과 백업 '+(bk.last_verified_backup_at?date(bk.last_verified_backup_at*1000):'미확인')+' · 외부 백업 및 복원 실증 미확인',root);
+  node('small','마지막 무결성 검사 통과 백업 '+(bk.last_verified_backup_at?date(bk.last_verified_backup_at*1000):'미확인')+' · 외부 백업 '+(bk.offsite_verified?'검증 완료':'미확인')+' · 독립 임시 디렉터리 복원 '+(bk.restore_verified?'검증 완료':'미확인'),root);
+  if(Number.isInteger(bk.notice_files_present))node('small','공지 상태·학습 백업 '+bk.notice_files_present+'개',root);
  }else node('p','백업 세대 보존 상태 미확인',root);
  const week=d.reliability?.week;
  if(week&&Number.isInteger(week.observed)&&week.observed>0){

@@ -11,6 +11,7 @@ from archive_store import ROOT,connect
 PAGE_SIZE=15
 GROUP_NAMES={"hanayo":"하나요 히요리","sakihane":"사키하네 후야"}
 import hashlib
+import ipaddress
 import hmac
 import os
 import secrets
@@ -39,6 +40,8 @@ OWNER_SECONDS=365*24*60*60
 SESSION_SECONDS=30*24*60*60
 AUTH_LOCK=threading.Lock()
 ATTEMPTS=deque()
+CLIENT_ATTEMPTS={}
+AUTH_WORK=threading.BoundedSemaphore(2)
 
 def auth_config():
     try:
@@ -49,18 +52,43 @@ def auth_config():
     except (OSError,ValueError,TypeError,KeyError):
         return None
 
-def verify_password(password,config):
+def login_client(peer, forwarded):
+    # Only the loopback-bound Caddy reverse proxy may convey client addresses.
+    # Caddy replaces untrusted incoming X-Forwarded-For by default; reject lists.
+    try:
+        addr = ipaddress.ip_address(peer)
+        if addr.is_loopback and forwarded and "," not in forwarded:
+            addr = ipaddress.ip_address(forwarded.strip())
+        return str(addr)
+    except ValueError:
+        return "unknown"
+
+
+def verify_password(password,config,client="local"):
     with AUTH_LOCK:
         now=time.monotonic()
         while ATTEMPTS and ATTEMPTS[0]<=now-60:
             ATTEMPTS.popleft()
-        if len(ATTEMPTS)>=12:
+        for key, entries in list(CLIENT_ATTEMPTS.items()):
+            while entries and entries[0]<=now-60:
+                entries.popleft()
+            if not entries:
+                CLIENT_ATTEMPTS.pop(key,None)
+        attempts=CLIENT_ATTEMPTS.get(client)
+        if len(ATTEMPTS)>=60 or (attempts is not None and len(attempts)>=6):
+            return None
+        if not AUTH_WORK.acquire(blocking=False):
             return None
         ATTEMPTS.append(now)
+        CLIENT_ATTEMPTS.setdefault(client,deque()).append(now)
+    try:
         if not config or not password or len(password.encode("utf-8"))>200:
             return False
         actual=hashlib.pbkdf2_hmac("sha256",password.encode("utf-8"),bytes.fromhex(config["salt"]),600000)
         return hmac.compare_digest(actual,bytes.fromhex(config["digest"]))
+    finally:
+        AUTH_WORK.release()
+
 
 def session_db(root):
     path=Path(root)/"archive_auth.sqlite3"
@@ -604,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
             password=data.get("password",[""])[0]
         except (ValueError,UnicodeError):
             self.send_error(400);return
-        verified=verify_password(password,config)
+        verified=verify_password(password,config,login_client(self.client_address[0],self.headers.get("X-Forwarded-For","")))
         if verified is None:
             self.html_response(429,login_page("로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."));return
         if not verified:
@@ -682,3 +710,4 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=="__main__":
     threading.Thread(target=warm_previews,name="gallery-preview-warm",daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1",18765),Handler).serve_forever()
+

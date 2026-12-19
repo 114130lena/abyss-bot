@@ -130,16 +130,19 @@ class NoticeAIValidationTests(unittest.TestCase):
         self.assertTrue(post.call_args.kwargs["json"]["response_format"]["json_schema"]["strict"])
         self.assertEqual(post.call_args.kwargs["json"]["model"], notice_ai.MODEL)
 
-    def test_verified_ai_addition_updates_existing_hub_only(self):
+    def test_verified_ai_addition_updates_existing_hub_and_card(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "notice_schedule_state.json"
             body = "19일 휴방입니다."
             response = [self.row(body)]
             with patch.object(notice, "SCHEDULE_FILE", path), \
                  patch.object(notice_ai, "_proposals", return_value=response), \
+                 patch.object(notice, "reconcile_cafe_message") as card, \
                  patch("community_dashboard.sync_once", return_value={"status": "updated"}) as sync:
                 notice_ai._apply("sakihane", TITLE, body, POST, URL, [], {})
                 state = notice._read(path)
+                card.assert_called_once()
+                self.assertEqual(card.call_args.args[4][0]["status"], "break")
             self.assertEqual(state["sakihane:2026-12-19:unspecified"]["status"], "break")
             self.assertEqual(state["sakihane:2026-12-19:unspecified"]["confidence"], "ai_verified")
             sync.assert_called_once_with(force=True)
@@ -256,16 +259,72 @@ class NoticeAIValidationTests(unittest.TestCase):
 
     def test_bounded_queue_deduplicates_and_never_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(notice_ai, "USAGE_FILE", Path(tmp) / "usage.json"), \
+            with patch.object(notice, "SCHEDULE_FILE", Path(tmp) / "notice_schedule_state.json"), \
+                 patch.object(notice_ai, "USAGE_FILE", Path(tmp) / "usage.json"), \
                  patch.object(notice_ai, "_QUEUE", queue.Queue(maxsize=8)), \
                  patch.object(notice_ai.threading, "Thread") as thread, \
                  patch.object(notice_ai, "_WORKER", None):
+                notice.record_schedule("sakihane", TITLE, "19일 휴방입니다.", POST, URL, events=[])
                 self.assertTrue(notice_ai.maybe_enqueue(
                     "sakihane", TITLE, "19일 휴방입니다.", POST, URL, []))
                 self.assertFalse(notice_ai.maybe_enqueue(
                     "sakihane", TITLE, "19일 휴방입니다.", POST, URL, []))
                 self.assertEqual(notice_ai._QUEUE.qsize(), 1)
                 thread.assert_called_once()
+
+
+    def test_ai_addition_survives_same_revision_and_old_result_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice_schedule_state.json"
+            body = "오늘 오후 7시 방송합니다.\n19일 휴방입니다."
+            changed = body.replace("오후 7시", "오후 8시")
+            rule = notice.analyze_schedule(TITLE, body.splitlines()[0], POST, "sakihane")
+            with patch.object(notice, "SCHEDULE_FILE", path), \
+                 patch.object(notice_ai, "_proposals", return_value=[self.row("19일 휴방입니다.")]), \
+                 patch.object(notice, "reconcile_cafe_message"), \
+                 patch("community_dashboard.sync_once", return_value={"status":"updated"}):
+                notice.record_schedule("sakihane", TITLE, body, POST, URL, events=rule)
+                rev = notice._notice_revision("sakihane", TITLE, body, POST, URL)
+                notice_ai._apply("sakihane",TITLE,body,POST,URL,rule,{},rev)
+                notice.record_schedule("sakihane",TITLE,body,POST,URL,events=rule)
+                self.assertEqual(notice._read(path)["sakihane:2026-12-19:unspecified"]["status"],"break")
+                new = notice.analyze_schedule(TITLE,changed.splitlines()[0],POST,"sakihane")
+                notice.record_schedule("sakihane",TITLE,changed,POST,URL,events=new)
+                notice_ai._apply("sakihane",TITLE,body,POST,URL,rule,{},rev)
+                self.assertEqual(notice._read(path)["sakihane:2026-12-18:unspecified"]["time"],"20:00")
+
+    def test_old_model_response_rejected_after_network_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"notice_schedule_state.json"
+            body="오늘 오후 7시 방송합니다.\n19일 휴방입니다."
+            changed="오늘 오후 8시 방송합니다."
+            old=notice.analyze_schedule(TITLE,body.splitlines()[0],POST,"sakihane")
+            new=notice.analyze_schedule(TITLE,changed,POST,"sakihane")
+            def propose(*args):
+                notice.record_schedule("sakihane",TITLE,changed,POST,URL,events=new)
+                return [self.row("19일 휴방입니다.")]
+            with patch.object(notice,"SCHEDULE_FILE",path), \
+                 patch.object(notice_ai,"_proposals",side_effect=propose), \
+                 patch("community_dashboard.sync_once") as sync:
+                notice.record_schedule("sakihane",TITLE,body,POST,URL,events=old)
+                rev=notice._notice_revision("sakihane",TITLE,body,POST,URL)
+                notice_ai._apply("sakihane",TITLE,body,POST,URL,old,{},rev)
+                self.assertEqual(notice._read(path)["sakihane:2026-12-18:unspecified"]["time"],"20:00")
+                self.assertNotIn("sakihane:2026-12-19:unspecified",notice._read(path))
+                sync.assert_not_called()
+
+    def test_negative_broadcast_and_space(self):
+        for body, topic in (("오늘 오후 8시 방송 안 합니다","unspecified"),
+                            ("오늘 오후 8시 방송은 없습니다","unspecified"),
+                            ("오늘 오후 8시 스페이스는 안 합니다","x_space"),
+                            ("오늘 오후 8시 스페이스 취소","x_space")):
+            with self.subTest(body=body):
+                status = "space" if topic == "x_space" else "scheduled"
+                row = self.row(body,date="2026-12-18",status=status,time="20:00",topic=topic)
+                self.assertIsNone(notice_ai._verified_event(row,TITLE,body,POST))
+                events = notice.analyze_schedule(TITLE,body,POST,"sakihane")
+                self.assertFalse(any(e["status"] in ("scheduled","space") for e in events))
+                self.assertTrue(any(e["status"]=="cancelled" and e["topic"]==topic for e in events))
 
 
 if __name__ == "__main__":

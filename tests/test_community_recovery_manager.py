@@ -37,6 +37,26 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT count(*) FROM favorites").fetchone()[0],count)
             self.assertTrue((root/"archive_auth.sqlite3").exists())
 
+    def test_notice_learning_backup_and_isolated_restore(self):
+        from recovery_manager import public_backup_evidence
+        import time
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for name in ("archive_auth.sqlite3","abyss_archive.sqlite3"):
+                with closing(sqlite3.connect(root/name)) as db, db:
+                    db.execute("CREATE TABLE sample(id TEXT)")
+            learning = root/"notice_ai_learning.json"
+            learning.write_text('{"version":1,"examples":[{"test":"prior"}]}')
+            self.assertTrue(backup_databases(root))
+            learning.write_text('{"version":1,"examples":[{"test":"new"}]}')
+            self.assertTrue(backup_databases(root))
+            dest=root/"private_backups"
+            self.assertIn("prior",(dest/"notice_ai_learning.json.previous").read_text())
+            self.assertIn("new",(dest/"notice_ai_learning.json.latest").read_text())
+            evidence=public_backup_evidence(root,{"last_success":int(time.time())})
+            self.assertTrue(evidence["restore_verified"])
+            self.assertFalse(evidence["offsite_verified"])
+
     def test_missing_db_not_reported_success(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertFalse(backup_databases(Path(directory)))
@@ -342,3 +362,4 @@ class OperationalEvidenceTests(unittest.TestCase):
         self.assertEqual(d["incidents"]["resource"]["detected"],1)
         self.assertEqual(d["incidents"]["resource"]["active"],1)
         self.assertIsNone(d["incidents"]["resource"]["mean_observed_recovery_seconds"])
+

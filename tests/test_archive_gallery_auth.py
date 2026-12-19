@@ -10,13 +10,25 @@ from urllib.parse import urlencode
 import archive_gallery as gallery
 
 class GalleryAuthTests(unittest.TestCase):
+    def test_login_rate_isolated_per_client(self):
+        gallery.ATTEMPTS.clear(); gallery.CLIENT_ATTEMPTS.clear()
+        try:
+            for _ in range(6):
+                self.assertFalse(gallery.verify_password("",{},"192.0.2.1"))
+            self.assertIsNone(gallery.verify_password("",{},"192.0.2.1"))
+            self.assertFalse(gallery.verify_password("",{},"192.0.2.2"))
+            self.assertEqual(gallery.login_client("192.0.2.1","192.0.2.2"),"192.0.2.1")
+            self.assertEqual(gallery.login_client("127.0.0.1","192.0.2.2"),"192.0.2.2")
+        finally:
+            gallery.ATTEMPTS.clear(); gallery.CLIENT_ATTEMPTS.clear()
+
     def test_password_only_and_session_revocation(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             salt=secrets.token_bytes(32)
             password="example-test-secret"
             config={"salt":salt.hex(),"digest":hashlib.pbkdf2_hmac("sha256",password.encode(),salt,600000).hex(),"generation":secrets.token_hex(32)}
-            gallery.ATTEMPTS.clear()
+            gallery.ATTEMPTS.clear(); gallery.CLIENT_ATTEMPTS.clear()
             with patch.object(gallery,"ROOT",root), patch.object(gallery,"auth_config",return_value=config):
                 server=gallery.ThreadingHTTPServer(("127.0.0.1",0),gallery.Handler)
                 thread=threading.Thread(target=server.serve_forever,daemon=True)
@@ -59,7 +71,7 @@ class GalleryAuthTests(unittest.TestCase):
                     server.shutdown()
                     server.server_close()
                     thread.join(timeout=5)
-                    gallery.ATTEMPTS.clear()
+                    gallery.ATTEMPTS.clear(); gallery.CLIENT_ATTEMPTS.clear()
     def test_image_cache_auth_and_thumbnail_failure(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as directory:
@@ -108,3 +120,4 @@ class GalleryAuthTests(unittest.TestCase):
 
     def test_missing_config_fails_closed(self):
         self.assertFalse(gallery.valid_session(Path("/nonexistent"),"x"*43,None))
+

@@ -93,6 +93,7 @@ jobs:
         env:
           SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
           set -eu
           test -n "$SSH_KEY"
@@ -101,7 +102,17 @@ jobs:
           chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/oracle_key
           chmod 600 ~/.ssh/oracle_key
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+            echo "SSH_HOST_PIN_CONFIGURED"
+          else
+            echo "::warning::ORACLE_SSH_KNOWN_HOSTS is not configured; host identity remains unpinned"
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+          printf 'Host *\n  StrictHostKeyChecking yes\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
 
       - name: Upload bot source to temporary directory
         env:
@@ -987,3 +998,4 @@ jobs:
           fi
           grep -Fxq "# ABYSS $tag" RELEASE_NOTES.md
           gh release create "$tag" --target "$GITHUB_SHA" --title "ABYSS $tag" --notes-file RELEASE_NOTES.md --latest
+

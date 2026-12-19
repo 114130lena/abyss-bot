@@ -315,6 +315,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
             for event in schedule_events[:6]:
                 when = event["date"][5:].replace("-", "/")
                 status = {"scheduled": "방송 예정", "break": "휴방", "cancelled": "취소", "space": "X 스페이스 예정"}[event["status"]]
+                if event["status"] == "cancelled" and event.get("topic") == "x_space":
+                    status = "X 스페이스 취소"
                 clock = event.get("time") or event.get("time_note")
                 if event.get("time") and (event.get("time_note") or "").startswith("~"):
                     clock += event["time_note"]
@@ -448,3 +450,4 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     outer.append({"type": 17, "accent_color": COLORS[platform], "components": pieces})
     return {"username": username, "flags": FLAGS, "components": outer,
             "allowed_mentions": {"parse": [], "roles": [role_id] if role_id and ping else []}}
+

@@ -169,6 +169,7 @@ def _notify(post):
     else:
         logging.warning("X_ORIGINAL_EVENT_ID_MISSING creator=%s", USERNAME)
     payload["_abyss_source_platform"] = "x-original"
+    payload["_abyss_source_collector"] = "bluebird" if post.get("source") == "bluebird-twscraper" else "legacy"
     payload["_abyss_source_time"] = post.get("pub_date", "")
     send_webhook(WEBHOOK_URL, payload)
     try:
@@ -279,3 +280,4 @@ def check_huya_x():
             logging.exception("X 진단 기록 실패")
         next_check = time.monotonic() + min(300, INTERVAL * (2 ** min(failures, 4)))
         warn_failure("후야 X RSS", failures, exc)
+

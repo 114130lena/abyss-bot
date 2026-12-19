@@ -104,6 +104,7 @@ def notify(group,post,webhook):
                  bool(payload.get("_abyss_verified_text_only")))
     payload["allowed_mentions"]={"parse":[]}
     payload["_abyss_source_platform"] = "x-repost"
+    payload["_abyss_source_collector"] = "bluebird" if post.get("source") == "bluebird-twscraper" else "legacy"
     # Fx/Nitter original-author timestamps are not necessarily repost times.
     # Only an authenticated Bluebird repost event has a verified event clock.
     payload["_abyss_source_time"] = (
@@ -127,3 +128,4 @@ def notify(group,post,webhook):
     logging.info("X_REPOST_DELIVERED creator=%s id=%s source=%s delivery_seconds=%.2f",group,post.get("id",""),post.get("source","?"),time.monotonic()-started)
     logging.info("X_REPOST_TOTAL creator=%s id=%s elapsed_seconds=%.2f",group,post.get("id"),time.monotonic()-started_total)
     return {"status": "sent"}
+
