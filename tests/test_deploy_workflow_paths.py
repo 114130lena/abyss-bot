@@ -20,7 +20,7 @@ class DeployWorkflowTests(unittest.TestCase):
                             if line.strip().startswith('"$BOT_PY" -m py_compile .deploy-staging/main.py'))
         copied = next(line.strip() for line in lines
                       if line.strip().startswith("cp .deploy-staging/main.py"))
-        modules = [item for item in uploaded.split()
+        modules = [Path(item).name for item in uploaded.split()
                    if item.endswith(".py")]
         self.assertGreater(len(modules), 20)
         for module in modules:
