@@ -1,0 +1,35 @@
+import json
+import unittest
+from scripts.creator_public_metrics import CREATORS, merge, rank_list, subscriber_text, WINDOW
+
+class MetricsTests(unittest.TestCase):
+    def snapshot(self, t, state="OPEN", viewers=100, followers=123, youtube="구독자 1.2만명"):
+        return {"checked_at":t,"ranking_size":20,"creators":{k:{"status":state,"viewers":viewers,"rank":1,"followers":followers,"youtube":youtube} for k in CREATORS}}
+    def test_header_subscribers(self):
+        obj={"header":{"pageHeaderRenderer":{"metadataRows":[{"metadataParts":[{"text":{"content":"@handle"}},{"text":{"content":"구독자 1.23만명"}}]}]}}}
+        self.assertEqual(subscriber_text("var ytInitialData = "+json.dumps(obj)+";"),"구독자 1.23만명")
+        self.assertIsNone(subscriber_text("var ytInitialData = "+json.dumps({"contents":obj})+";"))
+    def test_list_ties_and_invalid(self):
+        data={"data":[{"channel":{"channelId":"a"},"concurrentUserCount":4},{"channelId":"b","concurrentUserCount":4},{"channelId":"c","concurrentUserCount":2}]}
+        self.assertEqual(rank_list(data),{"size":3,"ranks":{"a":1,"b":1,"c":3}})
+        data["data"].append(data["data"][0])
+        self.assertEqual(rank_list(data),{})
+    def test_history_no_offline_or_failed_sample(self):
+        t=1900000200
+        a=merge({},self.snapshot(t),t)
+        b=merge(a,self.snapshot(t+600,viewers=200),t+600)
+        c=merge(b,self.snapshot(t+1200,"CLOSED",0,None,None),t+1200)
+        row=c["creators"]["hanayo"]
+        self.assertEqual((row["average"],row["sample_count"],row["viewers"],row["rank"]),(150,2,None,None))
+        self.assertEqual((row["followers"],row["followers_at"]),(123,t+600))
+        d=merge(c,self.snapshot(t+WINDOW+1800,"UNKNOWN",None,None,None),t+WINDOW+1800)
+        self.assertIsNone(d["creators"]["hanayo"]["average"])
+    def test_same_bucket_and_stale(self):
+        t=1900000200
+        a=merge({},self.snapshot(t),t)
+        b=merge(a,self.snapshot(t+5,viewers=60),t+5)
+        self.assertEqual(b["creators"]["hanayo"]["sample_count"],1)
+        self.assertEqual(b["creators"]["hanayo"]["average"],60)
+        with self.assertRaises(ValueError): merge(b,self.snapshot(t),t+3600)
+
+if __name__=="__main__": unittest.main()
