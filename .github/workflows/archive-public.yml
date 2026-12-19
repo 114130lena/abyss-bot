@@ -29,7 +29,9 @@ jobs:
           path: source
           persist-credentials: false
       - name: Install reviewed site
-        run: cp source/site/index.html index.html
+        run: |
+          cp source/site/index.html index.html
+          cp source/site/home.html home.html
       - name: Retrieve aggregate only
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
@@ -253,6 +255,17 @@ jobs:
           Path("log-power-stats.json").write_text(json.dumps(d)+"\n")
           PY
           fi
+      - name: Collect public creator metrics independently
+        continue-on-error: true
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          if timeout 75 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'python3 -' < source/scripts/creator_public_metrics.py > /tmp/creator-metrics.json; then
+            python source/scripts/creator_public_metrics.py --merge /tmp/creator-metrics.json creator-metrics.json
+          else
+            echo '::warning::Public creator metrics unavailable; retaining previous snapshot'
+          fi
       - name: Retrieve last run of each active workflow
         uses: actions/github-script@v7
         with:
@@ -328,7 +341,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add index.html
+          git add index.html home.html
+          if [ -f creator-metrics.json ]; then git add creator-metrics.json; fi
           if [ -f archive-summary.json ]; then git add archive-summary.json; fi
           for f in server-resources.json log-power-stats.json workflow-latest.json release-summary.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           if [ -f recovery-summary.json ]; then git add recovery-summary.json; fi
