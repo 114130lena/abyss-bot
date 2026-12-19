@@ -50,8 +50,6 @@ _WORKER = None
 _PAUSED_UNTIL = 0.0
 _MAX_PER_DAY = 20
 _LEARNING_LOCK = threading.Lock()
-_LEARNING_LIMIT = 80
-_LEARNING_DAYS = 30
 
 
 def _enabled():
@@ -229,9 +227,78 @@ def _learning_path():
     return SCHEDULE_FILE.with_name("notice_ai_learning.json")
 
 
-def _remember_verified(title, body, published, event):
-    """Store source-grounded, accepted examples, never executable rules."""
-    from notice_intelligence import _read, _write_private_evidence
+_LEARNING_FIELDS = ("published", "title", "evidence", "day_offset",
+                    "status", "time", "time_note", "topic", "kind")
+
+
+def _learning_key(row):
+    """Same words and interpreted facts are one lesson regardless of post date."""
+    values = [re.sub(r"\s+", " ", row[k]).strip() if k in ("title", "evidence")
+              else row[k] for k in _LEARNING_FIELDS if k != "published"]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+
+
+def _valid_learning_row(row):
+    if not isinstance(row, dict):
+        return False
+    if any(not isinstance(row.get(k), str) for k in _LEARNING_FIELDS if k != "day_offset"):
+        return False
+    if not 5 <= len(row["evidence"]) <= 220 or len(row["title"]) > 240:
+        return False
+    if type(row["day_offset"]) is not int or not 0 <= row["day_offset"] <= 30:
+        return False
+    if row["status"] not in ("scheduled", "break", "cancelled", "space"):
+        return False
+    if row["topic"] != ("x_space" if row["status"] == "space" else "unspecified"):
+        return False
+    clock = row["time"]
+    if clock and (row["status"] in ("break", "cancelled")
+                  or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", clock)):
+        return False
+    try:
+        stamp = datetime.fromisoformat(row["published"])
+        return stamp.tzinfo is not None and stamp <= datetime.now(KST)+timedelta(minutes=5)
+    except (ValueError, TypeError):
+        return False
+
+
+def _read_learning(path):
+    """Fail closed on corrupted existing history rather than overwriting it."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError("unsupported learning corpus")
+    return data
+
+
+def _clean_learning(data):
+    """Never evict by age/count. Only invalid, rejected and duplicate lessons go."""
+    rows = data.get("examples", [])
+    if not isinstance(rows, list):
+        raise ValueError("invalid learning corpus")
+    blocked = {key for key in data.get("rejected", [])
+               if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key)}
+    valid = [row for row in rows if _valid_learning_row(row)]
+    for row in valid:
+        if row.get("review") in ("invalid", "rejected", "incorrect"):
+            blocked.add(_learning_key(row))
+    unique = {}
+    for row in valid:
+        key = _learning_key(row)
+        if key in blocked:
+            continue
+        old = unique.get(key)
+        # Keep most recent evidence for an otherwise identical lesson.
+        if old is None or row["published"] >= old["published"]:
+            unique[key] = dict(row, id=key)
+    return {"version": 1, "examples": list(unique.values()), "rejected": sorted(blocked)}
+
+
+def _remember_verified(title, body, published, event, *, source="", group=""):
+    """Store source-grounded, accepted examples indefinitely."""
+    from notice_intelligence import _write_private_evidence
     from discord_v2 import _parse_korean_datetime
     posted = _parse_korean_datetime(published)
     evidence = event.get("evidence", "")
@@ -240,9 +307,6 @@ def _remember_verified(title, body, published, event):
         return
     if event.get("confidence") not in ("ai_verified", "explicit"):
         return
-    now = datetime.now(KST)
-    if not now-timedelta(days=_LEARNING_DAYS) <= posted <= now+timedelta(minutes=5):
-        return
     try:
         day = datetime.strptime(event["date"], "%Y-%m-%d").date()
         example = {"published": posted.isoformat(), "title": str(title)[:240],
@@ -250,44 +314,60 @@ def _remember_verified(title, body, published, event):
                    "status": event["status"], "time": event["time"],
                    "time_note": event.get("time_note", ""), "topic": event["topic"],
                    "kind": event.get("kind", "")}
-        key = hashlib.sha256(json.dumps(example, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if not _valid_learning_row(example):
+            return
+        if source and group in ("hanayo", "sakihane") and _public_cafe(source):
+            example.update({"source": source, "group": group})
+        key = _learning_key(example)
         example["id"] = key
         with _LEARNING_LOCK:
             path = _learning_path()
-            rows = _read(path).get("examples", [])
-            cutoff = (now-timedelta(days=_LEARNING_DAYS)).isoformat()
-            rows = [row for row in rows if isinstance(row, dict)
-                    and row.get("published", "") >= cutoff and row.get("id") != key]
+            data = _clean_learning(_read_learning(path))
+            if key in data["rejected"]:
+                return
+            rows = data["examples"]
+            # A verified correction to the SAME article and event supersedes
+            # its previous lesson. Later independent announcements are history,
+            # not evidence that older announcements were incorrect.
+            if example.get("source"):
+                rows = [row for row in rows if not (
+                    row.get("source") == source and row.get("group") == group
+                    and row["day_offset"] == example["day_offset"]
+                    and row["topic"] == example["topic"]
+                    and row["id"] != key
+                    and row["published"] <= example["published"])]
+            data["examples"] = rows + [example]
             path.parent.mkdir(parents=True, exist_ok=True)
-            _write_private_evidence(path, {"version": 1, "examples": (rows+[example])[-_LEARNING_LIMIT:]})
+            _write_private_evidence(path, _clean_learning(data))
     except (OSError, ValueError, TypeError, KeyError):
         logging.warning("NOTICE_AI_LEARNING_UNAVAILABLE")
 
 
 def _learning_examples(title, body):
     """Retrieve up to three similar verified examples as data, not prompts."""
-    from notice_intelligence import _read
+    from notice_intelligence import _write_private_evidence
     def grams(value):
         # Ignore numeric values: learn recurring language, not old dates/clocks.
         value = re.sub(r"[^가-힣A-Za-z]", "", str(value)).lower()
         return {value[i:i+2] for i in range(len(value)-1)}
     target = grams(str(title) + "\n" + str(body))
-    cutoff = (datetime.now(KST)-timedelta(days=_LEARNING_DAYS)).isoformat()
     try:
         with _LEARNING_LOCK:
-            rows = _read(_learning_path()).get("examples", [])
+            path = _learning_path()
+            original = _read_learning(path)
+            cleaned = _clean_learning(original)
+            if original and original != cleaned:
+                _write_private_evidence(path, cleaned)
+            rows = cleaned["examples"]
         ranked = []
         for row in rows:
-            if not isinstance(row, dict) or row.get("published", "") < cutoff:
-                continue
-            features = grams(row.get("title", "") + "\n" + row.get("evidence", ""))
+            features = grams(row["title"] + "\n" + row["evidence"])
             common = len(target & features)
             score = common / max(1, len(features))
             if common >= 4 and score >= 0.25:
                 ranked.append((score, row["published"], row))
         ranked.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        return [{k: row[k] for k in ("published", "title", "evidence", "day_offset",
-                 "status", "time", "time_note", "topic", "kind")}
+        return [{k: row[k] for k in _LEARNING_FIELDS}
                 for _, _, row in ranked[:3]]
     except (OSError, ValueError, TypeError, KeyError):
         return []
@@ -417,7 +497,7 @@ def _apply(group, title, body, published, url, rule_events, diagnostics):
         actual = saved.get(key, {})
         if (actual.get("source") == url and actual.get("evidence") == event["evidence"]
                 and actual.get("status") == event["status"] and actual.get("time") == event["time"]):
-            _remember_verified(title, body, published, event)
+            _remember_verified(title, body, published, event, source=url, group=group)
     try:
         from community_dashboard import sync_once
         result = sync_once(force=True)
@@ -477,4 +557,5 @@ def maybe_enqueue(group, title, body, published, url, rule_events, diagnostics=N
                                        name="notice-ai-optional", daemon=True)
             _WORKER.start()
     return True
+
 
