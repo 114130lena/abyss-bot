@@ -1,6 +1,7 @@
 import json
 import unittest
-from scripts.creator_public_metrics import CREATORS, merge, rank_list, subscriber_text, WINDOW
+from unittest.mock import patch
+from scripts.creator_public_metrics import CREATORS, merge, rank_list, subscriber_text, WINDOW, youtube_subscribers
 
 class MetricsTests(unittest.TestCase):
     def snapshot(self, t, state="OPEN", viewers=100, followers=123, youtube="구독자 1.2만명"):
@@ -9,6 +10,14 @@ class MetricsTests(unittest.TestCase):
         obj={"header":{"pageHeaderRenderer":{"metadataRows":[{"metadataParts":[{"text":{"content":"@handle"}},{"text":{"content":"구독자 1.23만명"}}]}]}}}
         self.assertEqual(subscriber_text("var ytInitialData = "+json.dumps(obj)+";"),"구독자 1.23만명")
         self.assertIsNone(subscriber_text("var ytInitialData = "+json.dumps({"contents":obj})+";"))
+    def test_youtube_data_api_and_handle_fallback(self):
+        channel = CREATORS["hanayo"][1]
+        with patch.dict("os.environ", {"YOUTUBE_DATA_API_KEY":"test-only"}), patch("scripts.creator_public_metrics.fetch",return_value=json.dumps({"items":[{"id":channel,"statistics":{"subscriberCount":"179000","hiddenSubscriberCount":False}}]})) as fetch:
+            self.assertEqual(youtube_subscribers("hanayo",channel,True),"179,000 subscribers")
+            self.assertIn("youtube/v3/channels",fetch.call_args.args[0])
+        with patch.dict("os.environ", {"YOUTUBE_DATA_API_KEY":""}), patch("scripts.creator_public_metrics.fetch",return_value='var ytInitialData = {"header":{"subscriberCountText":{"simpleText":"179K subscribers"}}};') as fetch:
+            self.assertEqual(youtube_subscribers("hanayo",channel,True),"179K subscribers")
+            self.assertIn("@HanayoHiyori/about",fetch.call_args.args[0])
     def test_list_ties_and_invalid(self):
         data={"data":[{"channel":{"channelId":"a"},"concurrentUserCount":4},{"channelId":"b","concurrentUserCount":4},{"channelId":"c","concurrentUserCount":2}]}
         self.assertEqual(rank_list(data),{"size":3,"ranks":{"a":1,"b":1,"c":3}})
