@@ -260,12 +260,8 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
-          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
         run: |
           if timeout 75 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'python3 -' < source/scripts/creator_public_metrics.py > /tmp/creator-metrics.json; then
-            # Public YouTube pages may be unavailable from one network. Try the
-            # official channel handle independently on the runner if needed.
-            timeout 40 python source/scripts/creator_public_metrics.py --youtube-fallback /tmp/creator-metrics.json || true
             python source/scripts/creator_public_metrics.py --merge /tmp/creator-metrics.json creator-metrics.json
           else
             echo '::warning::Public creator metrics unavailable; retaining previous snapshot'
@@ -273,6 +269,9 @@ jobs:
       - name: Refresh daily Kurve viewer statistics independently
         continue-on-error: true
         run: python source/scripts/kurve_daily_metrics.py kurve-metrics.json
+      - name: Refresh daily public YouTube subscriber statistics independently
+        continue-on-error: true
+        run: timeout 65 python source/scripts/subscriber_daily_metrics.py subscriber-metrics.json
       - name: Retrieve last run of each active workflow
         uses: actions/github-script@v7
         with:
@@ -351,6 +350,7 @@ jobs:
           git add index.html home.html
           if [ -f creator-metrics.json ]; then git add creator-metrics.json; fi
           if [ -f kurve-metrics.json ]; then git add kurve-metrics.json; fi
+          if [ -f subscriber-metrics.json ]; then git add subscriber-metrics.json; fi
           if [ -f archive-summary.json ]; then git add archive-summary.json; fi
           for f in server-resources.json log-power-stats.json workflow-latest.json release-summary.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           if [ -f recovery-summary.json ]; then git add recovery-summary.json; fi
