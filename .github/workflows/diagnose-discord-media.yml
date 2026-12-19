@@ -54,8 +54,10 @@ jobs:
               walk(m.get('components',[]))
               walk(m.get('embeds',[]))
           seen=set()
-          for mid in ('1583413273896947804','1583366369200840735'):
-              for m in [get('/'+mid)]+get('?before='+mid+'&limit=1')+get('?after='+mid+'&limit=1'):
-                  if m['id'] not in seen:
-                      seen.add(m['id']); inspect(m)
+          source='https://cafe.naver.com/f-e/cafes/29424353/articles/1170213?menuid=431'
+          for m in get('?limit=100'):
+              if source in json.dumps(m.get('components',[]),ensure_ascii=False):
+                  seen.add(m['id']); inspect(m)
+          if len(seen)!=1:
+              raise SystemExit('Expected exactly one latest Cafe message, found '+str(len(seen)))
           PY
