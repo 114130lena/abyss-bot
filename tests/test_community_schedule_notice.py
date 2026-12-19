@@ -88,6 +88,64 @@ class CafeScheduleTimeTests(unittest.TestCase):
             POST, URL)
         self.assertEqual(result["time"], "21:00")
 
+    def test_corrected_clock_roles_real_dec19_notice(self):
+        from discord_v2 import alert
+        published = "2026-12-19T12:58:00+09:00"
+        title = "토요일 ! !"
+        body = ("토요일은! 다시 방송에서 만나는 날!!👻\n"
+                "낮 회의루 7시 예정이 정정되어서 미리 공지드려요!!\n"
+                "이따 오후 8시 방송에서 만나요 도리!!\n"
+                "오늘은.. 새벽까지\n오래 같이 함께해요...🦉🌕")
+        prior = notice.record_schedule("hanayo", "토요일 방송 일정",
+            "토요일 7시 방송 예정", "2026-12-19T09:00:00+09:00", URL)
+        self.assertEqual(prior["time"], "")
+        diagnostics = {}
+        events = notice.analyze_schedule(title, body, published, group="hanayo", diagnostics=diagnostics)
+        self.assertEqual([(e["date"], e["kind"], e["time"]) for e in events],
+                         [("2026-12-19", "🔄 일정 변경 안내", "20:00")])
+        self.assertEqual(diagnostics["clock_correction"]["superseded_clock"], "7시")
+        self.assertIn(events[0]["evidence"], body)
+        self.assertFalse(diagnostics["conflicting_days"])
+        self.assertFalse(diagnostics["cross_conflicts"])
+        new_url = URL.replace("/123?", "/1170213?")
+        notice.record_schedule("hanayo", title, body, published, new_url,
+                               events=events, diagnostics=diagnostics)
+        self.assertEqual(len(notice._read(self.state)), 1)
+        self.assertEqual(next(iter(notice._read(self.state).values()))["time"], "20:00")
+        card = str(alert("cafe", "하나요 히요리", title=title, body=body,
+                         date=published, url=new_url, schedule_events=events))
+        self.assertIn("일정 변경 안내", card)
+        self.assertIn("12/19 · 20:00 · 방송 예정", card)
+        hub = str(dashboard.render(datetime(2026, 12, 19, 13, tzinfo=KST)))
+        self.assertIn("**20:00**", hub)
+        self.assertNotIn("오전·오후 미확정", hub)
+
+    def test_clock_correction_variations_and_guardrails(self):
+        from notice_context import scoped_clock_correction
+        from discord_v2 import _parse_korean_datetime
+        published = "2026-12-19T12:58:00+09:00"
+        posted = _parse_korean_datetime(published)
+        for body in (
+            "오늘 7시 방송 예정이 변경되었습니다. 이따 오후 8시 방송 시작합니다",
+            "오늘 방송은 오후 7시 예정이 조정됐어요! 오후 8시 방송합니다",
+            "오늘 방송 7시 일정이 연기되었어요. 이따 오후 8시 생방에서 만나요",
+        ):
+            with self.subTest(body=body):
+                events = notice.analyze_schedule("오늘 방송 공지", body, published)
+                self.assertEqual([(e["kind"], e["time"]) for e in events],
+                                 [("🔄 일정 변경 안내", "20:00")])
+        for body in (
+            "오늘 오후 7시 방송합니다! 오늘 오후 8시 방송합니다!",
+            "오늘 7시 예정이 변경되지 않았어요. 이따 오후 8시 방송합니다",
+            "오늘 7시 예정이 변경됐어요. 아마 오후 8시 방송합니다",
+            "오늘 회의 7시 예정이 변경됐어요. 오후 8시 방송합니다",
+            "오늘 7시 예정이 변경됐어요. 내일 오후 8시 방송합니다",
+            "오늘 7시 예정이 변경됐어요. 오후 8시 방송합니다 또는 9시 방송합니다",
+            "오늘 7시 예정이 변경됐어요. 오후 8시 방송 종료",
+        ):
+            with self.subTest(body=body):
+                self.assertIsNone(scoped_clock_correction("오늘 방송 공지", body, posted, notice._event_key))
+
     def test_newer_notice_updates_time_without_change_keyword(self):
         notice.record_schedule("hanayo", "오늘 방송", "오늘 오후 8시 방송", POST, URL)
         result = notice.record_schedule(
@@ -788,3 +846,4 @@ class CafeScheduleTimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

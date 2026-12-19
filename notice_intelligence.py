@@ -264,7 +264,7 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
     from notice_analyzer import analyze_notice, rest_range
-    from notice_context import contextual_events, schedule_frames, merge_schedule_frames
+    from notice_context import contextual_events, schedule_frames, merge_schedule_frames, scoped_clock_correction
     from notice_validator import validate_events
     if diagnostics is not None:
         diagnostics.clear()
@@ -280,6 +280,11 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
         if diagnostics is not None:
             diagnostics["legacy"] = [dict(e) for e in result]
         return result
+    correction = scoped_clock_correction(title, body, posted, _event_key)
+    if correction:
+        body = correction["body"]
+        if diagnostics is not None:
+            diagnostics["clock_correction"] = {k:v for k,v in correction.items() if k != "body"}
     title_interval = rest_range(title, posted)
     primary_title = title if title_interval is None else ""
     analysis = analyze_notice(primary_title, body, posted, _event_key)
@@ -320,6 +325,11 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     frames = schedule_frames(title, body, posted, _event_key, group=group)
     events = merge_schedule_frames(events, frames, published, posted, _analyze_primary, diagnostics=diagnostics)
     for event in events:
+        if (correction and event["date"] == correction["date"]
+                and event["status"] == "scheduled" and event["time"] == correction["time"]):
+            event["kind"] = "🔄 일정 변경 안내"
+            event["confidence"] = "explicit"
+            event["evidence"] = correction["evidence"]
         event.setdefault("confidence", "rule")
         event.setdefault("evidence", "")
     return validate_events(events, posted)
@@ -426,6 +436,12 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
                 confidence=event.get("confidence", "rule"), evidence=event.get("evidence", ""))
             if result:
                 results.append(result)
+                if diag.get("clock_correction") and event.get("kind") == "🔄 일정 변경 안내":
+                    try:
+                        from notice_ai import _remember_verified
+                        _remember_verified(title, body, published, event)
+                    except Exception:
+                        logging.warning("NOTICE_AI_LEARNING_UNAVAILABLE")
         _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,_read(SCHEDULE_FILE))
         return results[0] if results else None
 
@@ -857,3 +873,4 @@ def public_correction_quality(root=ROOT,now=None):
             "unchanged":sum(v.get("status")=="unchanged" for v in rows),
             "review_required":sum(v.get("status")=="review_required" for v in rows),
             "unverified":sum(v.get("status") not in ("updated","unchanged","review_required") for v in rows)}
+

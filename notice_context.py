@@ -297,3 +297,90 @@ def merge_schedule_frames(events,frames,published,posted,analyze_primary,diagnos
             continue
         output.append(event)
     return output
+
+
+
+# Clock roles in a confirmed reschedule. The old time is evidence of the
+# superseded plan, not an alternative start time.
+def scoped_clock_correction(title, body, posted, resolve):
+    from notice_time_roles import CLOCK, SEP, _choices, _fmt
+
+    source = normalize(body)
+    clocks = list(re.finditer(CLOCK, source))
+    # More complex schedules continue through the normal conflict safeguards.
+    if len(clocks) != 2 or re.search(CLOCK, normalize(title)):
+        return None
+    old, new = clocks
+    between = source[old.end():new.start()]
+    first = SEP.split(between, maxsplit=1)[0]
+    if not re.match(
+        r"^\s*(?:에\s*)?(?:(?:방송|생방|라이브)\s*)?"
+        r"(?:예정(?:이|은|을)?\s*|일정(?:이|은|을)?\s*|시간(?:이|은|을)?\s*)?"
+        r"(?:정정|변경|조정|연기)(?:\s*(?:되었|됐|되어|돼|되|했|하였|해서|합니다|해요|되어서))",
+        first):
+        return None
+    old_prefix = SEP.split(source[:old.start()])[-1]
+    new_prefix = SEP.split(between)[-1]
+    new_suffix = SEP.split(source[new.end():], maxsplit=1)[0]
+    new_clause = new_prefix + new.group() + new_suffix
+    if not re.match(
+        r"^\s*(?:에|부터|으로|로)?\s*(?:방송|생방|라이브)\s*"
+        r"(?:에서\s*만나|시작|예정|합니다|해요|할게|할께|하겠습니다|켜|킵|킬|입니다|이에요)",
+        new_suffix):
+        return None
+    if (_TENTATIVE.search(old_prefix + first + new_clause)
+            or re.search(r"정정\s*취소|변경\s*취소|(?:정정|변경)(?:되지|하지)\s*않|휴방|취소|스페이스|혹은|또는|방종|종료|미정|아니|아닙",
+                         old_prefix + first + new_clause)):
+        return None
+    # A personal appointment being changed is not a broadcast correction.
+    # A reason ("회의로/회의루/회의 때문에") may precede the old clock.
+    personal = list(_NON_BROADCAST.finditer(old_prefix))
+    if personal and not re.match(r"\s*(?:으?로|루|때문에|땜에|때문이라)\s*$",
+                                 old_prefix[personal[-1].end():]):
+        return None
+    if not re.search(r"방송|생방|라이브", normalize(title) + "\n" + source[:old.end()] + first):
+        # A bare clock correction needs prior broadcast context.
+        return None
+    from notice_analyzer import _DATE_TOKEN
+    def scoped_days(text):
+        # Resolve all written dates rather than letting a relative-day
+        # priority rule silently hide a contradictory date.
+        days = set()
+        for marker in _DATE_TOKEN.finditer(text):
+            day = day_for(marker.group(), posted, resolve)
+            if not day:
+                return None
+            days.add(day)
+        week_match = _WEEK.search(text)
+        for marker in _WEEKDAY.finditer(text):
+            day = _week_day(marker.group(), posted, week_match["week"] if week_match else None)
+            if not day:
+                return None
+            days.add(day)
+        if re.search(r"이따", text):
+            days.add(posted.date().isoformat())
+        return days
+
+    prior = next((line for line in reversed(clauses(source[:old.start()]))
+                  if re.search(r"방송|생방|라이브", line)), "")
+    scopes = [scoped_days(text) for text in (normalize(title), old_prefix, new_clause, prior)]
+    if any(days is None for days in scopes):
+        return None
+    dates = set().union(*scopes)
+    if len(dates) != 1:
+        return None
+    day = next(iter(dates))
+    choices = _choices(new)
+    if len(choices) != 1:
+        return None
+    clock = _fmt(choices[0])
+    if day == posted.date().isoformat() and choices[0] < posted.hour * 60 + posted.minute:
+        return None
+    if choices == _choices(old):
+        return None
+    return {
+        "body": source[:old.start()] + source[old.end():],
+        "date": day, "time": clock,
+        "superseded_clock": old.group().strip(),
+        "evidence": source[old.start():new.end()+len(new_suffix)].strip(),
+    }
