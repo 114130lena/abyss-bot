@@ -513,6 +513,38 @@ def gallery(root,query="",page=0,group="",sort="new",favorites=False,owner=""):
     return """<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABYSS · 팬아트</title><style>"""+GALLERY_CSS+"""</style></head><body><aside class="sidebar" id="gallery-sidebar" aria-label="팬아트 갤러리 메뉴"><button type="button" id="gallery-close" class="drawer-close" aria-label="메뉴 닫기">×</button><div class="brand">ABYSS<small>PRIVATE GALLERY</small></div><div class="nav-group">보관함</div><nav aria-label="게시글 보기">"""+modes+"""</nav><div class="nav-group">캐릭터</div><nav aria-label="캐릭터 분류">"""+tabs+"""</nav><div class="sidebar-bottom">"""+account+"""<a class="back-link" href="https://114130lena.github.io/abyss-bot/">← 운영센터</a><form method="post" action="/fanart-archive/logout"><button>로그아웃</button></form></div></aside><button type="button" class="drawer-backdrop" id="gallery-backdrop" aria-label="메뉴 닫기" tabindex="-1" hidden></button><main id="gallery-main"><header><button type="button" class="drawer-open" id="gallery-menu" aria-label="갤러리 메뉴 열기" aria-controls="gallery-sidebar" aria-expanded="false">☰</button><div class="header-title"><h1>팬아트 갤러리</h1><small>"""+esc(current)+"""</small></div><div class="header-actions"><button type="button" id="gallery-theme" aria-label="화면 색상 전환">라이트 모드</button></div></header><form class="search"><input type="search" name="q" aria-label="작가 · 원문 검색" placeholder="작가 · 원문 검색" value=""" + '"' + esc(query,quote=True)+'"><input type="hidden" name="group" value="'+esc(group,quote=True)+'"><input type="hidden" name="favorites" value="'+str(int(favorites))+'"><select name="sort" aria-label="정렬">'+options+'</select><button>검색</button></form><div class="results"><strong>'+str(total)+'개 게시글</strong><span>'+str(page+1)+' 페이지</span></div><div class="grid">'+(''.join(cards) or '<p>표시할 게시글이 없습니다.</p>')+'</div><nav id="gallery-pages" aria-label="게시글 페이지">'+pages+'</nav><div id="favorite-status" role="status" aria-live="polite"></div><script src="favorite.js" defer></script></main></body></html>'
 
 
+# Fixed public channel statistics only. This cache contains no gallery data,
+# credentials, request parameters, or server resource information.
+LIVE_STATS_ORIGIN = "https://114130lena.github.io"
+LIVE_STATS_LOCK = threading.Lock()
+LIVE_STATS_BODY = b'{"version":1,"checked_at":null,"creators":{}}'
+
+def refresh_public_live_stats():
+    try:
+        from creator_public_metrics import collect, merge
+    except ImportError:
+        from scripts.creator_public_metrics import collect, merge
+    global LIVE_STATS_BODY
+    previous = {}
+    while True:
+        started = time.monotonic()
+        try:
+            data = merge(previous, collect())
+            # Only public metrics needed by the main dashboard; never send sample histories.
+            for row in data["creators"].values():
+                row.pop("samples", None)
+                row.pop("average", None)
+                row.pop("sample_count", None)
+                row.pop("youtube", None)
+                row.pop("youtube_at", None)
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            previous = data
+            with LIVE_STATS_LOCK:
+                LIVE_STATS_BODY = body
+        except Exception as exc:
+            logging.warning("PUBLIC_LIVE_STATS unavailable: %s", type(exc).__name__)
+        time.sleep(max(10, 60 - (time.monotonic() - started)))
+
 class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
         return self.headers.get("Host","") in ("127.0.0.1:18765","localhost:18765")
@@ -647,6 +679,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             self.send_error(403);return
         u=urlsplit(self.path); q=parse_qs(u.query)
+        if u.path=="/creator-live.json" and not u.query:
+            # Only this fixed aggregate is intentionally public; the gallery
+            # authentication check remains mandatory for every other path.
+            with LIVE_STATS_LOCK:
+                body=LIVE_STATS_BODY
+            self.send_response(200)
+            self.send_header("Content-Type","application/json; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Access-Control-Allow-Origin",LIVE_STATS_ORIGIN)
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if not valid_session(ROOT,self.cookie_token(),auth_config()):
             if u.path=="/":
                 self.html_response(200,login_page());return
@@ -708,6 +754,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
 
 if __name__=="__main__":
+    threading.Thread(target=refresh_public_live_stats,name="public-live-stats",daemon=True).start()
     threading.Thread(target=warm_previews,name="gallery-preview-warm",daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1",18765),Handler).serve_forever()
 
