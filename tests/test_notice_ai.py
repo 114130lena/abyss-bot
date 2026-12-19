@@ -203,6 +203,57 @@ class NoticeAIValidationTests(unittest.TestCase):
                     self.assertEqual(context["body"], "20일 휴방입니다.")
                     self.assertEqual(context["verified_examples"][0]["evidence"], body)
 
+    def test_learning_retains_old_and_more_than_eighty_unique_examples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice_schedule_state.json"
+            learning = path.with_name("notice_ai_learning.json")
+            with patch.object(notice, "SCHEDULE_FILE", path):
+                for i in range(85):
+                    body = "오래전 방송 공지: %d회차 휴방입니다." % i
+                    event = {"date":"2025-01-02","status":"break","time":"","topic":"unspecified",
+                             "kind":"🌙 휴방 안내","confidence":"explicit","evidence":body}
+                    notice_ai._remember_verified("방송 일정", body, "2025-01-01T12:00:00+09:00", event)
+                self.assertEqual(len(notice._read(learning)["examples"]),85)
+                self.assertEqual(len(notice_ai._learning_examples("방송 일정","오래전 방송 공지 휴방입니다")),3)
+                # Same language and outcome on another publication date is not a new lesson.
+                event["date"]="2025-02-02"
+                notice_ai._remember_verified("방송 일정",body,"2025-02-01T12:00:00+09:00",event)
+                self.assertEqual(len(notice._read(learning)["examples"]),85)
+
+    def test_learning_prunes_rejected_and_malformed_rows_without_relearning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice_schedule_state.json"
+            learning=path.with_name("notice_ai_learning.json")
+            with patch.object(notice, "SCHEDULE_FILE", path):
+                body="19일 휴방입니다."
+                event=notice_ai._verified_event(self.row(body),TITLE,body,POST)
+                notice_ai._remember_verified(TITLE,body,POST,event)
+                data=notice._read(learning)
+                data["examples"][0]["review"]="incorrect"
+                data["examples"].append({"published":POST,"time":"99:99"})
+                notice._save(learning,data)
+                self.assertEqual(notice_ai._learning_examples(TITLE,body),[])
+                self.assertEqual(notice._read(learning)["examples"],[])
+                self.assertEqual(len(notice._read(learning)["rejected"]),1)
+                notice_ai._remember_verified(TITLE,body,POST,event)
+                self.assertEqual(notice._read(learning)["examples"],[])
+
+    def test_learning_replaces_verified_same_article_not_independent_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"notice_schedule_state.json"
+            learning=path.with_name("notice_ai_learning.json")
+            with patch.object(notice,"SCHEDULE_FILE",path):
+                def remember(clock,source):
+                    body="오늘 오후 "+str(int(clock[:2])-12)+"시 방송합니다."
+                    event={"date":"2026-12-18","status":"scheduled","time":clock,
+                           "topic":"unspecified","kind":"📺 방송 예고","confidence":"explicit","evidence":body}
+                    notice_ai._remember_verified(TITLE,body,POST,event,source=source,group="sakihane")
+                remember("19:00",URL)
+                remember("20:00",URL.replace("1169278","1169279"))
+                self.assertEqual(len(notice._read(learning)["examples"]),2)
+                remember("21:00",URL)
+                self.assertEqual({row["time"] for row in notice._read(learning)["examples"]},{"20:00","21:00"})
+
     def test_bounded_queue_deduplicates_and_never_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(notice_ai, "USAGE_FILE", Path(tmp) / "usage.json"), \
@@ -219,4 +270,5 @@ class NoticeAIValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 

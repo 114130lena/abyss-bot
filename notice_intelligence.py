@@ -439,7 +439,7 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
                 if diag.get("clock_correction") and event.get("kind") == "🔄 일정 변경 안내":
                     try:
                         from notice_ai import _remember_verified
-                        _remember_verified(title, body, published, event)
+                        _remember_verified(title, body, published, event, source=url, group=group)
                     except Exception:
                         logging.warning("NOTICE_AI_LEARNING_UNAVAILABLE")
         _record_analysis_evidence(group,title,body,published,url,events,diagnostics,state,_read(SCHEDULE_FILE))
@@ -873,4 +873,5 @@ def public_correction_quality(root=ROOT,now=None):
             "unchanged":sum(v.get("status")=="unchanged" for v in rows),
             "review_required":sum(v.get("status")=="review_required" for v in rows),
             "unverified":sum(v.get("status") not in ("updated","unchanged","review_required") for v in rows)}
+
 
