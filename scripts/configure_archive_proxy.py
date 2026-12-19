@@ -52,6 +52,11 @@ def main():
     if len(matches)!=1:
         raise SystemExit("Expected existing unique HTTPS host block; no changes made")
     block=("    # ABYSS_ARCHIVE_BEGIN\n"
+           "    handle /creator-live.json {\n"
+           "        reverse_proxy 127.0.0.1:18765 {\n"
+           "            header_up Host 127.0.0.1:18765\n"
+           "        }\n"
+           "    }\n"
            "    handle_path /fanart-archive/* {\n"
 
            "        reverse_proxy 127.0.0.1:18765 {\n"
@@ -79,3 +84,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
