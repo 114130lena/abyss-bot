@@ -6,6 +6,7 @@ import time
 import os
 from pathlib import Path
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 
 CREATORS = {
     "hanayo": ("49d2c3cf8f0b2843d934ec15e82bb54c", "UCHAr9pWGS30akL4MQCQT4uQ"),
@@ -22,6 +23,20 @@ def number(value):
 
 def clean(value, limit=300):
     return value.strip()[:limit] if isinstance(value, str) else ""
+
+def profile_url(value):
+    """Publish only HTTPS public Naver image CDN profile URLs."""
+    if not isinstance(value,str) or len(value)>2048 or any(ord(c)<33 for c in value):
+        return None
+    try:
+        u=urlsplit(value)
+        host=u.hostname or ""
+        if (u.scheme=="https" and (host=="pstatic.net" or host.endswith(".pstatic.net"))
+                and not u.username and not u.password and u.port in (None,443) and u.path):
+            return value
+    except ValueError:
+        pass
+    return None
 
 def fetch(url):
     req = Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9,ko;q=0.7"})
@@ -120,7 +135,12 @@ def collect():
         state = live.get("status")
         if state not in ("OPEN", "CLOSED"):
             state = "CLOSED" if channel.get("openLive") is False else "UNKNOWN"
+        live_channel=live.get("channel")
+        image=profile_url(channel.get("channelImageUrl"))
+        if not image and isinstance(live_channel,dict):
+            image=profile_url(live_channel.get("channelImageUrl"))
         value = {"status": state, "followers": number(channel.get("followerCount")),
+                 "profile_url":image,
                  "viewers": number(live.get("concurrentUserCount")) if state == "OPEN" else None,
                  "title": clean(live.get("liveTitle")) if state == "OPEN" else "",
                  "category": clean(live.get("liveCategoryValue"), 80) if state == "OPEN" else "",
@@ -170,6 +190,9 @@ def merge(previous, current, now=None):
             else:
                 entry[field] = old.get(field)
                 entry[field+"_at"] = old.get(field+"_at")
+        image=profile_url(row.get("profile_url"))
+        entry["profile_url"]=image or profile_url(old.get("profile_url"))
+        entry["profile_url_at"]=checked if image else old.get("profile_url_at") if entry["profile_url"] else None
         output["creators"][key] = entry
     return output
 
