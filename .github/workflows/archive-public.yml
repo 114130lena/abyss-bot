@@ -260,8 +260,12 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
         run: |
           if timeout 75 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=8 "$SSH_USER@$SSH_HOST" 'python3 -' < source/scripts/creator_public_metrics.py > /tmp/creator-metrics.json; then
+            # Public YouTube pages may be unavailable from one network. Try the
+            # official channel handle independently on the runner if needed.
+            timeout 40 python source/scripts/creator_public_metrics.py --youtube-fallback /tmp/creator-metrics.json || true
             python source/scripts/creator_public_metrics.py --merge /tmp/creator-metrics.json creator-metrics.json
           else
             echo '::warning::Public creator metrics unavailable; retaining previous snapshot'

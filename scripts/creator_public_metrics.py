@@ -2,8 +2,8 @@
 import argparse
 import json
 import re
-import sys
 import time
+import os
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -11,6 +11,7 @@ CREATORS = {
     "hanayo": ("49d2c3cf8f0b2843d934ec15e82bb54c", "UCHAr9pWGS30akL4MQCQT4uQ"),
     "sakihane": ("36ddb9bb4f17593b60f1b63cec86611d", "UC0YQnenKBCu5sGb7H61n6HA"),
 }
+YOUTUBE_HANDLES = {"hanayo": "@HanayoHiyori", "sakihane": "@Sakihanechannel"}
 API = "https://api.chzzk.naver.com/service"
 WINDOW = 30 * 86400
 BUCKET = 600
@@ -23,7 +24,7 @@ def clean(value, limit=300):
     return value.strip()[:limit] if isinstance(value, str) else ""
 
 def fetch(url):
-    req = Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.7"})
+    req = Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9,ko;q=0.7"})
     with urlopen(req, timeout=8) as response:
         data = response.read(8_000_001)
     if len(data) > 8_000_000:
@@ -64,11 +65,34 @@ def subscriber_text(page):
         data, _ = json.JSONDecoder().raw_decode(page[match.end():])
         header = data.get("header", {})
         for value in walk(header):
-            if isinstance(value, str) and re.fullmatch(r'(?:구독자\s*[\d,.]+\s*[천만억]?\s*명|[\d,.]+\s*[KMB]?\s+subscribers?)', value.strip(), re.I):
+            if isinstance(value, str) and re.fullmatch(r'(?:구독자\s*[\d,.]+\s*[천만억]?\s*명|[\d,.]+\s*[천만억]?\s*명\s*구독자|[\d,.]+\s*[KMB]?\s+subscribers?)', value.strip(), re.I):
                 return value.strip()
     except (ValueError, AttributeError, TypeError):
         pass
     return None
+
+def youtube_subscribers(key, channel_id, fallback=False):
+    # Primary: public channel page. A separate runner can retry the official
+    # handle page; use the optional official Data API only when a key exists.
+    if fallback:
+        api_key = os.environ.get("YOUTUBE_DATA_API_KEY", "").strip()
+        if api_key:
+            from urllib.parse import urlencode
+            try:
+                query = urlencode({"part":"statistics","id":channel_id,"key":api_key})
+                data = json.loads(fetch("https://www.googleapis.com/youtube/v3/channels?"+query))
+                row = next((v for v in data.get("items", []) if v.get("id")==channel_id), {})
+                stats = row.get("statistics", {})
+                count = stats.get("subscriberCount")
+                if stats.get("hiddenSubscriberCount") is not True and isinstance(count,str) and count.isdigit():
+                    return format(int(count),",")+" subscribers"
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+    url = f"https://www.youtube.com/{YOUTUBE_HANDLES[key]}/about?hl=en&gl=US" if fallback else f"https://www.youtube.com/channel/{channel_id}?hl=en&gl=US"
+    try:
+        return subscriber_text(fetch(url))
+    except (OSError, ValueError):
+        return None
 
 def rank_list(data):
     rows = data.get("data")
@@ -103,10 +127,7 @@ def collect():
                  "started": clean(live.get("openDate"), 40) if state == "OPEN" else "",
                  "live_id": str(live.get("liveId") or "")[:40] if state == "OPEN" else "",
                  "rank": None, "youtube": None}
-        try:
-            value["youtube"] = subscriber_text(fetch(f"https://www.youtube.com/channel/{yt}?hl=ko"))
-        except (OSError, ValueError):
-            pass
+        value["youtube"] = youtube_subscribers(key, yt)
         result["creators"][key] = value
     ranks = rank_list(content(f"{API}/v1/lives?size=20"))
     result["ranking_size"] = ranks.get("size")
@@ -155,7 +176,17 @@ def merge(previous, current, now=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--merge", nargs=2, metavar=("SNAPSHOT", "OUTPUT"))
+    parser.add_argument("--youtube-fallback", metavar="SNAPSHOT")
     args = parser.parse_args()
+    if args.youtube_fallback:
+        path = Path(args.youtube_fallback)
+        snapshot = json.loads(path.read_text())
+        for key, (_, yt) in CREATORS.items():
+            row = snapshot["creators"][key]
+            if not row.get("youtube"):
+                row["youtube"] = youtube_subscribers(key, yt, fallback=True)
+        path.write_text(json.dumps(snapshot, ensure_ascii=False))
+        return
     if not args.merge:
         print(json.dumps(collect(), ensure_ascii=False))
         return
