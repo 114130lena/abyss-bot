@@ -34,7 +34,7 @@ jobs:
           import os,json,requests
           from urllib.parse import urlsplit
           from dotenv import load_dotenv
-          load_dotenv()
+          load_dotenv('/home/ubuntu/chzzk-bot/.env')
           from cafe_notifier import WEBHOOK_URL
           from discord_event_dedup import get_receipt
           from discord_message_sync import cafe_webhook_identity,cafe_history_receipt
