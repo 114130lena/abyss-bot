@@ -21,7 +21,7 @@ def _read(root):
     if not isinstance(value,dict): raise ValueError("invalid recovery state")
     return value
 
-def observe(name,ok,root=ROOT,now=None,reason=None):
+def observe(name,ok,root=ROOT,now=None,reason=None,route=None):
     if name not in SERVICES: raise ValueError("unknown service")
     root=Path(root); now=int(time.time() if now is None else now)
     with LOCK:
@@ -32,6 +32,8 @@ def observe(name,ok,root=ROOT,now=None,reason=None):
             if ok and old.get("status")=="retrying": row["last_recovered"]=now
             elif old.get("last_recovered"): row["last_recovered"]=old["last_recovered"]
             if reason in ("authentication","permission","rate_limit","upstream","network","unknown","backup_retry"): row["reason"]=reason
+            if name=="youtube" and route in ("websub","rss","mixed"):
+                row["route"]=route
             state[name]=row
             root.mkdir(parents=True,exist_ok=True)
             fd,tmp=tempfile.mkstemp(dir=root,prefix=".recovery-")
@@ -54,6 +56,8 @@ def public_status(root=ROOT):
         rows[name]={k:raw.get(k) if type(raw.get(k)) is int else None for k in ("failures","checked_at","last_success","recovered","last_recovered")}
         rows[name]["status"]=raw.get("status") if raw.get("status") in ("normal","retrying") else "unverified"
         rows[name]["reason"]=raw.get("reason") if raw.get("reason") in ("authentication","permission","rate_limit","upstream","network","unknown","backup_retry") else None
+        if name=="youtube" and raw.get("route") in ("websub","rss","mixed"):
+            rows[name]["route"]=raw["route"]
         checked=rows[name]["checked_at"]
         if checked is None or not 0<=now-checked<=STALE_SECONDS[name]: rows[name]["status"]="unverified"
     disk=shutil.disk_usage(root)
@@ -730,4 +734,5 @@ def operational_indicators(data,now=None):
                        "mean_observed_recovery_seconds":round(sum(durations)/len(durations),1) if durations else None,
                        "max_observed_recovery_seconds":max(durations) if durations else None}
     return {"window_days":7,"incidents":groups}
+
 

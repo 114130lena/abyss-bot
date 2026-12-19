@@ -22,6 +22,34 @@ SECRET = os.getenv("YOUTUBE_WEBSUB_SECRET", "").encode()
 PORT = int(os.getenv("YOUTUBE_WEBSUB_PORT", "8765"))
 HUB = "https://pubsubhubbub.appspot.com/subscribe"
 LEASE = 432000
+_HEALTH_LOCK = threading.Lock()
+_LEASES = {}
+_PENDING = {}
+_SERVER_THREAD = None
+_PUSH_FAILED = False
+
+
+def primary_ready(channel):
+    """Verified, unexpired lease and live receiver; a request alone is insufficient."""
+    with _HEALTH_LOCK:
+        return (not _PUSH_FAILED and _SERVER_THREAD is not None
+                and _SERVER_THREAD.is_alive() and _LEASES.get(channel, 0) > time.monotonic())
+
+
+def _mark_push(ok):
+    global _PUSH_FAILED
+    with _HEALTH_LOCK:
+        _PUSH_FAILED = not ok
+
+
+def _mark_lease(channel, mode, duration):
+    with _HEALTH_LOCK:
+        if mode == "unsubscribe":
+            _LEASES.pop(channel, None)
+        elif _PENDING.get(channel, 0) > time.monotonic() and 0 < duration <= LEASE:
+            _LEASES[channel] = time.monotonic() + duration
+            _PENDING.pop(channel, None)
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -48,6 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        try:
+            duration = int(params.get("hub.lease_seconds", ["0"])[0])
+        except (TypeError, ValueError):
+            duration = 0
+        _mark_lease(topic_id, mode, duration)
 
     def do_POST(self):
         if urlparse(self.path).path != urlparse(CALLBACK).path:
@@ -72,8 +105,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         try:
-            receive_websub_feed(data)
+            channel = receive_websub_feed(data)
+            if channel:
+                _mark_push(True)
         except Exception:
+            _mark_push(False)
             logging.exception("WebSub update processing failed")
             self.send_error(500)
             return
@@ -86,8 +122,14 @@ def renew_subscriptions():
     """Renew at 24-hour intervals; each subscription requests a 5-day lease."""
     while True:
         for channel in load_channel_ids():
+            with _HEALTH_LOCK:
+                # Renew only near expiry, including after a failed request.
+                if _LEASES.get(channel, 0) - time.monotonic() > 86400 * 2:
+                    continue
             topic = "https://www.youtube.com/xml/feeds/videos.xml?channel_id=" + channel
             try:
+                with _HEALTH_LOCK:
+                    _PENDING[channel] = time.monotonic() + 300
                 response = requests.post(HUB, data={
                     "hub.callback": CALLBACK, "hub.topic": topic,
                     "hub.mode": "subscribe",
@@ -99,7 +141,9 @@ def renew_subscriptions():
                 logging.info("YouTube WebSub subscription requested: %s", channel)
             except Exception as exc:
                 logging.warning("YouTube WebSub subscription failed for %s: %s", channel, exc)
-        time.sleep(86400)
+        # Reattempt unverified subscriptions sooner, without spamming known
+        # good leases. An accepted request without a challenge is not a lease.
+        time.sleep(300 if any(not primary_ready(c) for c in load_channel_ids()) else 86400)
 
 
 def start_websub():
@@ -110,7 +154,10 @@ def start_websub():
     if parsed.scheme != "https" or not parsed.netloc or len(SECRET) < 24:
         logging.error("YouTube WebSub disabled: invalid public HTTPS URL or weak secret")
         return
+    global _SERVER_THREAD
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    threading.Thread(target=server.serve_forever, name="youtube-websub-http", daemon=True).start()
+    _SERVER_THREAD = threading.Thread(target=server.serve_forever, name="youtube-websub-http", daemon=True)
+    _SERVER_THREAD.start()
     threading.Thread(target=renew_subscriptions, name="youtube-websub-renew", daemon=True).start()
     logging.info("YouTube WebSub listening on localhost:%s", PORT)
+

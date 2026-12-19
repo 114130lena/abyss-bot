@@ -250,22 +250,38 @@ def _fx_image_map(username):
     return found
 
 
+_BACKUP_SWEEP_SECONDS = 900
+_last_backup_sweep = float("-inf")
+
+
 def _fetch_merged_posts(include_backups=True, on_batch=None):
     """Poll all configured RSS sources concurrently and deduplicate post IDs."""
     posts_by_id = {}
     successes = 0
     # Authenticated Bluebird events were baselined by its independent producer.
     # Route through our existing on_batch/seen/ledger, NEVER its Discord webhook.
-    from x_fx_feed import fetch_bluebird_events
+    global _last_backup_sweep
+    from x_fx_feed import fetch_bluebird_events, bluebird_primary_health
     bluebird = fetch_bluebird_events(USERNAME)
+    health = bluebird_primary_health(USERNAME)
+    primary_ok = bluebird is not None and health is True
     if bluebird is not None:
-        successes = 1
+        # An explicit failed account with buffered events is not a healthy poll.
+        successes = int(health is not False)
         for item in bluebird:
             posts_by_id[item["id"]] = item
         if on_batch is not None and bluebird:
             on_batch(bluebird)
+    now = time.monotonic()
+    if primary_ok and now - _last_backup_sweep < _BACKUP_SWEEP_SECONDS:
+        return sorted(posts_by_id.values(), key=lambda p: int(p["id"]))
+    # Healthy primary: infrequent independent backfill. Otherwise immediately
+    # try every available backup, still respecting each provider's breaker.
+    _last_backup_sweep = now
     feeds = list(ALL_FEEDS)
     if not feeds:
+        if primary_ok:
+            return sorted(posts_by_id.values(), key=lambda p: int(p["id"]))
         raise ValueError("X RSS 서버가 설정되지 않았습니다")
     with ThreadPoolExecutor(max_workers=min(len(feeds) + 1, 5)) as pool:
         futures = {pool.submit(feed_health.timed_fetch, _fetch_posts, source): source for source in feeds if feed_health.active(source)}
@@ -284,7 +300,7 @@ def _fetch_merged_posts(include_backups=True, on_batch=None):
             try:
                 items = future.result()
             except (requests.RequestException, ET.ParseError, ValueError, OSError) as exc:
-                logging.warning("X RSS 서버 조회 실패: %s (%s)", source, exc)
+                (logging.info if primary_ok else logging.warning)("X 보조 수집 조회 실패: %s (%s)", source, type(exc).__name__)
                 continue
             successes += 1
             for post in items:

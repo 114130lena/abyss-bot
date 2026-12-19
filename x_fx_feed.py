@@ -221,3 +221,29 @@ def fetch_bluebird_events(username, now=None):
     if not result and isinstance(account_health, dict) and account_health.get("status") != "normal":
         return None
     return sorted(result, key=lambda item: int(item["id"]))
+
+
+
+# Primary health must be per account, not just a recently rewritten bridge file.
+def bluebird_primary_health(username, now=None):
+    if os.getenv("X_BLUEBIRD_BRIDGE_ENABLED", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return False
+    account = str(username or "").lstrip("@").casefold()
+    now = int(now if now is not None else __import__("time").time())
+    try:
+        if BLUEBIRD_BRIDGE_PATH.stat().st_size > 1_500_000:
+            return False
+        data = json.loads(BLUEBIRD_BRIDGE_PATH.read_text(encoding="utf-8"))
+        updated = data.get("updated_at")
+        if data.get("version") != 1 or type(updated) is not int or not 0 <= now-updated <= _BLUEBIRD_MAX_STALENESS:
+            return False
+        health = data.get("health")
+        if not isinstance(health, dict) or account not in health:
+            return None  # Legacy snapshots cannot suppress supplemental polling.
+        row = health[account]
+        last = row.get("last_success")
+        return row.get("status") == "normal" and type(last) is int and 0 <= now-last <= _BLUEBIRD_MAX_STALENESS
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False

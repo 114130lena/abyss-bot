@@ -131,6 +131,21 @@ _state_lock = threading.RLock()
 failures = 0
 _channel_failures = {}
 _channel_retry_at = {}
+_channel_delivery_failures = set()
+_last_rss_attempt = {}
+_last_rss_success = {}
+_last_effective = None
+_SECONDARY_RSS_INTERVAL = 300
+
+
+def _websub_ready(channel_id):
+    try:
+        from youtube_websub import primary_ready
+        # Until a baseline exists WebSub intentionally ignores incoming videos.
+        return channel_id in _load_seen() and primary_ready(channel_id)
+    except (OSError, ValueError, ImportError):
+        return False
+
 # WebSub remains primary, but RSS must recover quickly from temporary outages.
 _RSS_FAILURE_BASE = max(60, int(os.getenv("YOUTUBE_RSS_FAILURE_RETRY_SECONDS", "120")))
 _RSS_FAILURE_MAX = 1800
@@ -185,7 +200,7 @@ def _fetch_uploads(channel_id):
         # YouTube sometimes serves 404 for existing channels. The uploads
         # playlist is an independent public RSS URL (UU + UC suffix).
         fallback = True
-        logging.warning("YOUTUBE_RSS_FALLBACK channel=%s status=%s", channel_id, code)
+        logging.info("YOUTUBE_RSS_FALLBACK channel=%s status=%s", channel_id, code)
         res = _request_session().get(feed, params={"playlist_id": "UU" + channel_id[2:]}, timeout=15)
         res.raise_for_status()
     root = ET.fromstring(res.content)
@@ -257,58 +272,81 @@ def check_youtube():
 
 
 def _check_youtube_channels(channel_ids):
-    """Fetch eligible feeds concurrently, commit each event under the dedup lock."""
+    """WebSub primary; RSS reconciles periodically and takes over if unavailable."""
+    global _last_effective
+    now = time.monotonic()
+    primary = {cid: _websub_ready(cid) for cid in channel_ids}
     ready = [cid for cid in channel_ids
-             if time.monotonic() >= _channel_retry_at.get(cid, 0)]
-    if not ready:
-        return
-    all_ok = True
+             if now >= _channel_retry_at.get(cid, 0)
+             and (not primary[cid] or cid in _channel_delivery_failures
+                  or now - _last_rss_attempt.get(cid, -1e9) >= _SECONDARY_RSS_INTERVAL)]
     reason = None
-    with ThreadPoolExecutor(max_workers=min(3, len(ready))) as pool:
-        pending = {pool.submit(_fetch_uploads, channel_id): channel_id
-                   for channel_id in ready}
-        for future in as_completed(pending):
-            channel_id = pending[future]
-            try:
-                videos = future.result()
-                with _state_lock:
-                    # WebSub may have delivered while RSS was fetching. Reload
-                    # state only AFTER the network call, preventing stale writes.
-                    seen = _load_seen()
-                    if channel_id not in seen:
-                        seen[channel_id] = [v["id"] for v in videos][-100:]
-                        _save_seen(seen)
-                        logging.info("YouTube %s: initialized with %d previous uploads",
-                                     channel_id, len(videos))
-                    else:
-                        ids = set(seen[channel_id])
-                        for video in videos:
-                            if video["id"] in ids:
-                                continue
-                            _notify(video)
-                            seen[channel_id] = (seen[channel_id] + [video["id"]])[-100:]
-                            ids.add(video["id"])
+    critical_attempt = False
+    if ready:
+        with ThreadPoolExecutor(max_workers=min(3, len(ready))) as pool:
+            pending = {pool.submit(_fetch_uploads, cid): cid for cid in ready}
+            for future in as_completed(pending):
+                cid = pending[future]
+                _last_rss_attempt[cid] = time.monotonic()
+                phase = "fetch"
+                try:
+                    videos = future.result()
+                    phase = "delivery"
+                    with _state_lock:
+                        seen = _load_seen()
+                        if cid not in seen:
+                            seen[cid] = [v["id"] for v in videos][-100:]
                             _save_seen(seen)
-                            logging.info("YouTube notification sent: %s", video["url"])
-                _channel_failures[channel_id] = 0
-                _channel_retry_at.pop(channel_id, None)
-            except (requests.RequestException, ET.ParseError, ValueError, OSError) as exc:
-                from recovery_manager import classify_failure
-                all_ok = False
-                reason = classify_failure(exc)
-                count = _channel_failures.get(channel_id, 0) + 1
-                _channel_failures[channel_id] = count
-                delay = min(_RSS_FAILURE_MAX, _RSS_FAILURE_BASE * (2 ** min(count - 1, 3)))
-                status_code = getattr(getattr(exc, "response", None), "status_code", None)
-                if status_code in (403, 429):
-                    delay = max(delay, 1800)
-                _channel_retry_at[channel_id] = time.monotonic() + delay
-                logging.warning("YOUTUBE_RSS_BACKOFF channel=%s seconds=%d failures=%d error=%s",
-                                channel_id, delay, count, type(exc).__name__)
-                warn_failure("YouTube " + channel_id, count, exc)
-                continue
-    from recovery_manager import observe
-    observe("youtube", all_ok and not any(_channel_failures.get(cid,0) for cid in channel_ids), reason=reason)
+                            logging.info("YouTube %s: initialized with %d previous uploads", cid, len(videos))
+                        else:
+                            ids = set(seen[cid])
+                            for video in videos:
+                                if video["id"] in ids:
+                                    continue
+                                _notify(video)
+                                seen[cid] = (seen[cid] + [video["id"]])[-100:]
+                                ids.add(video["id"])
+                                _save_seen(seen)
+                                logging.info("YouTube notification sent: %s", video["url"])
+                    _channel_delivery_failures.discard(cid)
+                    _channel_failures[cid] = 0
+                    _channel_retry_at.pop(cid, None)
+                    _last_rss_success[cid] = time.monotonic()
+                except (requests.RequestException, ET.ParseError, ValueError, OSError, RuntimeError) as exc:
+                    from recovery_manager import classify_failure
+                    count = _channel_failures.get(cid, 0) + 1
+                    _channel_failures[cid] = count
+                    delay = min(_RSS_FAILURE_MAX, _RSS_FAILURE_BASE * (2 ** min(count - 1, 3)))
+                    code = getattr(getattr(exc, "response", None), "status_code", None)
+                    if code in (403, 429):
+                        delay = max(delay, 1800)
+                    _channel_retry_at[cid] = time.monotonic() + delay
+                    if phase == "delivery":
+                        _channel_delivery_failures.add(cid)
+                    if phase == "fetch" and _websub_ready(cid) and cid not in _channel_delivery_failures:
+                        logging.info("YOUTUBE_SECONDARY_RSS_UNAVAILABLE channel=%s retry_seconds=%d", cid, delay)
+                    else:
+                        critical_attempt = True
+                        reason = classify_failure(exc)
+                        logging.warning("YOUTUBE_RSS_BACKOFF channel=%s seconds=%d failures=%d error=%s",
+                                        cid, delay, count, type(exc).__name__)
+                        warn_failure("YouTube " + cid, count, exc)
+    # Do not call a deferred retry another failure; a verified primary route
+    # may keep the channel available, but delivery errors remain critical.
+    primary = {cid: _websub_ready(cid) for cid in channel_ids}
+    current = time.monotonic()
+    available = {
+        cid: cid not in _channel_delivery_failures and (
+            primary[cid] or (not _channel_failures.get(cid, 0)
+                             and current - _last_rss_success.get(cid, -1e9) <= 1800))
+        for cid in channel_ids
+    }
+    overall = all(available.values())
+    route = "websub" if all(primary.values()) else "rss" if not any(primary.values()) else "mixed"
+    if overall or critical_attempt or _last_effective is None or _last_effective != overall:
+        from recovery_manager import observe
+        observe("youtube", overall, reason=reason, route=route)
+    _last_effective = overall
 
 
 def receive_websub_feed(xml_bytes):
@@ -347,3 +385,5 @@ def receive_websub_feed(xml_bytes):
             known.add(video_id)
             _save_seen(seen)
             logging.info("YouTube WebSub notification sent: %s", video["url"])
+    return feed_channel
+

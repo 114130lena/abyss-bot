@@ -243,12 +243,24 @@ class BluebirdLiveBridgeTests(unittest.TestCase):
         import twitter_huya_notifier
         sample={"id":"2120220000000000000","source":"bluebird-twscraper"}
         batches=[]
-        with mock.patch("x_fx_feed.fetch_bluebird_events",return_value=[sample]),mock.patch("x_feed_health.active",return_value=False):
+        with mock.patch("x_fx_feed.fetch_bluebird_events",return_value=[sample]),mock.patch("x_fx_feed.bluebird_primary_health",return_value=True),mock.patch("x_feed_health.active",return_value=False):
             h=twitter_notifier._fetch_merged_posts(on_batch=batches.append)
             u=twitter_huya_notifier._fetch_merged_posts(on_batch=batches.append)
         self.assertEqual(h,[sample])
         self.assertEqual(u,[sample])
         self.assertEqual(batches,[[sample],[sample]])
+
+    def test_explicitly_failed_primary_still_emits_buffer_but_is_not_success(self):
+        import twitter_notifier
+        import twitter_huya_notifier
+        sample={"id":"2120220000000000000","source":"bluebird-twscraper"}
+        for module in (twitter_notifier,twitter_huya_notifier):
+            batches=[]
+            with mock.patch("x_fx_feed.fetch_bluebird_events",return_value=[sample]), \
+                 mock.patch("x_fx_feed.bluebird_primary_health",return_value=False), \
+                 mock.patch("x_feed_health.active",return_value=False):
+                self.assertIsNone(module._fetch_merged_posts(on_batch=batches.append))
+            self.assertEqual(batches,[[sample]])
 
     def test_workflow_has_no_discord_or_other_platform_mutations(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
@@ -307,3 +319,4 @@ class BluebirdFanartSearchTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
