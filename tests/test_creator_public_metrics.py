@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
-from scripts.creator_public_metrics import CREATORS, merge, rank_list, subscriber_text, WINDOW, youtube_subscribers, profile_url
+from scripts.creator_public_metrics import collect, CREATORS, merge, rank_list, subscriber_text, WINDOW, youtube_subscribers, profile_url
 
 class MetricsTests(unittest.TestCase):
     def snapshot(self, t, state="OPEN", viewers=100, followers=123, youtube="구독자 1.2만명"):
@@ -48,6 +48,18 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(b["creators"]["hanayo"]["profile_url"],url)
         self.assertEqual(b["creators"]["hanayo"]["profile_url_at"],t)
         self.assertIsNone(b["creators"]["sakihane"]["profile_url"])
+
+    def test_live_status_fallback_and_conflicting_closed(self):
+        def lookup(url):
+            if "/live-detail" in url:
+                return {"status":"CLOSED"} if CREATORS["sakihane"][0] in url else {}
+            if "/channels/" in url:
+                return {"openLive":True,"followerCount":120}
+            return {}
+        with patch("scripts.creator_public_metrics.content",side_effect=lookup):
+            snapshot=collect()
+        self.assertEqual(snapshot["creators"]["hanayo"]["status"],"OPEN")
+        self.assertEqual(snapshot["creators"]["sakihane"]["status"],"UNKNOWN")
 
     def test_same_bucket_and_stale(self):
         t=1900000200
