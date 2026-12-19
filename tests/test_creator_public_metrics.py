@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
-from scripts.creator_public_metrics import CREATORS, merge, rank_list, subscriber_text, WINDOW, youtube_subscribers
+from scripts.creator_public_metrics import CREATORS, merge, rank_list, subscriber_text, WINDOW, youtube_subscribers, profile_url
 
 class MetricsTests(unittest.TestCase):
     def snapshot(self, t, state="OPEN", viewers=100, followers=123, youtube="구독자 1.2만명"):
@@ -33,6 +33,22 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual((row["followers"],row["followers_at"]),(123,t+600))
         d=merge(c,self.snapshot(t+WINDOW+1800,"UNKNOWN",None,None,None),t+WINDOW+1800)
         self.assertIsNone(d["creators"]["hanayo"]["average"])
+    def test_profile_cdn_validation_and_last_known_value(self):
+        url="https://nng-phinf.pstatic.net/creator/avatar.png?type=f120_120"
+        self.assertEqual(profile_url(url),url)
+        for invalid in ("https://pstatic.net.evil.example/avatar.png","http://nng-phinf.pstatic.net/avatar.png","https://pstatic.net@evil.example/a","https://nng-phinf.pstatic.net:444/a","javascript:alert(1)","https://nng-phinf.pstatic.net/a\n"):
+            self.assertIsNone(profile_url(invalid))
+        t=1900000200
+        initial=self.snapshot(t)
+        initial["creators"]["hanayo"]["profile_url"]=url
+        a=merge({},initial,t)
+        later=self.snapshot(t+600)
+        later["creators"]["hanayo"]["profile_url"]="https://evil.example/image.png"
+        b=merge(a,later,t+600)
+        self.assertEqual(b["creators"]["hanayo"]["profile_url"],url)
+        self.assertEqual(b["creators"]["hanayo"]["profile_url_at"],t)
+        self.assertIsNone(b["creators"]["sakihane"]["profile_url"])
+
     def test_same_bucket_and_stale(self):
         t=1900000200
         a=merge({},self.snapshot(t),t)
