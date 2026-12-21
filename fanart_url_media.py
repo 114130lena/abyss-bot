@@ -52,6 +52,19 @@ def candidates(group):
         for url in images:
             if url not in post["images"] and len(post["images"]) < 4:
                 post["images"].append(url)
+        # Never infer the correspondence of a partial multi-image cache by
+        # array position. Single-image legacy records have an unambiguous
+        # source; new caches explicitly record the URL for each file.
+        cached = item.get("cached_files") or []
+        mapping = item.get("cached_media") or {}
+        if isinstance(mapping, dict) and isinstance(cached, list):
+            verified = {url: rel for url, rel in mapping.items()
+                        if url in images and isinstance(rel, str) and rel in cached}
+            if (len(item.get("image_urls", [])) == 1 and len(images) == 1
+                    and len(cached) == 1 and isinstance(cached[0], str)):
+                verified.setdefault(images[0], cached[0])
+            if verified:
+                post.setdefault("cached_media", {}).update(verified)
     # Restore previously approved local artwork even when it never entered the
     # newer X discovery review queue. Local entries have no public media URL.
     # Their curated banner JPEG is attached to Discord in send_webhook.
@@ -209,6 +222,8 @@ def apply(payload, group=None):
                          "banner":(picked["images"][0], picked["artist"], source)}
             if picked.get("local_path"):
                 selection["local_path"] = picked["local_path"]
+            if picked.get("cached_media"):
+                selection["cached_media"] = picked["cached_media"]
             return out, selection
     logging.warning("FANART_FALLBACK group=%s reason=no_footer_gallery",group)
     return payload,None
@@ -227,3 +242,4 @@ def mark_delivered(selection):
         used=history.setdefault(group,{})
         used[source]=datetime.now(timezone.utc).isoformat()
         write(HISTORY,history)
+

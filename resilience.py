@@ -24,12 +24,89 @@ def load_json(path, default):
     except FileNotFoundError:
         return default
 
-def _collect_x_image_attachments(prepared):
-    """Fetch up to four X photos concurrently; preserve original URLs on errors."""
+def _image_kind(raw):
+    """Validate attachment bytes, including truncated and non-image responses."""
     import io
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            kind = im.format
+            if kind not in ("JPEG", "PNG", "WEBP") or im.width * im.height > 24_000_000:
+                raise ValueError("Unsupported X image")
+            im.verify()
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Oversized X image dimensions") from exc
+    return {"JPEG": (".jpg", "image/jpeg"), "PNG": (".png", "image/png"),
+            "WEBP": (".webp", "image/webp")}[kind]
+
+
+def _x_image_cache_path(source):
+    import hashlib
+    return BASE_DIR / "notification_media" / (hashlib.sha256(source.encode()).hexdigest() + ".img")
+
+
+def _read_x_image_cache(source):
+    path = _x_image_cache_path(source)
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not 0 < path.stat().st_size <= 8_000_000:
+            return None
+        raw = path.read_bytes()
+        return raw, _image_kind(raw)
+    except (OSError, ValueError, SyntaxError):
+        return None
+
+
+def _preserve_x_image(source, raw):
+    """Never let cache or low disk space block delivery; retain existing files."""
+    import shutil
+    import tempfile
+    path = _x_image_cache_path(source)
+    temp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.parent.is_symlink() or path.is_symlink():
+            return
+        usage = shutil.disk_usage(path.parent)
+        if usage.free - len(raw) < 1024**3 or (usage.used + len(raw)) / usage.total >= .95:
+            logging.info("X_MEDIA_CACHE_DEFERRED_DISK_PRESSURE")
+            return
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            temp = Path(handle.name)
+            handle.write(raw)
+        temp.replace(path)
+    except OSError as exc:
+        logging.warning("X_MEDIA_CACHE_WRITE_FAILED reason=%s", type(exc).__name__)
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _read_selected_fanart_cache(source, paths):
+    """Use only an exact URL mapping supplied by the already-eligible post."""
+    from fanart_discovery import BASE
+    relative = (paths or {}).get(source)
+    if not isinstance(relative, str) or not relative.startswith("fanart_candidates/"):
+        return None
+    try:
+        candidate = (BASE / relative).resolve()
+        root = (BASE / "fanart_candidates").resolve()
+        if root not in candidate.parents or BASE.resolve() not in root.parents:
+            return None
+        if not 0 < candidate.stat().st_size <= 8_000_000:
+            return None
+        raw = candidate.read_bytes()
+        return raw, _image_kind(raw)
+    except (OSError, ValueError, SyntaxError):
+        return None
+
+
+def _collect_x_image_attachments(prepared, cached_media=None):
+    """Attach verified X photos, recover cached bytes, and avoid dead image tiles."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from urllib.parse import urlsplit
-    from PIL import Image
 
     candidates = []
     for container in prepared.get("components", []):
@@ -41,14 +118,13 @@ def _collect_x_image_attachments(prepared):
                 source = media.get("url", "")
                 parsed = urlsplit(source)
                 if parsed.scheme == "https" and parsed.hostname == "pbs.twimg.com" and parsed.path.startswith("/media/"):
-                    candidates.append((media, source))
+                    candidates.append((container, block, item, media, source))
                 if len(candidates) >= 4:
                     break
             if len(candidates) >= 4:
                 break
         if len(candidates) >= 4:
             break
-
     if not candidates:
         return []
 
@@ -57,40 +133,68 @@ def _collect_x_image_attachments(prepared):
             with requests.get(source, stream=True, timeout=(2, 5), allow_redirects=False) as res:
                 res.raise_for_status()
                 if not res.headers.get("Content-Type", "").lower().startswith("image/"):
-                    return None
+                    raise ValueError("Not an image")
                 raw = bytearray()
                 for part in res.iter_content(65536):
                     raw.extend(part)
                     if len(raw) > 8_000_000:
-                        raise ValueError("X image exceeds attachment limit")
-            with Image.open(io.BytesIO(raw)) as im:
-                im.verify()
-            with Image.open(io.BytesIO(raw)) as im:
-                if im.format not in ("JPEG", "PNG", "WEBP"):
-                    return None
-                kind = im.format
-            ext = ".png" if kind == "PNG" else ".webp" if kind == "WEBP" else ".jpg"
-            mime = "image/png" if kind == "PNG" else "image/webp" if kind == "WEBP" else "image/jpeg"
-            return (index, "abyss_x_media_" + str(index) + ext, bytes(raw), mime)
-        except (requests.RequestException, ValueError, OSError, TypeError) as exc:
+                        # Discord may still render a live oversized remote image.
+                        return index, None, "oversize"
+            raw = bytes(raw)
+            kind = _image_kind(raw)
+            _preserve_x_image(source, raw)
+            return index, (raw, kind), "downloaded"
+        except (requests.RequestException, ValueError, OSError, TypeError, SyntaxError) as exc:
+            cached = _read_x_image_cache(source)
+            if cached is None and cached_media:
+                cached = _read_selected_fanart_cache(source, cached_media)
+            if cached is not None:
+                return index, cached, "recovered"
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            # Only explicit missing media is removed. A CDN failure is NOT
+            # proof the underlying post was deleted. Transient failures keep
+            # the original URL and all source metadata.
+            if status in (404, 410):
+                return index, None, "missing"
             logging.warning("X photo fetch failed, retaining original URL: %s", type(exc).__name__)
-            return None
+            return index, None, "unavailable"
 
     results = {}
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as pool:
-        futures = [pool.submit(fetch, index, source) for index, (_, source) in enumerate(candidates)]
+        futures = [pool.submit(fetch, index, source)
+                   for index, (_, _, _, _, source) in enumerate(candidates)]
         for future in as_completed(futures):
-            result = future.result()
-            if result is not None:
-                results[result[0]] = result
+            index, data, status = future.result()
+            results[index] = (data, status)
     attachments = []
+    missing = {}
+    recovered = 0
     for index in sorted(results):
-        _, name, raw, mime = results[index]
-        candidates[index][0]["url"] = "attachment://" + name
-        attachments.append((name, raw, mime))
-    logging.info("X_MEDIA_DOWNLOAD count=%d success=%d elapsed_seconds=%.2f",
-                 len(candidates), len(attachments), time.monotonic() - started)
+        data, status = results[index]
+        container, block, item, media, _ = candidates[index]
+        if data is not None:
+            raw, (ext, mime) = data
+            name = "abyss_x_media_" + str(index) + ext
+            media["url"] = "attachment://" + name
+            attachments.append((name, raw, mime))
+            recovered += status == "recovered"
+        elif status == "missing":
+            block["items"].remove(item)
+            key = id(block)
+            missing[key] = (container, block, missing.get(key, (None, None, 0))[2] + 1)
+    for container, block, count in missing.values():
+        parts = container["components"]
+        position = next(i for i, part in enumerate(parts) if part is block)
+        notice = {"type": 10, "content": "-# 원본 이미지 확인 불가 · " + str(count) + "장"}
+        if block["items"]:
+            parts.insert(position + 1, notice)
+        else:
+            parts[position] = notice
+    logging.info("X_MEDIA_DOWNLOAD count=%d success=%d recovered=%d missing=%d elapsed_seconds=%.2f",
+                 len(candidates), len(attachments), recovered,
+                 sum(entry[2] for entry in missing.values()), time.monotonic() - started)
     return attachments
 
 def _collect_x_video_attachments(prepared):
@@ -316,7 +420,8 @@ def _send_webhook_transport(url, payload, attempts=3):
                     prepared = dict(payload)
                     selected_urls = None
                     chosen = None
-            x_photos = _collect_x_image_attachments(prepared)
+            x_photos = _collect_x_image_attachments(
+                prepared, (selected_urls or {}).get("cached_media"))
             x_videos = _collect_x_video_attachments(prepared)
             if chosen or x_photos or x_videos or local_fanart:
                 from contextlib import ExitStack
@@ -472,4 +577,5 @@ def warn_failure(service, failures, error):
         }, attempts=2)
     except Exception as exc:
         logging.warning("관리자 경고 전송 실패: %s", exc)
+
 
