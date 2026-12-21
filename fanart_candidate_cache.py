@@ -83,6 +83,8 @@ def _run_locked(session,retired_paths,retired_posts):
         if existing and all((BASE/p).is_file() for p in existing if isinstance(p,str)):
             continue
         files=[p for p in existing if isinstance(p,str) and (BASE/p).is_file()]
+        old_mapping=item.get("cached_media")
+        mapping={u:p for u,p in old_mapping.items() if p in files} if isinstance(old_mapping,dict) else {}
         for url in item.get("image_urls",[])[:4]:
             try:
                 if stored>=MAX_PER_RUN or shutil.disk_usage(BASE).free<MIN_FREE_BYTES or disk_percent(BASE)>=PRESSURE_PERCENT: break
@@ -97,12 +99,14 @@ def _run_locked(session,retired_paths,retired_posts):
                     temp.write_bytes(data)
                     temp.replace(destination)
                 if str(relative) not in files: files.append(str(relative))
+                mapping[url]=str(relative)
                 stored+=1
             except (ValueError,OSError,requests.RequestException) as exc:
                 failed+=1
                 logging.warning("Fanart image download failed for %s: %s",key,type(exc).__name__)
         if files:
             item["cached_files"]=files
+            if mapping: item["cached_media"]=mapping
             changed=True
     if changed:write(QUEUE,queue)
     result={"cached":stored,"failed":failed,"publicly_approved":0}
@@ -112,3 +116,4 @@ def _run_locked(session,retired_paths,retired_posts):
 if __name__=="__main__":
     logging.basicConfig(level=logging.INFO)
     run()
+
