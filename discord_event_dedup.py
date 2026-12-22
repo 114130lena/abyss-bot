@@ -92,7 +92,18 @@ def release_preconnect(key):
     return _locked(action)
 
 
-def update(key, status, now=None, receipt=None):
+def public_activity_title(key, title):
+    """Bounded display-only metadata for the two official creators."""
+    if not isinstance(title, str) or not re.fullmatch(
+        r"(?:cafe:(?:431|382):\d{1,20}|x-original:(?:hanayohiyori|sakihanehuya):\d{1,25}|youtube:(?:UCHAr9pWGS30akL4MQCQT4uQ|UC0YQnenKBCu5sGb7H61n6HA):[A-Za-z0-9_-]{11})", key
+    ):
+        return ""
+    title = re.sub(r"https?://\S+", "", title)
+    title = " ".join(title.split())
+    return title[:120]
+
+
+def update(key, status, now=None, receipt=None, public_title=None):
     if status not in ("sent", "uncertain"):
         raise ValueError("Unsupported event delivery status")
     now = now or datetime.now(timezone.utc)
@@ -101,6 +112,10 @@ def update(key, status, now=None, receipt=None):
         if key not in history:
             raise ValueError("Event delivery claim missing")
         row={"at": now.isoformat(), "status": status}
+        if status=="sent":
+            preview=public_activity_title(key, public_title)
+            if preview:
+                row["public_title"]=preview
         if status=="sent" and key.startswith("cafe:") and isinstance(receipt,dict):
             fields=("id","channel_id","webhook_id")
             if all(isinstance(receipt.get(k),str) and receipt[k].isdigit() for k in fields):
