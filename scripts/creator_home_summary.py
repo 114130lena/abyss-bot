@@ -100,6 +100,11 @@ def project(root, now):
         current = activity[group].get(platform)
         if not current or at > current["at"]:
             activity[group][platform] = {"at": at, "url": url}
+            # Only the explicit, bounded public headline attached to a sent event.
+            # Never read private notice evidence, receipts or full message bodies.
+            title = row.get("public_title")
+            if isinstance(title, str) and title.strip():
+                activity[group][platform]["title"] = " ".join(re.sub(r"https?://\S+", "", title).split())[:120]
     return {**result, "activity_available": ledger is not None, "activity": activity}
 
 
