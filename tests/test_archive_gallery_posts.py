@@ -131,9 +131,9 @@ class GalleryPostsTests(unittest.TestCase):
 
     def test_mobile_gallery_theme_matches_operations_center(self):
         site=(Path(__file__).resolve().parents[1]/"site/index.html").read_text()
-        for token in ("--bg:#0d131e","--surface:#151e2c","--surface2:#1b2738",
-                      "--line:#303e50","--ink:#e6edf6","--accent:#94baff",
-                      "--bg:#eff3f8","--accent:#365ca8"):
+        for token in ("--bg:#181a1e","--surface:#1e2025","--surface2:#26292f",
+                      "--line:#383b42","--ink:#e7e9ed","--accent:#a7c9ef",
+                      "--bg:#f5f5f6","--accent:#365f95"):
             self.assertIn(token,site)
             self.assertIn(token,g.GALLERY_CSS)
         self.assertIn('aria-controls="opsSidebar"',site)

@@ -55,7 +55,26 @@ class GalleryAuthTests(unittest.TestCase):
                     self.assertEqual(public_status,200)
                     self.assertEqual(public_headers["Access-Control-Allow-Origin"],gallery.LIVE_STATS_ORIGIN)
                     self.assertNotIn("Set-Cookie",public_headers)
-                    self.assertEqual(set(__import__("json").loads(public_body)),{"version","checked_at","creators"})
+                    data=__import__("json").loads(public_body)
+                    self.assertEqual(set(data),{"version","checked_at","creators","schedule_summary"})
+                    self.assertFalse(data["schedule_summary"]["schedule_available"])
+                    # A same-day edit is visible immediately without waiting for
+                    # the cached channel statistics or publishing a new site.
+                    from datetime import datetime
+                    from scripts.creator_home_summary import KST
+                    day=datetime.now(KST).date().isoformat()
+                    source="https://x.com/HanayoHiyori/status/123"
+                    schedule=root/"notice_schedule_state.json"
+                    for time_value in ("18:00","19:30","21:00"):
+                        schedule.write_text(__import__("json").dumps({
+                            "hanayo:"+day+":unspecified":{"status":"scheduled","time":time_value,"source":source,"content":"PRIVATE BODY","evidence":"PRIVATE EVIDENCE"}
+                        }))
+                        code,_,body=request("GET","/creator-live.json")
+                        self.assertEqual(code,200)
+                        self.assertNotIn("PRIVATE",body)
+                        event=__import__("json").loads(body)["schedule_summary"]["schedule"]["hanayo"][0]
+                        self.assertEqual(event["time"],time_value)
+                        self.assertEqual(event["url"],source)
                     self.assertEqual(request("GET","/creator-live.json?path=private")[0],401)
                     self.assertEqual(request("GET","/image?path=x")[0],401)
                     self.assertEqual(request("GET","/image?path=x&thumb=1")[0],401)

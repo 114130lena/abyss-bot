@@ -26,12 +26,23 @@ def cafe_url(value):
         r"https://cafe\.naver\.com/f-e/cafes/29424353/articles/\d+(?:\?menuid=(?:431|382))?", value) else None
 
 
-def project(root, now):
+def schedule_url(value, group):
+    url = cafe_url(value)
+    if url:
+        menu = re.search(r"\?menuid=(\d+)$", url)
+        return url if not menu or CAFE.get(menu.group(1)) == group else None
+    if isinstance(value, str):
+        match = re.fullmatch(r"https://x\.com/([A-Za-z0-9_]+)/status/(\d{1,25})", value)
+        if match and X.get(match.group(1).lower()) == group:
+            return value
+    return None
+
+
+def project_schedule(root, now):
+    """Read the same current schedule state as the Discord hub, with public fields only."""
     today = datetime.fromtimestamp(now, KST).date()
     schedule = read(root / "notice_schedule_state.json")
-    ledger = read(root / "discord_event_delivery_ledger.json")
     events = {key: [] for key in GROUPS}
-    activity = {key: {} for key in GROUPS}
     for key, row in (schedule or {}).items():
         if not isinstance(row, dict):
             continue
@@ -44,7 +55,7 @@ def project(root, now):
         except ValueError:
             continue
         status = row.get("status")
-        url = cafe_url(row.get("source"))
+        url = schedule_url(row.get("source"), group)
         if not today <= date <= today + timedelta(days=30) or status not in ("scheduled", "break", "cancelled", "space") or not url:
             continue
         clock = row.get("time")
@@ -55,6 +66,15 @@ def project(root, now):
                               "time_note": note[:60] if isinstance(note, str) and not valid_time else "",
                               "topic": "x_space" if topic == "x_space" else "broadcast",
                               "url": url, "changed_to_space": status == "cancelled" and row.get("kind") == "🔄 방송 → 스페이스 변경"})
+    for group in GROUPS:
+        events[group] = sorted(events[group], key=lambda row: (row["date"], row["time"] or "", row["status"]))[:12]
+    return {"version": 1, "checked_at": now, "schedule_available": schedule is not None, "schedule": events}
+
+
+def project(root, now):
+    result = project_schedule(root, now)
+    ledger = read(root / "discord_event_delivery_ledger.json")
+    activity = {key: {} for key in GROUPS}
     for key, row in (ledger or {}).items():
         if not isinstance(row, dict) or row.get("status") != "sent":
             continue
@@ -80,10 +100,7 @@ def project(root, now):
         current = activity[group].get(platform)
         if not current or at > current["at"]:
             activity[group][platform] = {"at": at, "url": url}
-    for group in GROUPS:
-        events[group] = sorted(events[group], key=lambda row: (row["date"], row["time"] or "", row["status"]))[:12]
-    return {"version": 1, "checked_at": now, "schedule_available": schedule is not None,
-            "activity_available": ledger is not None, "schedule": events, "activity": activity}
+    return {**result, "activity_available": ledger is not None, "activity": activity}
 
 
 def count(value):
