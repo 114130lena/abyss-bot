@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from scripts.creator_home_summary import KST, project, history
+from scripts.creator_home_summary import KST, project, project_schedule, history
 
 
 class HomeSummaryTests(unittest.TestCase):
@@ -33,6 +33,31 @@ class HomeSummaryTests(unittest.TestCase):
             self.assertEqual(set(out["activity"]["hanayo"]), {"youtube", "x-original"})
             self.assertNotIn("private", json.dumps(out))
             self.assertNotIn("secret", json.dumps(out))
+
+    def test_same_day_repeated_changes_and_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "notice_schedule_state.json"
+            key = "hanayo:2026-12-22:unspecified"
+            cafe = "https://cafe.naver.com/f-e/cafes/29424353/articles/123?menuid=431"
+            x = "https://x.com/HanayoHiyori/status/456"
+            row = {"status": "scheduled", "time": "18:00", "source": cafe}
+            for i, update in enumerate((row, {**row, "time": "19:30"},
+                                       {**row, "time": "21:00", "source": x},
+                                       {**row, "time": "", "status": "cancelled", "source": x})):
+                path.write_text(json.dumps({
+                    key: update,
+                    "sakihane:2026-12-22:unspecified": {**row, "source": x},
+                    "hanayo:2026-12-23:unspecified": {**row, "source": "https://x.com/unknown/status/123"},
+                }))
+                result = project_schedule(root, self.now + i)
+                self.assertTrue(result["schedule_available"])
+                self.assertEqual(len(result["schedule"]["hanayo"]), 1)
+                event = result["schedule"]["hanayo"][0]
+                self.assertEqual(event["time"], update["time"] or None)
+                self.assertEqual(event["status"], update["status"])
+                self.assertEqual(event["url"], update["source"])
+                self.assertEqual(result["schedule"]["sakihane"], [])
 
     def test_missing_data_not_normal(self):
         with tempfile.TemporaryDirectory() as directory:
