@@ -409,35 +409,51 @@ footer{padding-top:15px;font-size:11px}
 @media(max-width:360px){main{padding-left:9px;padding-right:9px}#overview{grid-template-columns:1fr 1fr}#creatorHome .creator-pill,#creatorHome .creator-pill.live{font-size:10px}#creatorHome .creator-name h2{font-size:15px}#creatorHome .creator-avatar{width:38px;height:38px;flex-basis:38px}#creatorHome .creator-head{gap:8px}#creatorHome .creator-value{font-size:22px}}
 
 
-/* Compact, semantic accents; keep the console's neutral layout. */
-:root{--youtube-tag:#efa1a5;--space-tag:#b8ace1}
-:root[data-theme=light]{--youtube-tag:#b52c42;--space-tag:#655197}
-#creatorHome .creator-pill,#creatorHome .creator-pill.live{
- color:var(--tag-color,var(--muted));background:color-mix(in srgb,var(--tag-color,var(--muted)) 12%,var(--surface));
- border:1px solid color-mix(in srgb,var(--tag-color,var(--muted)) 26%,var(--line));
- border-radius:4px;padding:3px 7px;font-weight:650;line-height:1.35;white-space:nowrap
+/* Clear, compact color accents without changing the dashboard layout. */
+:root{
+ --bg:#101319;--surface:#181d26;--surface2:#202632;--nav-bg:#131821;
+ --line:#303a49;--ink:#f0f4fa;--muted:#b1bdd0;--accent:#78baff;--focus:#78baff;--active-bg:#20344d;
+ --green:#42e5a0;--amber:#ffc45b;--red:#ff7e88;--hanayo:#ff9ac7;--sakihane:#c3a6ff;
+ --youtube-tag:#ff8493;--space-tag:#c3a6ff;--x-tag:#d7e2f1;--tag-tint:19%;--live-bg:#39e49b;--live-text:#062a1c
 }
-#creatorHome .creator-pill.live{--tag-color:var(--green);letter-spacing:.4px}
+:root[data-theme=light]{
+ --bg:#f5f7fb;--surface:#fff;--surface2:#eff3f9;--nav-bg:#f3f6fb;
+ --line:#d5deea;--ink:#17243a;--muted:#54637b;--accent:#155cbd;--focus:#155cbd;--active-bg:#e3edff;
+ --green:#087846;--amber:#925600;--red:#c22b43;--hanayo:#b72569;--sakihane:#6741c4;
+ --youtube-tag:#c2253e;--space-tag:#6741c4;--x-tag:#334766;--tag-tint:11%;--live-bg:#087846;--live-text:#fff
+}
+#opsSidebar a[aria-current=page]{box-shadow:inset 3px 0 var(--accent);color:var(--accent)}
+#opsSidebar .brand::before{border-color:var(--accent);color:var(--accent)}
+#creatorHome .creator-name small{color:var(--creator-color);font-weight:550}
+#creatorHome .creator-avatar{border-color:color-mix(in srgb,var(--creator-color) 64%,var(--line))}
+#creatorHome .creator-extra h3,#creatorHome .creator-history summary{letter-spacing:.01em}
+#creatorHome .creator-pill,#creatorHome .creator-pill.live{
+ color:var(--tag-color,var(--muted));background:color-mix(in srgb,var(--tag-color,var(--muted)) var(--tag-tint),var(--surface));
+ border:1px solid color-mix(in srgb,var(--tag-color,var(--muted)) 46%,var(--line));
+ border-radius:4px;padding:3px 8px;font-weight:700;line-height:1.35;white-space:nowrap
+}
+#creatorHome .creator-pill.live{color:var(--live-text);background:var(--live-bg);border-color:var(--live-bg);letter-spacing:.55px;font-weight:800}
 #creatorHome .creator-pill.unknown,#creatorHome .creator-pill.stale{--tag-color:var(--amber)}
 #creatorHome .creator-pill::before,#creatorHome .creator-pill.live::before{content:none}
 #creatorHome .creator-label,#creatorHome .creator-metric:nth-child(3) .creator-label,#creatorHome .creator-metric:nth-child(4) .creator-label,
 #creatorHome .schedule-tag,#creatorHome .activity-tag{
  display:inline-block;max-width:100%;width:fit-content;color:var(--tag-color,var(--creator-color));
- background:color-mix(in srgb,var(--tag-color,var(--creator-color)) 11%,var(--surface));
- border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;line-height:1.45
+ background:color-mix(in srgb,var(--tag-color,var(--creator-color)) var(--tag-tint),var(--surface));
+ border:1px solid color-mix(in srgb,var(--tag-color,var(--creator-color)) 35%,var(--line));
+ border-radius:4px;padding:2px 6px;font-size:11px;font-weight:650;line-height:1.4
 }
 #creatorHome .creator-metric:nth-child(3),#creatorHome .activity-cafe,#creatorHome .activity-chzzk{--tag-color:var(--green)}
 #creatorHome .creator-metric:nth-child(4),#creatorHome .activity-youtube{--tag-color:var(--youtube-tag)}
-#creatorHome .activity-x-original{--tag-color:var(--muted)}
+#creatorHome .activity-x-original{--tag-color:var(--x-tag)}
 #creatorHome .schedule-tag.scheduled{--tag-color:var(--green)}
-#creatorHome .schedule-tag.break{--tag-color:var(--muted)}
+#creatorHome .schedule-tag.break{--tag-color:var(--accent)}
 #creatorHome .schedule-tag.cancelled{--tag-color:var(--red)}
 #creatorHome .schedule-tag.space,#creatorHome .schedule-tag.changed{--tag-color:var(--space-tag)}
-#creatorHome .creator-links a{color:var(--tag-color,var(--muted));background:color-mix(in srgb,var(--tag-color,var(--muted)) 10%,var(--surface));border-radius:4px;padding:3px 7px;text-decoration:none}
+#creatorHome .creator-links a{color:var(--tag-color,var(--muted));background:color-mix(in srgb,var(--tag-color,var(--muted)) var(--tag-tint),var(--surface));border:1px solid color-mix(in srgb,var(--tag-color,var(--muted)) 40%,var(--line));border-radius:4px;padding:4px 8px;text-decoration:none}
 #creatorHome .creator-links a:first-child{--tag-color:var(--green)}
 #creatorHome .creator-links a:nth-child(2){--tag-color:var(--youtube-tag)}
 #creatorHome .creator-links a:hover,#creatorHome .creator-extra-row a:hover .activity-tag{text-decoration:underline;text-underline-offset:2px}
-.badge,.badge.ok,.badge.bad,.badge.pending{background:color-mix(in srgb,currentColor 10%,var(--surface));border-radius:4px}
+.badge,.badge.ok,.badge.bad,.badge.pending{background:color-mix(in srgb,currentColor var(--tag-tint),var(--surface));border-radius:4px}
 @media(max-width:360px){#creatorHome .creator-pill,#creatorHome .creator-pill.live{padding:3px 5px}}
 
 </style></head><body><main><header><button id="opsMenu" type="button" aria-label="운영센터 메뉴 열기" aria-controls="opsSidebar" aria-expanded="false">☰</button><div><h1>어비스 운영센터 <small id="releaseHeader" class="muted" style="font-size:.55em"></small></h1><span id="fresh" class="muted">GitHub 데이터 확인 중</span></div><div class="header-actions"><button type="button" id="themeToggle" aria-label="화면 색상 전환">라이트 모드</button><button id="refresh">새로고침</button></div></header><nav id="opsSidebar" aria-label="운영센터 메뉴"><button id="opsDrawerClose" type="button" aria-label="메뉴 닫기">×</button><div class="brand">ABYSS<small>운영센터</small></div><div class="nav-group">모니터링</div><a href="#home" data-route="home"><span class="nav-icon" aria-hidden="true">⌂</span>메인 · 방송 현황</a><a href="#overview" data-route="overview"><span class="nav-icon" aria-hidden="true">▦</span>종합 관제</a><a href="#platforms" data-route="platforms"><span class="nav-icon" aria-hidden="true">◉</span>플랫폼 · 알림 품질</a><a href="#diagnosis" data-route="diagnosis"><span class="nav-icon" aria-hidden="true">◎</span>장애 분석</a><a href="#deployment" data-route="deployment"><span class="nav-icon" aria-hidden="true">⇄</span>배포 · 버전</a><a href="#features" data-route="features"><span class="nav-icon" aria-hidden="true">✓</span>기능 검증</a><a href="#server" data-route="server"><span class="nav-icon" aria-hidden="true">▤</span>시스템 · 복구</a><div class="nav-group">서비스</div><a href="#broadcasts" data-route="broadcasts"><span class="nav-icon" aria-hidden="true">▣</span>아카이브</a><a href="#logpower" data-route="logpower"><span class="nav-icon" aria-hidden="true">◇</span>통나무 파워</a><div class="nav-group">관리</div><a href="#runs" data-route="runs"><span class="nav-icon" aria-hidden="true">≡</span>운영 기록</a></nav><button id="opsDrawerBackdrop" type="button" tabindex="-1" aria-label="메뉴 닫기" hidden></button><select id="mobileRoute" aria-label="운영센터 메뉴"><option value="home">메인 · 방송 현황</option><option value="overview">종합 관제</option><option value="platforms">플랫폼 · 알림 품질</option><option value="diagnosis">장애 분석</option><option value="deployment">배포 · 버전</option><option value="features">기능 검증</option><option value="server">시스템 · 복구</option><option value="broadcasts">아카이브</option><option value="logpower">통나무 파워</option><option value="runs">운영 기록</option></select><div class="page-heading"><h2 id="pageTitle">방송 현황</h2><p id="pageDescription">히요리 · 후야 채널 및 시청 지표</p></div><section id="creatorHome" aria-labelledby="pageTitle"><div class="creator-toolbar"><p id="creatorUpdated" role="status">공개 집계 확인 중</p></div><div id="creatorAlert" class="creator-alert" hidden role="status"></div><div id="creatorCards" class="creator-cards"></div><details class="creator-notes"><summary>집계 기준 · 데이터 출처</summary><p>라이브는 서버에서 약 1분마다 조회하며, 3분 이상 지연 시 이전 상태로 표시합니다. 공개 아카이브는 보조 자료입니다.</p><p>커브지지 순위는 종료된 방송의 누적 시청 시간 기준입니다. 평균은 공개 뷰어십을 방송 시간으로 나눈 추정치입니다. 유튜브 구독자는 공개 축약 수치이며 실제 구독자 증감과 다릅니다. 커브지지 통계와 구독자는 하루 한 번 조회합니다. 추이 그래프는 일별 7일 평균 집계이며 방송별 실측값이 아닙니다.</p><p>실시간 순위는 확인한 라이브 목록에 한정되며, 외부 통계가 실패하면 마지막 정상 수치와 기준 날짜를 유지합니다.</p></details>
