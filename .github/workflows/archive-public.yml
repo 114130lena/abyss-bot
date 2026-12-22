@@ -56,6 +56,13 @@ jobs:
             rm -f /tmp/archive-summary.json
             echo '::warning::Archive aggregate unavailable; continuing independent recovery collection'
           fi
+          if timeout 25 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" 'python3 -' < source/scripts/creator_home_summary.py > /tmp/creator-home.json; then
+            if python -c 'import json; d=json.load(open("/tmp/creator-home.json")); assert d["version"]==1 and isinstance(d["schedule"],dict) and isinstance(d["activity"],dict)'; then
+              mv /tmp/creator-home.json creator-home.json
+            fi
+          else
+            echo '::warning::Creator home projection unavailable; retaining prior public data'
+          fi
           if timeout 100 ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" 'bash -s' > /tmp/recovery-summary.json <<'REMOTE'
           set -eu
           cd /home/ubuntu/chzzk-bot
@@ -272,6 +279,8 @@ jobs:
       - name: Refresh daily public YouTube subscriber statistics independently
         continue-on-error: true
         run: timeout 65 python source/scripts/subscriber_daily_metrics.py subscriber-metrics.json
+      - name: Update bounded creator history
+        run: python source/scripts/creator_home_summary.py --history creator-history.json
       - name: Retrieve last run of each active workflow
         uses: actions/github-script@v7
         with:
@@ -349,6 +358,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add index.html home.html
           if [ -f creator-metrics.json ]; then git add creator-metrics.json; fi
+          for f in creator-home.json creator-history.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           if [ -f kurve-metrics.json ]; then git add kurve-metrics.json; fi
           if [ -f subscriber-metrics.json ]; then git add subscriber-metrics.json; fi
           if [ -f archive-summary.json ]; then git add archive-summary.json; fi
