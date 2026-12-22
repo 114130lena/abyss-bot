@@ -17,6 +17,9 @@ const assert=require('node:assert/strict');
 const age=t=>Number.isInteger(t)?1000-t:Infinity;
 const exactDate=()=> '2026-12-22';
 const validDay=d=>/^\\d{4}-\\d{2}-\\d{2}$/.test(d);
+const el=(tag,cls="",text="")=>({tag,cls,text,children:[],append(...v){this.children.push(...v)},setAttribute(k,v){this[k]=v}});
+const link=(href,text)=>Object.assign(el("a","",text),{href});
+
 """ + schedule + """
 const c={key:'hanayo'};
 const cafe='https://cafe.naver.com/f-e/cafes/29424353/articles/123?menuid=431';
@@ -35,6 +38,15 @@ assert.equal(scheduleRows(withLatestSchedule(home,{...direct,schedule_available:
 assert.equal(scheduleRows(withLatestSchedule(home,{...direct,schedule:{hanayo:[],sakihane:[]}}),c).length,0);
 assert.equal(publicScheduleUrl(x,{key:'sakihane'}),false);
 assert.equal(publicScheduleUrl('https://example.com/x',c),false);
+const row=scheduleLink({...entry,time:'21:00'},true);
+assert.equal(row.children[0].text,'12/22');
+assert.equal(row.children[0].children[0].text,'화요일');
+assert.equal(row.children[1].text,'21:00');
+assert.equal(row.children[2].text,'방송 예정');
+assert.equal(row.href,cafe);
+assert.equal(scheduleLink({...entry,status:'break',time:null},true).children[1].text,'—');
+assert.equal(scheduleLink({...entry,time:null},true).children[1].text,'시간 미정');
+
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 

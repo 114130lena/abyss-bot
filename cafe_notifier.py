@@ -222,6 +222,7 @@ def notify(article, role_id, menu_id, group):
     article_id = str(article.get("id") or "").strip()
     if article_id.isdigit():
         payload["_abyss_event_key"] = "cafe:" + str(menu_id) + ":" + article_id
+        payload["_abyss_activity_title"] = title
     else:
         logging.warning("CAFE_DELIVERY_ID_MISSING menu=%s; transport event dedup unavailable",
                         menu_id)

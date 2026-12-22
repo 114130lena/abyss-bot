@@ -22,7 +22,7 @@ class HomeSummaryTests(unittest.TestCase):
             (root / "discord_event_delivery_ledger.json").write_text(json.dumps({
                 "youtube:UCHAr9pWGS30akL4MQCQT4uQ:abcdefghijk": {"status": "sent", "at": datetime.fromtimestamp(self.now, KST).isoformat(), "receipt": "secret"},
                 "cafe:431:124": {"status":"uncertain", "at": datetime.fromtimestamp(self.now, KST).isoformat()},
-                "x-original:hanayohiyori:123": {"status": "sent", "at": datetime.fromtimestamp(self.now, KST).isoformat()},
+                "x-original:hanayohiyori:123": {"status": "sent", "at": datetime.fromtimestamp(self.now, KST).isoformat(), "public_title": "공식 글 https://example.test/secret", "body":"private body"},
                 "x-original:unknown:123": {"status": "sent", "at": datetime.fromtimestamp(self.now, KST).isoformat()},
             }))
             out = project(root, self.now)
@@ -31,6 +31,7 @@ class HomeSummaryTests(unittest.TestCase):
             self.assertEqual(out["schedule"]["hanayo"][0]["time"], "18:00")
             self.assertEqual(out["schedule"]["sakihane"], [])
             self.assertEqual(set(out["activity"]["hanayo"]), {"youtube", "x-original"})
+            self.assertEqual(out["activity"]["hanayo"]["x-original"]["title"], "공식 글")
             self.assertNotIn("private", json.dumps(out))
             self.assertNotIn("secret", json.dumps(out))
 
