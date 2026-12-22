@@ -182,7 +182,35 @@ nav{position:fixed;left:0;top:0;bottom:0;width:224px;display:flex;flex-direction
 @container (max-width:730px){#creatorHome .creator-cards{grid-template-columns:minmax(0,1fr);gap:14px}}
 @media(max-width:760px){#creatorHome .creator-cards{grid-template-columns:minmax(0,1fr);gap:14px}#creatorHome .creator-card{padding:10px}#creatorHome .creator-head{padding:9px;gap:9px}#creatorHome .creator-avatar{width:64px;height:64px;flex-basis:64px}#creatorHome .creator-name h2{font-size:17px}#creatorHome .creator-name small{font-size:10px}#creatorHome .creator-metric{padding:9px 10px}#creatorHome .creator-history{padding:9px 9px}#creatorHome .creator-links{padding:2px}}
 @media(max-width:370px){#creatorHome .creator-avatar{width:56px;height:56px;flex-basis:56px}#creatorHome .creator-pill{padding:4px 5px;font-size:10px}#creatorHome .creator-name h2{font-size:16px}#creatorHome .creator-table th,#creatorHome .creator-table td{font-size:11px}}
-</style></head><body><main><header><button id="opsMenu" type="button" aria-label="운영센터 메뉴 열기" aria-controls="opsSidebar" aria-expanded="false">☰</button><div><h1>어비스 운영센터 <small id="releaseHeader" class="muted" style="font-size:.55em"></small></h1><span id="fresh" class="muted">GitHub 데이터 확인 중</span></div><div class="header-actions"><button type="button" id="themeToggle" aria-label="화면 색상 전환">라이트 모드</button><button id="refresh">새로고침</button></div></header><nav id="opsSidebar" aria-label="운영센터 메뉴"><button id="opsDrawerClose" type="button" aria-label="메뉴 닫기">×</button><div class="brand">ABYSS<small>OPERATIONS CENTER</small></div><div class="nav-group">모니터링</div><a href="#home" data-route="home"><span class="nav-icon" aria-hidden="true">⌂</span>메인 · 방송 현황</a><a href="#overview" data-route="overview"><span class="nav-icon" aria-hidden="true">▦</span>종합 관제</a><a href="#platforms" data-route="platforms"><span class="nav-icon" aria-hidden="true">◉</span>플랫폼 · 알림 품질</a><a href="#diagnosis" data-route="diagnosis"><span class="nav-icon" aria-hidden="true">◎</span>장애 분석</a><a href="#deployment" data-route="deployment"><span class="nav-icon" aria-hidden="true">⇄</span>배포 · 버전</a><a href="#features" data-route="features"><span class="nav-icon" aria-hidden="true">✓</span>기능 검증</a><a href="#server" data-route="server"><span class="nav-icon" aria-hidden="true">▤</span>시스템 · 복구</a><div class="nav-group">서비스</div><a href="#broadcasts" data-route="broadcasts"><span class="nav-icon" aria-hidden="true">▣</span>아카이브</a><a href="#logpower" data-route="logpower"><span class="nav-icon" aria-hidden="true">◇</span>통나무 파워</a><div class="nav-group">관리</div><a href="#runs" data-route="runs"><span class="nav-icon" aria-hidden="true">≡</span>운영 기록</a></nav><button id="opsDrawerBackdrop" type="button" tabindex="-1" aria-label="메뉴 닫기" hidden></button><select id="mobileRoute" aria-label="운영센터 메뉴"><option value="home">메인 · 방송 현황</option><option value="overview">종합 관제</option><option value="platforms">플랫폼 · 알림 품질</option><option value="diagnosis">장애 분석</option><option value="deployment">배포 · 버전</option><option value="features">기능 검증</option><option value="server">시스템 · 복구</option><option value="broadcasts">아카이브</option><option value="logpower">통나무 파워</option><option value="runs">운영 기록</option></select><div class="page-heading"><h2 id="pageTitle">방송 현황</h2><p id="pageDescription">히요리 · 후야 채널 및 시청 지표</p></div><section id="creatorHome" aria-labelledby="pageTitle"><div class="creator-toolbar"><p id="creatorUpdated" role="status">공개 집계 확인 중</p></div><div id="creatorCards" class="creator-cards"></div><details class="creator-notes"><summary>집계 기준 · 데이터 출처</summary><p>라이브는 서버에서 약 1분마다 조회하며, 3분 이상 지연 시 이전 상태로 표시합니다. 공개 아카이브는 보조 자료입니다.</p><p>커브지지 순위는 종료된 방송의 누적 시청 시간 기준입니다. 평균은 공개 뷰어십을 방송 시간으로 나눈 추정치입니다. 유튜브 구독자와 커브지지 통계는 하루 한 번 조회합니다.</p><p>실시간 순위는 확인한 라이브 목록에 한정되며, 외부 통계가 실패하면 마지막 정상 수치와 기준 날짜를 유지합니다.</p></details>
+
+/* Creator home: lightweight public overview, preserves the other routes. */
+#creatorHome .creator-card{display:flex;flex-direction:column;height:100%;box-sizing:border-box}
+#creatorHome .creator-cards{align-items:stretch}
+#creatorHome .creator-head{background:linear-gradient(115deg,var(--creator-tint),var(--surface2))}
+#creatorHome .creator-live{min-height:64px;align-content:center}
+#creatorHome .creator-live a{color:var(--creator-color);font-weight:650}
+#creatorHome .creator-elapsed{font-variant-numeric:tabular-nums;font-weight:700;color:var(--creator-color)}
+#creatorHome .creator-change{font-size:11px;margin-top:4px;font-weight:650}
+#creatorHome .creator-change.up{color:var(--green)}
+#creatorHome .creator-change.down{color:var(--muted)}
+#creatorHome .creator-periods{display:flex;gap:3px;margin-left:auto}
+#creatorHome .creator-periods button{font-size:11px;padding:4px 8px;border-radius:6px}
+#creatorHome .creator-periods button[aria-pressed=true]{color:var(--creator-color);border-color:var(--creator-color);background:var(--creator-tint)}
+#creatorHome .creator-history summary{cursor:pointer;font-size:13px;color:var(--creator-color);font-weight:650} #creatorHome .creator-history[open] summary{margin-bottom:10px}
+#creatorHome .creator-chart{margin:8px 0 0;min-height:42px}
+#creatorHome .creator-chart svg{width:100%;height:76px;display:block;overflow:visible}
+#creatorHome .creator-chart small{font-size:11px;color:var(--muted)}
+#creatorHome .creator-extra{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:10px;background:var(--surface2)}
+#creatorHome .creator-extra h3{margin:0 0 7px;font-size:13px;color:var(--creator-color)}
+#creatorHome .creator-extra-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);min-width:0}
+#creatorHome .creator-extra-row:last-child{border-bottom:0}
+#creatorHome .creator-extra-row a{font-size:12px;overflow-wrap:anywhere;min-width:0}
+#creatorHome .creator-extra-row small{font-size:10px;color:var(--muted);flex:none}
+#creatorHome .creator-links{margin-top:auto}
+#creatorHome .creator-alert{padding:10px 12px;margin:0 0 12px;border:1px solid var(--amber);border-radius:8px;background:var(--surface2);color:var(--amber);font-size:13px}
+#creatorHome .creator-alert a{margin-left:8px} #creatorHome .creator-alert[hidden]{display:none}
+@media(max-width:760px){#creatorHome .creator-live{min-height:48px}#creatorHome .creator-extra{padding:8px 10px}#creatorHome .creator-history-title{flex-wrap:wrap}#creatorHome .creator-card{height:auto}}
+</style></head><body><main><header><button id="opsMenu" type="button" aria-label="운영센터 메뉴 열기" aria-controls="opsSidebar" aria-expanded="false">☰</button><div><h1>어비스 운영센터 <small id="releaseHeader" class="muted" style="font-size:.55em"></small></h1><span id="fresh" class="muted">GitHub 데이터 확인 중</span></div><div class="header-actions"><button type="button" id="themeToggle" aria-label="화면 색상 전환">라이트 모드</button><button id="refresh">새로고침</button></div></header><nav id="opsSidebar" aria-label="운영센터 메뉴"><button id="opsDrawerClose" type="button" aria-label="메뉴 닫기">×</button><div class="brand">ABYSS<small>OPERATIONS CENTER</small></div><div class="nav-group">모니터링</div><a href="#home" data-route="home"><span class="nav-icon" aria-hidden="true">⌂</span>메인 · 방송 현황</a><a href="#overview" data-route="overview"><span class="nav-icon" aria-hidden="true">▦</span>종합 관제</a><a href="#platforms" data-route="platforms"><span class="nav-icon" aria-hidden="true">◉</span>플랫폼 · 알림 품질</a><a href="#diagnosis" data-route="diagnosis"><span class="nav-icon" aria-hidden="true">◎</span>장애 분석</a><a href="#deployment" data-route="deployment"><span class="nav-icon" aria-hidden="true">⇄</span>배포 · 버전</a><a href="#features" data-route="features"><span class="nav-icon" aria-hidden="true">✓</span>기능 검증</a><a href="#server" data-route="server"><span class="nav-icon" aria-hidden="true">▤</span>시스템 · 복구</a><div class="nav-group">서비스</div><a href="#broadcasts" data-route="broadcasts"><span class="nav-icon" aria-hidden="true">▣</span>아카이브</a><a href="#logpower" data-route="logpower"><span class="nav-icon" aria-hidden="true">◇</span>통나무 파워</a><div class="nav-group">관리</div><a href="#runs" data-route="runs"><span class="nav-icon" aria-hidden="true">≡</span>운영 기록</a></nav><button id="opsDrawerBackdrop" type="button" tabindex="-1" aria-label="메뉴 닫기" hidden></button><select id="mobileRoute" aria-label="운영센터 메뉴"><option value="home">메인 · 방송 현황</option><option value="overview">종합 관제</option><option value="platforms">플랫폼 · 알림 품질</option><option value="diagnosis">장애 분석</option><option value="deployment">배포 · 버전</option><option value="features">기능 검증</option><option value="server">시스템 · 복구</option><option value="broadcasts">아카이브</option><option value="logpower">통나무 파워</option><option value="runs">운영 기록</option></select><div class="page-heading"><h2 id="pageTitle">방송 현황</h2><p id="pageDescription">히요리 · 후야 채널 및 시청 지표</p></div><section id="creatorHome" aria-labelledby="pageTitle"><div class="creator-toolbar"><p id="creatorUpdated" role="status">공개 집계 확인 중</p></div><div id="creatorAlert" class="creator-alert" hidden role="status"></div><div id="creatorCards" class="creator-cards"></div><details class="creator-notes"><summary>집계 기준 · 데이터 출처</summary><p>라이브는 서버에서 약 1분마다 조회하며, 3분 이상 지연 시 이전 상태로 표시합니다. 공개 아카이브는 보조 자료입니다.</p><p>커브지지 순위는 종료된 방송의 누적 시청 시간 기준입니다. 평균은 공개 뷰어십을 방송 시간으로 나눈 추정치입니다. 유튜브 구독자는 공개 축약 수치이며 실제 구독자 증감과 다릅니다. 커브지지 통계와 구독자는 하루 한 번 조회합니다. 추이 그래프는 일별 7일 평균 집계이며 방송별 실측값이 아닙니다.</p><p>실시간 순위는 확인한 라이브 목록에 한정되며, 외부 통계가 실패하면 마지막 정상 수치와 기준 날짜를 유지합니다.</p></details>
 </section><div id="opsStatusline" class="statusline" role="status"><strong id="headline">검증 결과 조회 중</strong><small id="headlineDetail">실제 서버 상태와 별도</small></div><section id="overview" class="grid"><div class="panel">최근 검증 성공<div class="metric" id="success">—</div><small>최근 50개 실행 중 운영 관련 기록</small></div><div class="panel">최신 검증 실패<div class="metric" id="failure">—</div><small>워크플로별 최신 결과</small></div><div class="panel">열린 이슈 (조회 범위)<div class="metric" id="issueCount">—</div></div><div class="panel">최신 운영 배포<div class="metric" id="deploy">—</div><small id="deployTime">조회 중</small></div></section><section id="incidentHistory" class="panel"><h2>장애 분석 및 복구 이력</h2><p class="muted">실제 관측 상태 변화만 기록합니다. 장애 시작과 해결 시각은 관측 기준입니다.</p><div id="incidentTimeline">집계 조회 중</div></section><section id="deploymentInfo" class="panel"><h2>운영 버전 및 외부 라이브러리</h2><div id="deploymentRows">집계 조회 중</div><p><a href="https://github.com/114130lena/abyss-bot/actions/workflows/deploy.yml">배포 및 검증 이력</a> · <a href="https://github.com/vladkens/twscrape/releases">Twscrape 릴리스</a></p></section><section id="incidents" class="panel"><h2>실서버 · 조치 필요</h2><div id="incidentRows" aria-live="polite">집계 조회 중</div></section><div class="overview-split" id="overviewSplit"><section id="alerts" class="panel"><h2>확인할 오류</h2><div id="alertRows">조회 중</div><small>현재 운영에 필요한 워크플로의 최신 결과만 비교합니다.</small></section><section id="overviewPlatform" class="panel"><h2>실서버 수집 상태</h2><p class="muted" id="overviewPlatformFresh">집계 조회 중</p><div id="overviewPlatformRows" class="ops-list"></div><p><a href="#platforms">플랫폼 상세 및 알림 품질 →</a></p></section></div><section id="platforms" class="panel"><h2>플랫폼 수집 상태</h2><p id="platformFresh" class="muted">실제 서버 집계 조회 중</p><div id="platformSummary" class="ops-summary" aria-live="polite"></div><div class="ops-filters"><button type="button" id="platformFocus" aria-pressed="false">확인 필요만 보기</button><small>항목을 누르면 상세 기록을 확인할 수 있습니다.</small></div><div id="platformRows" class="ops-list"></div><small>서버 집계 시점의 실제 원본 수집 결과 · 공개 집계 자체가 지연되면 정상으로 표시하지 않습니다. Discord 알림 전송 성공 여부는 알림 품질에서 별도 확인합니다.</small></section><section id="features" class="panel"><h2>기능 검증</h2><p class="muted">운영 워크플로별 최신 기록 · 실제 서버 수집 상태와 구분</p><div id="featureSummary" class="ops-summary" aria-live="polite"></div><div class="ops-filters"><button type="button" id="featureFocus" aria-pressed="false">확인 필요만 보기</button><small>기능별 상세 검증 기록을 펼칠 수 있습니다.</small></div><div id="featureRows" class="ops-list"></div></section><section id="logpower" class="panel"><h2>통나무 파워 운영 현황</h2><p id="lpFresh" class="muted">집계 데이터 조회 중</p><div id="lpMetrics" class="grid"></div><p><a href="https://discord.com/channels/919216649880633465/1575809466576932904/1575813054573060221">디스코드 고정 패널</a> · <a href="https://github.com/114130lena/abyss-bot/actions/runs/45977980065">최초 배포 기록</a></p></section><section id="server" class="panel"><h2>서버 자원 사용량</h2><p id="resourceFresh" class="muted">측정 기록 조회 중</p><div class="grid" id="resourceMetrics"></div><div id="resourceControl" class="resource-detail"></div><div id="resourceHistory" class="resource-detail"></div><p class="muted">Ubuntu 전체 기준 · 15분 주기 수집(실행 지연 가능) · 알림 지연과 팬아트 후보는 아래의 실제 집계 참조</p></section><section id="quality" class="panel"><div class="quality-heading"><div><h2>알림 도착 속도</h2><p class="muted">새 게시글이나 방송 시작 후 디스코드에 알림이 도착하기까지 걸린 시간입니다.</p></div><small id="archiveFresh">측정 자료 조회 중</small></div><div id="qualitySummary" class="quality-insight" aria-live="polite"></div><div class="quality-list-head" aria-hidden="true"><span>알림 종류</span><span>보통 도착</span><span>대부분 도착</span><span>측정 결과</span></div><div id="qualityRows" class="quality-list" role="list"></div><p class="quality-guide">보통 도착: 절반이 이 시간 안에 도착 · 대부분 도착: 100건 중 약 95건이 이 시간 안에 도착<br>점검 기준: 대부분 도착 시간이 2분을 넘으면 확인 필요 · 10건 미만은 참고용 · 최근 30일 성공 전송 기록 기준</p><div id="qualityTransport" class="quality-transport"></div><button type="button" id="qualityDetail" aria-expanded="false" aria-controls="qualityRows">평균·최장 지연 보기</button></section><section id="broadcasts" class="panel"><p class="kicker">방송 기록</p><div class="replay-heading"><h2>방송 아카이브</h2><button id="videoToggle" type="button" aria-expanded="false" aria-controls="videoRows">펼치기</button></div><p id="videoSummary" class="replay-summary" aria-live="polite"></p><div class="filters"><input id="videoSearch" aria-label="방송 제목 또는 카테고리 검색" placeholder="방송 제목 · 카테고리 검색"><select id="videoGroup"><option value="">전체</option><option value="hanayo">히요리</option><option value="sakihane">후야</option><option value="unknown">미분류</option></select><button type="button" data-vgroup="">전체</button><button type="button" data-vgroup="hanayo">히요리</button><button type="button" data-vgroup="sakihane">후야</button><button type="button" data-vgroup="unknown">미분류</button><select id="videoSort"><option value="new">최신순</option><option value="old">오래된순</option></select></div><div id="videoRows" class="archive-grid"></div><div class="filters replay-pages" id="videoPagination"><button id="videoPrev">이전</button><small id="videoPage"></small><button id="videoNext">다음</button></div></section><dialog id="videoDialog" aria-labelledby="videoDialogTitle"><div class="dialog-top"><strong>방송 상세 정보</strong><button id="videoDialogClose" type="button">닫기</button></div><p id="videoDialogMeta" class="muted"></p><h3 id="videoDialogTitle"></h3><p id="videoDialogCategory"></p><a id="videoDialogLink" target="_blank" rel="noopener noreferrer">치지직 다시보기 ↗</a></dialog><section id="fanart" class="panel"><p class="kicker">비공개 갤러리</p><h2>팬아트 아카이브</h2><div class="metric" id="imageCount">—</div><small>서버 이미지 파일 수 · 중복 작품 포함 가능</small><p id="fanartFresh" class="muted">후보 집계 조회 중</p><div id="fanartInventory" class="grid"></div><p>팬아트는 비밀번호 인증 후 열람합니다. 히요리·후야 분류, 작가 검색 및 원본 확대를 지원합니다.</p><p><a href="https://abyss-youtube.duckdns.org/fanart-archive/">팬아트 갤러리 열기 (비밀번호 인증)</a></p></section><section id="audit" class="panel"><h2>정기 운영 점검 기록</h2><p class="muted">GitHub Actions의 실제 실행 결과를 조회합니다. 서버 내부의 실시간 상태와는 구분됩니다.</p><div class="grid"><div class="panel">최근 점검<div id="auditStatus" class="metric">조회 중</div></div><div class="panel">마지막 점검 (KST)<div id="auditTime">조회 중</div></div><div class="panel">최근 점검 실패<div id="auditFailures" class="metric">—</div></div></div><div class="scroll" id="auditHistory"></div><small>정기 운영 점검 기록만 표시하며, 조회 실패를 정상으로 취급하지 않습니다.</small></section><section id="runs" class="panel"><h2>최근 운영 관련 실행 기록</h2><div class="filters"><input id="search" placeholder="검증 이름 검색" aria-label="검증 이름 검색"><label>결과 필터 <select id="filter"><option value="">전체</option><option value="success">성공</option><option value="failure">실패</option><option value="in_progress">진행 중</option></select></label><small id="runSummary"></small><a href="https://github.com/114130lena/abyss-bot/actions" target="_blank" rel="noopener noreferrer">전체 과거 실행 기록</a></div><div class="scroll"><table><thead><tr><th>워크플로</th><th>상태</th><th>시작 시간 (KST)</th><th>기록</th></tr></thead><tbody id="runRows"></tbody></table></div></section><section id="issues" class="panel"><h2>열린 운영 이슈 (최근 100개 조회)</h2><div id="issueRows"></div></section><footer>공개 라이브·통계 데이터 전용 · 토큰 및 서버 내부 정보 미공개 · <a href="https://github.com/114130lena/abyss-bot">저장소</a></footer></main><script>
 const api='https://api.github.com/repos/114130lena/abyss-bot/', $=id=>document.getElementById(id);let runs=[],workflowRuns=[];
 const status=r=>r.conclusion||r.status, labels={success:'성공',failure:'실패',in_progress:'진행 중',queued:'대기',cancelled:'취소',skipped:'아직 실행 안 됨'};
@@ -588,43 +616,116 @@ function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.cla
 function metric(box,label,value,note){const cell=el("div","creator-metric");cell.append(el("span","creator-label",label),el("strong","creator-value",value),el("span","creator-sub",note));box.append(cell)}
 function link(href,label){const a=el("a","",label);a.href=href;a.target="_blank";a.rel="noopener noreferrer";return a}
 function metricAge(t){return Number.isInteger(t)?"집계 "+kst(t)+(age(t)>1800?" · 이전 수치":""):"수집 대기"}
-function history(c,r,stats){
- const area=el("section","creator-history"),heading=el("div","creator-history-title");
- heading.append(el("h3","","방송 통계"),link("https://kurve.gg/chzzk/"+c.ch,"Kurve"));area.append(heading);
- const table=el("table","creator-table"),thead=el("thead"),tr=el("tr"),tbody=el("tbody");
- for(const t of ["지표","최근 7일","최근 30일"])tr.append(el("th","",t));thead.append(tr);table.append(thead,tbody);
- const ids=["7d","30d"], rows=ids.map(id=>stats?.periods?.[id]?.creators?.[c.key]);
- for(const [label,field,formatter,cls] of [
-  ["뷰어십 순위","rank",v=>Number.isInteger(v)?v+"위":"—","ranking"],
-  ["평균 시청자","average_estimate",fmt,""],
-  ["누적 시청 시간","viewer_hours_text",v=>typeof v==="string"?v+" 시간":"—",""],
-  ["최고 시청자","peak",fmt,""],
-  ["방송 시간","broadcast_hours_text",v=>typeof v==="string"?v:"—",""]
- ]){const line=el("tr");line.append(el("td","",label));for(const row of rows)line.append(el("td",cls,formatter(row?.[field])));tbody.append(line)}
- area.append(table);const dates=ids.map(id=>stats?.periods?.[id]?.source_date).filter(Boolean);
- const stale=ids.some(id=>stats?.status?.[id]!=="ok"||age(stats?.periods?.[id]?.checked_at)>108000);
- area.append(el("small","creator-period-date"+(stale?" creator-warn":""),dates.length?[...new Set(dates)].join(" / ")+(stale?" · 이전 집계":""):"통계 수집 대기"));
- return area;
+const periodChoice={}, cardCache=new Map();
+const compactSubscriber=v=>!Number.isInteger(v)||v<=0?"—":v>=10000?(v/10000).toLocaleString("ko-KR",{maximumFractionDigits:2})+"만 명":fmt(v);
+const exactDate=t=>Number.isInteger(t)?new Date(t*1000+9*3600000).toISOString().slice(0,10):"";
+function validDay(day){return typeof day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(day)}
+function change(cell,days,day,field,value){
+ if(!validDay(day)||!Number.isInteger(value))return;
+ const prior=new Date(day+"T00:00:00Z");if(!Number.isFinite(+prior))return;
+ prior.setUTCDate(prior.getUTCDate()-1);
+ const before=days?.[prior.toISOString().slice(0,10)]?.[field];
+ if(!Number.isInteger(before))return;
+ const d=value-before, sign=d>0?"+":"";
+ cell.append(el("span","creator-change "+(d>0?"up":d<0?"down":""),(field==="subscribers"?"공개 수치 전일 대비 ":"전일 대비 ")+sign+d.toLocaleString("ko-KR")+"명"));
 }
-function render(data,stats,subscribers,liveData){
+function history(c,r,stats,days){
+ const area=el("details","creator-history"),heading=el("div","creator-history-title");const summary=el("summary","","방송 통계 · 추이");area.open=!(typeof matchMedia==="function"&&matchMedia("(max-width:760px)").matches);area.append(summary);
+ const controls=el("div","creator-periods"), table=el("table","creator-table"), foot=el("small","creator-period-date");
+ heading.append(controls,link("https://kurve.gg/chzzk/"+c.ch,"Kurve"));area.append(heading,table,foot);
+ const choices=[["7d","7일"],["30d","30일"]];
+ function update(id){
+  periodChoice[c.key]=id;
+  for(const button of controls.children)button.setAttribute("aria-pressed",String(button.dataset.period===id));
+  const row=stats?.periods?.[id]?.creators?.[c.key];
+  table.replaceChildren();
+  const tbody=el("tbody");
+  for(const [label,field,formatter,cls] of [
+   ["뷰어십 순위","rank",v=>Number.isInteger(v)?v+"위":"—","ranking"],
+   ["평균 시청자","average_estimate",fmt,""],
+   ["누적 시청 시간","viewer_hours_text",v=>typeof v==="string"?v+" 시간":"—",""],
+   ["최고 시청자","peak",fmt,""],
+   ["방송 시간","broadcast_hours_text",v=>typeof v==="string"?v:"—",""]
+  ]){const line=el("tr");line.append(el("th","",label),el("td",cls,formatter(row?.[field])));line.firstElementChild.scope="row";tbody.append(line)}
+  table.append(tbody);
+  const p=stats?.periods?.[id];const stale=stats?.status?.[id]!=="ok"||age(p?.checked_at)>108000;
+  foot.textContent=p?.source_date?(p.source_date+(stale?" · 이전 집계":"")):"통계 수집 대기";foot.className="creator-period-date"+(stale?" creator-warn":"");
+ }
+ for(const [id,label] of choices){const b=el("button","",label);b.type="button";b.dataset.period=id;b.addEventListener("click",()=>update(id));controls.append(b)}
+ update(periodChoice[c.key]||"7d");
+ const chart=el("div","creator-chart"), points=Object.entries(days||{}).filter(([d,v])=>validDay(d)&&d>=exactDate(Math.floor(Date.now()/1000)-6*86400)&&d<=exactDate(Math.floor(Date.now()/1000))&&Number.isInteger(v?.average_7d)).sort((a,b)=>a[0].localeCompare(b[0])).slice(-7);
+ chart.append(el("small","","일별 7일 평균 시청자 추이"));
+ if(points.length<2){chart.append(el("small",""," · 기록 누적 중"));}else{
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 280 76");svg.setAttribute("role","img");svg.setAttribute("aria-label",points.map(([d,b])=>d+" "+fmt(b.average_7d)).join(", "));
+  const max=Math.max(...points.map(([,b])=>b.average_7d),1);
+  const xs=points.map(([d])=>Date.parse(d+"T00:00:00Z")), first=xs[0],span=xs.at(-1)-first;
+  function shape(tag,attrs){const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));svg.append(n);return n}
+  shape("line",{x1:8,x2:272,y1:57,y2:57,stroke:"currentColor","stroke-opacity":.2});
+  const xy=points.map(([,b],i)=>[8+264*(span?(xs[i]-first)/span:0),57-47*b.average_7d/max]);
+  for(let i=1;i<xy.length;i++)if(xs[i]-xs[i-1]===86400000)shape("line",{x1:xy[i-1][0],y1:xy[i-1][1],x2:xy[i][0],y2:xy[i][1],stroke:"var(--creator-color)","stroke-width":2});
+  xy.forEach(([x,y],i)=>{const dot=shape("circle",{cx:x,cy:y,r:3,fill:"var(--creator-color)"});const t=document.createElementNS(svg.namespaceURI,"title");t.textContent=points[i][0]+" · "+fmt(points[i][1].average_7d);dot.append(t)});
+  const a=shape("text",{x:8,y:72,fill:"currentColor","font-size":10});a.textContent=points[0][0].slice(5);const b=shape("text",{x:272,y:72,fill:"currentColor","font-size":10,"text-anchor":"end"});b.textContent=points.at(-1)[0].slice(5);
+  chart.append(svg,el("small","",fmt(points.at(-1)[1].average_7d)+" · 최신 기록"));
+ }
+ area.append(chart);return area;
+}
+const scheduleLabels={scheduled:"방송 예정",break:"휴방",cancelled:"취소",space:"X 스페이스"};
+function scheduleRows(home,c){
+ const rows=home?.schedule?.[c.key];if(!Array.isArray(rows))return [];
+ const today=exactDate(Math.floor(Date.now()/1000));
+ return rows.filter(v=>validDay(v?.date)&&v.date>=today&&Object.hasOwn(scheduleLabels,v.status)&&typeof v.url==="string"&&/^https:\/\/cafe\.naver\.com\/f-e\/cafes\/29424353\/articles\/\d+(?:\?menuid=(?:431|382))?$/.test(v.url));
+}
+function scheduleText(v){return v.date.slice(5).replace("-","/")+" · "+(v.changed_to_space?"방송→스페이스 변경":v.topic==="x_space"&&v.status==="cancelled"?"X 스페이스 취소":scheduleLabels[v.status])+(v.time?" · "+v.time:v.time_note?" · "+v.time_note:"")}
+function homeExtras(c,home,archive){
+ const area=el("div","creator-extra");area.append(el("h3","","방송 일정"));
+ const schedule=scheduleRows(home,c);
+ if(home?.schedule_available!==true||age(home.checked_at)>2700)area.append(el("small","creator-warn","최신 일정 확인 대기"));
+ if(!schedule.length)area.append(el("small","",home?.schedule_available===true&&age(home.checked_at)<=2700?"확인된 예정 일정 없음":"일정 미확인"));
+ for(const v of schedule.slice(0,3)){const line=el("div","creator-extra-row");line.append(link(v.url,scheduleText(v)));area.append(line)}
+ const activity=el("div","creator-extra");activity.append(el("h3","","최근 활동"));
+ const data=home?.activity?.[c.key]||{};
+ if(home?.activity_available!==true||age(home.checked_at)>2700)activity.append(el("small","creator-warn","최신 기록 확인 대기"));
+ for(const [key,label,pattern] of [["cafe","최근 카페 공지",/^https:\/\/cafe\.naver\.com\/f-e\/cafes\/29424353\/articles\/\d+\?menuid=(431|382)$/],["x-original","최근 X 게시물",/^https:\/\/x\.com\/(hanayohiyori|sakihanehuya)\/status\/\d+$/],["youtube","최근 유튜브 영상",/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/]]){
+  const row=data[key],line=el("div","creator-extra-row");
+  if(row&&pattern.test(row.url)&&Number.isInteger(row.at)){line.append(link(row.url,label),el("small","",kst(row.at)+" 알림"))}else line.append(el("small","",label+" · 확인된 기록 없음"));
+  activity.append(line);
+ }
+ const video=(Array.isArray(archive?.replays)?archive.replays:[]).filter(v=>v.group===c.key&&/^https:\/\/chzzk\.naver\.com\/video\/\d+$/.test(v.url)).sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
+ if(video){const line=el("div","creator-extra-row");line.append(link(video.url,"최근 다시보기 · "+String(video.title||"방송").slice(0,80)));activity.append(line)}
+ return [area,activity];
+}
+function startSeconds(start){if(typeof start!=="string"||!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(start))return NaN;const iso=start.replace(" ","T");return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(iso)?iso:iso+"+09:00")/1000}
+function tick(){for(const n of document.querySelectorAll("#creatorHome .creator-elapsed")){const start=Number(n.dataset.start),seconds=Math.floor(Date.now()/1000-start);n.textContent=Number.isFinite(start)&&seconds>=0&&seconds<172800?Math.floor(seconds/3600)+":"+String(Math.floor(seconds/60)%60).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0"):"시간 미확인"}}
+function render(data,stats,subscribers,liveData,home,historyData,archive,recovery){
  const direct=Number.isInteger(liveData?.checked_at)&&age(liveData.checked_at)>=-60&&age(liveData.checked_at)<=180;
  const snapshot=direct?liveData:data, fresh=direct||valid(data?.checked_at),size=snapshot?.ranking_size;
- const p=$("creatorUpdated");p.textContent=Number.isInteger(snapshot?.checked_at)?(direct?"라이브 조회 ":"공개 집계 ")+kst(snapshot.checked_at)+" KST"+(direct?"":fresh?" · 보조 자료":" · 갱신 지연"):"라이브 확인 대기";p.className=direct?"":"creator-warn";$("creatorCards").replaceChildren();
+ const p=$("creatorUpdated");p.textContent=Number.isInteger(snapshot?.checked_at)?(direct?"라이브 조회 ":"공개 집계 ")+kst(snapshot.checked_at)+" KST"+(direct?"":fresh?" · 보조 자료":" · 갱신 지연"):"라이브 확인 대기";p.className=direct?"":"creator-warn";
+const alert=$("creatorAlert"),diag=recovery?.diagnosis,confirmed=age(recovery?.checked_at)>=-60&&age(recovery?.checked_at)<=2700&&diag?.version===1&&diag.checked_at===recovery.checked_at&&Array.isArray(diag.incidents)?diag.incidents.filter(v=>v.confirmed===true):[];
+alert.hidden=!confirmed.length;
+if(confirmed.length){const msg="실제 운영 장애 "+confirmed.length+"건 · "+confirmed.map(v=>String(v.label||"확인 필요")).join(", ");if(alert.dataset.msg!==msg){alert.replaceChildren(el("strong","",msg));const a=el("a","","상세 확인 →");a.href="#diagnosis";alert.append(a);alert.dataset.msg=msg}}else alert.dataset.msg="";
+
 for(const c of creators){const old=data?.creators?.[c.key]||{},current=snapshot?.creators?.[c.key]||{};
 const r={...old,...current,profile_url:current.profile_url||old.profile_url,followers:current.followers??old.followers,followers_at:current.followers_at??old.followers_at};
-const state=fresh?current.status:"UNKNOWN",live=state==="OPEN",offline=state==="CLOSED";const card=el("article","creator-card"+(c.key==="sakihane"?" huya":""));const head=el("div","creator-head");const avatar=el("div","creator-avatar",c.key==="hanayo"?"히":"후");avatar.setAttribute("aria-label",c.name+" 프로필");
+const state=fresh?current.status:"UNKNOWN",live=state==="OPEN",offline=state==="CLOSED";
+const days=historyData?.creators?.[c.key]||{};
+const signature=JSON.stringify([r,state,direct,stats,subscribers,home,days,archive?.checked_at,size]);
+const existing=cardCache.get(c.key);
+if(existing?.signature===signature)continue;
+const card=el("article","creator-card"+(c.key==="sakihane"?" huya":""));const head=el("div","creator-head");const avatar=el("div","creator-avatar",c.key==="hanayo"?"히":"후");avatar.setAttribute("aria-label",c.name+" 프로필");
 try{const url=new URL(r.profile_url);if(url.protocol==="https:"&&(url.hostname==="pstatic.net"||url.hostname.endsWith(".pstatic.net"))&&!url.username&&!url.password&&(!url.port||url.port==="443")){const img=el("img");img.alt=c.name+" 프로필 사진";img.decoding="async";img.referrerPolicy="no-referrer";img.addEventListener("error",()=>img.remove(),{once:true});img.src=url.href;avatar.append(img)}}catch{}
 const names=el("div","creator-name");names.append(el("h2","",c.name),el("small","",c.en));head.append(avatar,names,el("span","creator-pill "+(live?"live":offline?"":"unknown"),live?(direct?"LIVE":"이전 LIVE"):offline?(direct?"오프라인":"이전 오프라인"):"미확인"));
 const info=el("div","creator-live");info.append(el("strong","",live?(r.title||"방송 중"):offline?(direct?"방송 종료":"마지막 확인 · 오프라인"):"라이브 상태 확인 대기"),el("small","",live?[r.category,r.started?r.started.slice(11,16)+" 시작":""].filter(Boolean).join(" · "):""));
+if(live&&direct){const elapsed=el("span","creator-elapsed");elapsed.dataset.start=String(startSeconds(r.started));info.append(elapsed)}
+if(offline){const next=scheduleRows(home,c).find(v=>v.status!=="cancelled");if(next&&home?.schedule_available===true&&age(home.checked_at)<=2700){info.replaceChildren(el("strong","","다음 일정"),link(next.url,scheduleText(next)))}}
 const grid=el("div","creator-metrics");metric(grid,"현재 시청자",live?fmt(r.viewers):"—",live?(direct?"동시 시청자":"이전 관측"):"");
 metric(grid,"실시간 조회 순위",live&&Number.isInteger(r.rank)&&r.rank>0&&r.rank<=size?r.rank+"위":"—",live&&Number.isInteger(size)&&size>0?"상위 "+size+"개 조회":"");
-metric(grid,"치지직 팔로워",fmt(r.followers),metricAge(r.followers_at));
+metric(grid,"치지직 팔로워",fmt(r.followers),metricAge(r.followers_at));change(grid.lastElementChild,days,exactDate(r.followers_at),"followers",r.followers);
 const sub=subscribers?.creators?.[c.key], sourceLinks={"Social Blade":"https://socialblade.com/youtube/handle/"+(c.key==="hanayo"?"hanayohiyori":"sakihanechannel"),"Kurve":"https://kurve.gg/youtube/"+c.yt,"korea.stream":"https://korea.stream/yt/"+c.yt};
-const subValid=Number.isInteger(sub?.count)&&sub.count>0&&Object.hasOwn(sourceLinks,sub?.source)&&/^\d{4}-\d{2}-\d{2}$/.test(sub?.source_date)&&age(sub?.checked_at)<28*86400;
-metric(grid,"유튜브 구독자",subValid?fmt(sub.count):"—",subValid?sub.source_date+" 기준"+(subscribers.status?.[c.key]==="retained"?" · 이전 집계":""):"수집 대기");
-if(subValid)grid.lastElementChild.append(link(sourceLinks[sub.source],sub.source+" 출처"));
-const links=el("div","creator-links");links.append(link("https://chzzk.naver.com/"+(live?"live/":"")+c.ch,"치지직 채널"),link("https://www.youtube.com/channel/"+c.yt,"유튜브 채널"));card.append(head,info,grid,history(c,r,stats),links);$("creatorCards").append(card)}}
-let last=null,lastStats=null,lastSubscribers=null,lastLive=null;
+const subValid=Number.isInteger(sub?.count)&&sub.count>0&&Object.hasOwn(sourceLinks,sub?.source)&&/^\d{4}-\d{2}-\d{2}$/.test(sub?.source_date)&&age(sub?.checked_at)>=-60&&age(sub?.checked_at)<28*86400;
+metric(grid,"유튜브 구독자",subValid?compactSubscriber(sub.count):"—",subValid?sub.source_date+" · 공개 집계"+(subscribers.status?.[c.key]==="retained"?" · 이전 집계":""):"수집 대기");
+if(subValid){grid.lastElementChild.append(link(sourceLinks[sub.source],sub.source+" 출처"));change(grid.lastElementChild,days,sub.source_date,"subscribers",sub.count)}
+const links=el("div","creator-links");links.append(link("https://chzzk.naver.com/"+(live?"live/":"")+c.ch,"치지직 채널"),link("https://www.youtube.com/channel/"+c.yt,"유튜브 채널"));card.append(head,info,grid,...homeExtras(c,home,archive),history(c,r,stats,days),links);if(existing){const oldDetails=existing.card.querySelector(".creator-history");if(oldDetails)card.querySelector(".creator-history").open=oldDetails.open}if(existing){const active=document.activeElement;const period=existing.card.contains(active)?active?.dataset?.period:null;const href=existing.card.contains(active)&&active?.tagName==="A"?active.href:null;existing.card.replaceWith(card);if(period)Array.from(card.querySelectorAll("button[data-period]")).find(b=>b.dataset.period===period)?.focus({preventScroll:true});else if(href)Array.from(card.querySelectorAll("a")).find(a=>a.href===href)?.focus({preventScroll:true})}else $("creatorCards").append(card);cardCache.set(c.key,{signature,card})}tick()}
+let last=null,lastStats=null,lastSubscribers=null,lastLive=null,lastHome=null,lastHistory=null,lastArchive=null,lastRecovery=null,lastExtrasAt=0;
 let loading=false;
 async function readJSON(path){const resp=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(8000)});if(!resp.ok)throw Error("not ready");return resp.json()}
 async function refresh(){
@@ -634,13 +735,22 @@ async function refresh(){
     fetch("https://abyss-youtube.duckdns.org/creator-live.json",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error("live unavailable");return r.json()}).then(data=>{if(data.version===1&&Number.isInteger(data.checked_at)&&data.creators&&(!lastLive||data.checked_at>=lastLive.checked_at))lastLive=data}),
     readJSON("creator-metrics.json").then(data=>{if(data.version===1&&Number.isInteger(data.checked_at)&&data.creators)last=data}),
     readJSON("kurve-metrics.json").then(data=>{if(data.version===1&&data.source==="Kurve"&&data.periods)lastStats=data}),
-    readJSON("subscriber-metrics.json").then(data=>{if(data.version===1&&data.creators)lastSubscribers=data})
+    readJSON("subscriber-metrics.json").then(data=>{if(data.version===1&&Number.isInteger(data.attempt_at)&&data.creators)lastSubscribers=data})
   ]);
-  render(last,lastStats,lastSubscribers,lastLive);
+  if(Date.now()-lastExtrasAt>=120000){
+    lastExtrasAt=Date.now();
+    await Promise.allSettled([
+      readJSON("creator-home.json").then(d=>{if(d.version===1&&Number.isInteger(d.checked_at))lastHome=d}),
+      readJSON("creator-history.json").then(d=>{if(d.version===1&&d.creators)lastHistory=d}),
+      readJSON("archive-summary.json").then(d=>{if(Number.isInteger(d.checked_at)&&Array.isArray(d.replays))lastArchive=d}),
+      readJSON("recovery-summary.json").then(d=>{if(Number.isInteger(d.checked_at))lastRecovery=d})
+    ]);
+  }
+  render(last,lastStats,lastSubscribers,lastLive,lastHome,lastHistory,lastArchive,lastRecovery);
   }finally{loading=false}
 }
 
-$("refresh").addEventListener("click",refresh);render(null,null);refresh();setInterval(()=>{if(!document.hidden&&!$("creatorHome").hidden)refresh()},30000);
+$("refresh").addEventListener("click",refresh);render(null,null);refresh();setInterval(()=>{if(!document.hidden&&!$("creatorHome").hidden)refresh()},30000);setInterval(()=>{if(!document.hidden&&!$("creatorHome").hidden)tick()},1000);
 })();
 </script></body></html>
 
