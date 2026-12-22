@@ -306,6 +306,10 @@ def send_webhook(url, payload, attempts=3):
     pending for review, never blindly re-sent with duplicate role mentions.
     """
     key = payload.get("_abyss_event_key")
+    # Public preview metadata is internal only and must not reach Discord.
+    title = payload.get("_abyss_activity_title")
+    if "_abyss_activity_title" in payload:
+        payload = {k:v for k,v in payload.items() if k != "_abyss_activity_title"}
     if key is None:
         return _send_webhook_transport(url, payload, attempts)
     from discord_event_dedup import claim, update
@@ -315,9 +319,9 @@ def send_webhook(url, payload, attempts=3):
     try:
         outcome = _send_webhook_transport(url, cleaned, attempts)
         if key.startswith("cafe:"):
-            update(key, "sent", receipt=outcome)
+            update(key, "sent", receipt=outcome, public_title=title)
         else:
-            update(key, "sent")
+            update(key, "sent", public_title=title)
         return outcome
     except requests.ConnectTimeout:
         # The transport only raises ConnectTimeout when no connection succeeded
