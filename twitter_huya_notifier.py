@@ -180,6 +180,9 @@ def _notify(post):
         post_id = match.group(1) if match else ""
     if post_id:
         payload["_abyss_event_key"] = "x-original:" + USERNAME.lower() + ":" + post_id
+        # Only a short official-post headline; never the full stored notice body.
+        from discord_v2 import _x_headline
+        payload["_abyss_activity_title"] = link_post[0] if link_post else _x_headline(post.get("text", ""))[0]
     else:
         logging.warning("X_ORIGINAL_EVENT_ID_MISSING creator=%s", USERNAME)
     payload["_abyss_source_platform"] = "x-original"
