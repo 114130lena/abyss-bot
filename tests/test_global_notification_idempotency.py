@@ -36,6 +36,20 @@ class EventLedgerTests(unittest.TestCase):
         self.assertNotIn("_abyss_event_key", delivery.call_args.args[1])
         self.assertEqual(next(iter(json.loads(dedup.LEDGER.read_text()).values()))["status"],"sent")
 
+    def test_public_title_retained_only_for_sent_official_events(self):
+        key="x-original:hanayohiyori:123"
+        payload={"_abyss_event_key":key,"_abyss_activity_title":"공식 게시물 https://example.test/hidden","components":[]}
+        with patch.object(resilience,"_send_webhook_transport") as delivery:
+            resilience.send_webhook("https://discord.com/api/webhooks/123/secret",payload)
+            resilience.send_webhook("https://discord.com/api/webhooks/123/secret",payload)
+        delivery.assert_called_once()
+        self.assertNotIn("_abyss_activity_title",delivery.call_args.args[1])
+        self.assertEqual(json.loads(dedup.LEDGER.read_text())[key]["public_title"],"공식 게시물")
+        for other,status in [("x-original:unknown:123","sent"),("x-original:sakihanehuya:123","uncertain")]:
+            self.assertTrue(dedup.claim(other))
+            dedup.update(other,status,public_title="do not publish")
+            self.assertNotIn("public_title",json.loads(dedup.LEDGER.read_text())[other])
+
     def test_cafe_receipt_is_durable_and_never_reopens_delivery(self):
         key="cafe:431:123"
         receipt={"id":"12345","channel_id":"678","webhook_id":"999"}
