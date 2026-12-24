@@ -107,6 +107,10 @@ jobs:
           found={}
           any_target=set()
           control_ids=set()
+          webhook_seen=0
+          webhook_read=0
+          message_count=0
+          component_count=0
           controls={k.rsplit(":",1)[-1] for k,v in state.items() if k.startswith("x-original:"+owner+":") and v.get("status")=="sent" and k!=key}
           pages=0
           coverage=False
@@ -119,6 +123,16 @@ jobs:
               for msg in rows:
                   mid=int(msg["id"])
                   if lower<=mid<upper:
+                      message_count+=1
+                      if msg.get("components"): component_count+=1
+                      if str(msg.get("webhook_id"))==wid:
+                          webhook_seen+=1
+                          # Bots without message-content intent may see empty components.
+                          # A webhook's authenticated own-message endpoint supplies its original payload.
+                          if not msg.get("components") and not msg.get("embeds") and not msg.get("content"):
+                              if webhook_read>=60: stop("bounded webhook history read exceeded")
+                              msg=fetch(base+"/messages/"+str(mid),params={"thread_id":thread} if thread else {})
+                              webhook_read+=1
                       if match_msg(msg): found[msg["id"]]=msg
                       blob=json.dumps({k:msg.get(k) for k in ("content","components","embeds")},ensure_ascii=False)
                       if re.search(r"(?<!\d)"+post+r"(?!\d)",blob): any_target.add(msg["id"])
@@ -130,13 +144,14 @@ jobs:
               if oldest>=cursor: stop("history pagination did not advance")
               cursor=oldest
           print("HISTORY", "pages",pages,"complete",coverage,"exact_matches",len(found),flush=True)
+          print("HISTORY_SHAPE",message_count,"WEBHOOK_MESSAGES",webhook_seen,"BOT_COMPONENTS",component_count,"AUTHENTICATED_WEBHOOK_READS",webhook_read,flush=True)
           print("HISTORY_CONTROLS",len(control_ids),"ANY_TARGET_REFERENCES",len(any_target),flush=True)
           if not coverage or len(found)>1 or (not found and any_target): stop("inconclusive Discord history")
           repaired=False
           if found:
               msg=next(iter(found.values()))
           else:
-              if len(control_ids)<2: stop("insufficient positive controls for safe resend")
+              if len(control_ids)<1 or webhook_seen<2: stop("insufficient positive controls for safe resend")
               if row.get("repair_attempted_at"): stop("recovery was already attempted; no duplicate resend")
               if owner!="hanayohiyori" or post!="2135546475195347403": stop("unexpected recovery scope")
               try:
@@ -195,7 +210,7 @@ jobs:
                   print("RECOVERY_SEND_ERROR",type(exc).__name__,flush=True)
                   stop("one recovery attempt made; retained uncertainty")
               if not isinstance(receipt,dict) or str(receipt.get("channel_id"))!=channel or str(receipt.get("webhook_id"))!=wid or not str(receipt.get("id","")).isdigit(): stop("no verified receipt; do not resend")
-              msg=fetch("https://discord.com/api/v10/channels/"+channel+"/messages/"+receipt["id"],headers=headers)
+              msg=fetch(base+"/messages/"+receipt["id"],params={"thread_id":thread} if thread else {})
               repaired=True
               print("RECOVERY_RECEIPT",receipt["id"],flush=True)
           try:
@@ -203,7 +218,7 @@ jobs:
               if not delivered.tzinfo: raise ValueError
           except (KeyError,ValueError,TypeError): stop("invalid message timestamp")
           # Re-read exact message from API prior to marking its existing receipt.
-          verified=fetch("https://discord.com/api/v10/channels/"+channel+"/messages/"+msg["id"],headers=headers)
+          verified=fetch(base+"/messages/"+msg["id"],params={"thread_id":thread} if thread else {})
           if not isinstance(verified,dict) or verified.get("id")!=msg["id"] or not match_msg(verified): stop("message identity changed")
           def apply():
               current=ledger._read()
