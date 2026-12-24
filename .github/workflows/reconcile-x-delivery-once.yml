@@ -101,10 +101,13 @@ jobs:
                       for url in re.findall(r"\]\((https://[^)\s]+)\)",t.split("\n",1)[0]):
                           if source_equal(url): return True
               return any(n.get("type")==2 and n.get("label")=="X 원문 보기" and source_equal(n.get("url")) for n in nodes)
-          upper=int(snowflake(attempted+datetime.timedelta(hours=2)))
+          upper=int(snowflake(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=5)))
           lower=int(snowflake(attempted-datetime.timedelta(hours=24)))
           cursor=upper
           found={}
+          any_target=set()
+          control_ids=set()
+          controls={k.rsplit(":",1)[-1] for k,v in state.items() if k.startswith("x-original:"+owner+":") and v.get("status")=="sent" and k!=key}
           pages=0
           coverage=False
           for _ in range(15):
@@ -115,14 +118,86 @@ jobs:
               if not all(isinstance(x,dict) and str(x.get("id","")).isdigit() for x in rows): stop("invalid message list")
               for msg in rows:
                   mid=int(msg["id"])
-                  if lower<=mid<upper and match_msg(msg): found[msg["id"]]=msg
+                  if lower<=mid<upper:
+                      if match_msg(msg): found[msg["id"]]=msg
+                      blob=json.dumps({k:msg.get(k) for k in ("content","components","embeds")},ensure_ascii=False)
+                      if re.search(r"(?<!\d)"+post+r"(?!\d)",blob): any_target.add(msg["id"])
+                      if str(msg.get("webhook_id"))==wid:
+                          links=re.findall(r"https://(?:www\.)?(?:x\.com|twitter\.com)/"+owner+r"/status/(\d+)",blob,re.I)
+                          control_ids.update(set(links)&controls)
               oldest=min(int(msg["id"]) for msg in rows)
               if oldest<=lower or len(rows)<100: coverage=True; break
               if oldest>=cursor: stop("history pagination did not advance")
               cursor=oldest
           print("HISTORY", "pages",pages,"complete",coverage,"exact_matches",len(found),flush=True)
-          if not coverage or len(found)!=1: stop("no unique verified message; retained uncertainty, no resend")
-          msg=next(iter(found.values()))
+          print("HISTORY_CONTROLS",len(control_ids),"ANY_TARGET_REFERENCES",len(any_target),flush=True)
+          if not coverage or len(found)>1 or (not found and any_target): stop("inconclusive Discord history")
+          repaired=False
+          if found:
+              msg=next(iter(found.values()))
+          else:
+              if len(control_ids)<2: stop("insufficient positive controls for safe resend")
+              if row.get("repair_attempted_at"): stop("recovery was already attempted; no duplicate resend")
+              if owner!="hanayohiyori" or post!="2135546475195347403": stop("unexpected recovery scope")
+              try:
+                  response=requests.get("https://api.fxtwitter.com/2/status/"+post,timeout=15)
+                  print("ORIGINAL_SOURCE_HTTP",response.status_code,flush=True)
+                  if response.status_code!=200: stop("original source unavailable; no resend")
+                  obj=response.json()
+                  tweet=obj.get("tweet") or {}
+                  author=tweet.get("author") or {}
+                  if str(tweet.get("id"))!=post or str(author.get("screen_name","")).lower()!=owner or not isinstance(tweet.get("text"),str) or not tweet["text"].strip(): stop("source identity or text not verified")
+                  if tweet.get("replying_to") or tweet.get("replying_to_status") or tweet.get("retweeted_status"): stop("source is not verified as original")
+                  published=datetime.datetime.fromtimestamp(int(tweet["created_timestamp"]),datetime.timezone.utc)
+                  if abs((attempted-published).total_seconds())>86400: stop("source publication timestamp inconsistent")
+                  images=[p["url"] for p in (tweet.get("media") or {}).get("photos",[]) if isinstance(p,dict) and isinstance(p.get("url"),str) and p["url"].startswith("https://")]
+              except (requests.RequestException,ValueError,TypeError,KeyError,OverflowError):
+                  stop("source verification failed")
+              from email.utils import format_datetime
+              import twitter_notifier as notifier
+              import resilience
+              if notifier.USERNAME.lower()!=owner or cafe_webhook_identity(notifier.WEBHOOK_URL)!=identity: stop("production notifier identity mismatch")
+              url="https://x.com/"+notifier.USERNAME+"/status/"+post
+              entry={"id":post,"text":tweet["text"],"url":url,"pub_date":format_datetime(published),"images":images,"source":"exact-recovery-fxtwitter","source_link":url,"repost":False}
+              captured={}
+              class Captured(Exception): pass
+              def capture(url,payload):
+                  captured.update(url=url,payload=payload)
+                  raise Captured()
+              notifier.send_webhook=capture
+              try: notifier._notify(entry)
+              except Captured: pass
+              payload=captured.get("payload")
+              if not isinstance(payload,dict) or payload.get("_abyss_event_key")!=key or captured.get("url")!=notifier.WEBHOOK_URL: stop("production payload verification failed")
+              # Disable all pinging for a historical recovery; omit source lag to avoid polluting live statistics.
+              payload={k:v for k,v in payload.items() if k not in ("_abyss_event_key","_abyss_activity_title","_abyss_source_platform","_abyss_source_time","_abyss_source_collector")}
+              payload["allowed_mentions"]={"parse":[]}
+              for node in walk(payload.get("components",[])):
+                  if node.get("type")==10 and isinstance(node.get("content"),str):
+                      node["content"]=re.sub(r"<@&\d+>\s*","",node["content"]).strip()
+              # Avoid a repeated POST even if the runner dies after the single request.
+              def reserve():
+                  current=ledger._read()
+                  if current.get(key)!=row: stop("ledger changed concurrently before recovery")
+                  path=ledger.LEDGER.parent/"delivery_reconciliation_backups"
+                  path.mkdir(mode=0o700,exist_ok=True)
+                  fd,name=tempfile.mkstemp(prefix="x-uncertain-before-recovery-",suffix=".json",dir=path)
+                  with os.fdopen(fd,"w",encoding="utf-8") as f:
+                      json.dump({key:row},f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
+                  updated={**row,"repair_attempted_at":datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                  current[key]=updated
+                  ledger._write(current)
+                  return updated
+              row=ledger._locked(reserve)
+              try:
+                  receipt=resilience._send_webhook_transport(notifier.WEBHOOK_URL,payload,attempts=1)
+              except Exception as exc:
+                  print("RECOVERY_SEND_ERROR",type(exc).__name__,flush=True)
+                  stop("one recovery attempt made; retained uncertainty")
+              if not isinstance(receipt,dict) or str(receipt.get("channel_id"))!=channel or str(receipt.get("webhook_id"))!=wid or not str(receipt.get("id","")).isdigit(): stop("no verified receipt; do not resend")
+              msg=fetch("https://discord.com/api/v10/channels/"+channel+"/messages/"+receipt["id"],headers=headers)
+              repaired=True
+              print("RECOVERY_RECEIPT",receipt["id"],flush=True)
           try:
               delivered=datetime.datetime.fromisoformat(msg["timestamp"].replace("Z","+00:00"))
               if not delivered.tzinfo: raise ValueError
@@ -139,7 +214,7 @@ jobs:
               fd,name=tempfile.mkstemp(prefix="x-uncertain-",suffix=".json",dir=path)
               with os.fdopen(fd,"w",encoding="utf-8") as f:
                   json.dump({key:row},f,ensure_ascii=False); f.flush();os.fsync(f.fileno())
-              current[key]={**row,"at":delivered.isoformat(),"status":"sent","reconciled_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"reconciliation":"exact_original_webhook_message","verified_message_id":str(msg["id"])}
+              current[key]={**row,"at":delivered.isoformat(),"status":"sent","reconciled_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"reconciliation":"single_verified_recovery" if repaired else "exact_original_webhook_message","verified_message_id":str(msg["id"])}
               ledger._write(current)
           ledger._locked(apply)
           if ledger.get_status(key)!="sent": stop("post-write readback failed")
