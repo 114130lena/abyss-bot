@@ -1,0 +1,149 @@
+name: 운영 · 미확인 X 알림 대조 복구
+on:
+  push:
+    branches: [ops/reconcile-x-delivery-20261225]
+    paths: ['.github/workflows/reconcile-x-delivery-once.yml']
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact original Discord receipt and reconcile only on proof
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
+          "$PY" - <<'PY'
+          import os, json, re, datetime, time, pathlib, tempfile, subprocess
+          import requests
+          from dotenv import load_dotenv
+          load_dotenv('.env')
+          import discord_event_dedup as ledger
+          from discord_message_sync import cafe_webhook_identity
+          
+          def stop(reason):
+              print("RECONCILIATION_NOT_APPLIED", reason, flush=True)
+              raise SystemExit(1)
+          
+          def fetch(url, **kwargs):
+              try:
+                  r=requests.get(url, timeout=12, **kwargs)
+                  if r.status_code!=200:
+                      print("READ_HTTP_STATUS", r.status_code, flush=True)
+                      stop("Discord read failed")
+                  return r.json()
+              except (requests.RequestException, ValueError):
+                  stop("Discord request failed; no state change")
+          
+          state=ledger._locked(ledger._read)
+          uncertain=[(k,v) for k,v in state.items() if v.get("status")=="uncertain"]
+          print("UNRESOLVED_COUNT", len(uncertain), flush=True)
+          if not uncertain:
+              print("ALREADY_RESOLVED")
+              raise SystemExit(0)
+          if len(uncertain)!=1: stop("expected exactly one unresolved event")
+          key,row=uncertain[0]
+          m=re.fullmatch(r"x-original:(hanayohiyori|sakihanehuya):(\d{1,25})",key)
+          if not m: stop("unexpected event identity")
+          owner,post=m.groups()
+          try:
+              attempted=datetime.datetime.fromisoformat(row["at"])
+              if attempted.tzinfo is None: raise ValueError
+          except (ValueError, KeyError, TypeError): stop("unverified attempt time")
+          print("EVENT",key,"ATTEMPT_UTC",attempted.isoformat(),flush=True)
+          # Summarize exact error types only, with no raw logs or secrets.
+          try:
+              start=(attempted-datetime.timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S UTC")
+              end=(attempted+datetime.timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S UTC")
+              p=subprocess.run(["journalctl","-u","chzzk-bot.service","--since",start,"--until",end,"--no-pager","-o","cat"],capture_output=True,text=True,timeout=20)
+              texts=p.stdout.splitlines()
+              for match in ("ReadTimeout","ConnectionError","HTTPError","DISCORD_DELIVERY_REVIEW_PENDING","Discord response timed out","Discord connection lost","DISCORD_ROLE_MENTION_RECOGNIZED","X_SEND_MEDIA_GUARD"):
+                  n=sum(match in l for l in texts)
+                  if n: print("NEAR_ATTEMPT_LOG",match,n,flush=True)
+          except (OSError,subprocess.SubprocessError): print("JOURNAL_UNAVAILABLE",flush=True)
+          identity=cafe_webhook_identity(os.getenv("DISCORD_WEBHOOK_URL",""))
+          token=os.getenv("DISCORD_BOT_TOKEN","")
+          if not identity or not token: stop("required existing Discord read credentials unavailable")
+          wid,base,thread=identity
+          webhook=fetch(base)
+          if not isinstance(webhook,dict) or str(webhook.get("id"))!=wid: stop("webhook identity mismatch")
+          channel=thread or str(webhook.get("channel_id",""))
+          if not channel.isdigit(): stop("target channel identity unavailable")
+          headers={"Authorization":"Bot "+token}
+          def snowflake(t): return str((int(t.timestamp()*1000)-1420070400000)<<22)
+          def source_equal(u):
+              return isinstance(u,str) and bool(re.fullmatch(r"https://(?:www\.)?(?:x\.com|twitter\.com)/"+owner+r"/status/"+post+r"(?:\?[^)\s]*)?",u,re.I))
+          def walk(node):
+              if isinstance(node,dict):
+                  yield node
+                  for v in node.values(): yield from walk(v)
+              elif isinstance(node,list):
+                  for v in node: yield from walk(v)
+          def match_msg(msg):
+              if str(msg.get("webhook_id"))!=wid or str(msg.get("channel_id"))!=channel: return False
+              nodes=list(walk(msg.get("components",[])))
+              contents=[n.get("content","") for n in nodes if n.get("type")==10 and isinstance(n.get("content"),str)]
+              creator="하나요 히요리" if owner=="hanayohiyori" else "사키하네 후야"
+              if not any(t.startswith("## "+creator) for t in contents) or not any(t.startswith("**𝕏 X**") for t in contents): return False
+              # Only original title or explicit original source button, never arbitrary links in the body.
+              for t in contents:
+                  if t.startswith("## ["):
+                      for url in re.findall(r"\]\((https://[^)\s]+)\)",t.split("\n",1)[0]):
+                          if source_equal(url): return True
+              return any(n.get("type")==2 and n.get("label")=="X 원문 보기" and source_equal(n.get("url")) for n in nodes)
+          upper=int(snowflake(attempted+datetime.timedelta(hours=2)))
+          lower=int(snowflake(attempted-datetime.timedelta(hours=24)))
+          cursor=upper
+          found={}
+          pages=0
+          coverage=False
+          for _ in range(15):
+              rows=fetch("https://discord.com/api/v10/channels/"+channel+"/messages",params={"limit":100,"before":str(cursor)},headers=headers)
+              if not isinstance(rows,list): stop("unexpected history response")
+              pages+=1
+              if not rows: coverage=True; break
+              if not all(isinstance(x,dict) and str(x.get("id","")).isdigit() for x in rows): stop("invalid message list")
+              for msg in rows:
+                  mid=int(msg["id"])
+                  if lower<=mid<upper and match_msg(msg): found[msg["id"]]=msg
+              oldest=min(int(msg["id"]) for msg in rows)
+              if oldest<=lower or len(rows)<100: coverage=True; break
+              if oldest>=cursor: stop("history pagination did not advance")
+              cursor=oldest
+          print("HISTORY", "pages",pages,"complete",coverage,"exact_matches",len(found),flush=True)
+          if not coverage or len(found)!=1: stop("no unique verified message; retained uncertainty, no resend")
+          msg=next(iter(found.values()))
+          try:
+              delivered=datetime.datetime.fromisoformat(msg["timestamp"].replace("Z","+00:00"))
+              if not delivered.tzinfo: raise ValueError
+          except (KeyError,ValueError,TypeError): stop("invalid message timestamp")
+          # Re-read exact message from API prior to marking its existing receipt.
+          verified=fetch("https://discord.com/api/v10/channels/"+channel+"/messages/"+msg["id"],headers=headers)
+          if not isinstance(verified,dict) or verified.get("id")!=msg["id"] or not match_msg(verified): stop("message identity changed")
+          def apply():
+              current=ledger._read()
+              if current.get(key)!=row: stop("ledger changed concurrently")
+              # Keep the pre-repair record in a private file, without altering any other event.
+              path=ledger.LEDGER.parent/"delivery_reconciliation_backups"
+              path.mkdir(mode=0o700,exist_ok=True)
+              fd,name=tempfile.mkstemp(prefix="x-uncertain-",suffix=".json",dir=path)
+              with os.fdopen(fd,"w",encoding="utf-8") as f:
+                  json.dump({key:row},f,ensure_ascii=False); f.flush();os.fsync(f.fileno())
+              current[key]={**row,"at":delivered.isoformat(),"status":"sent","reconciled_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"reconciliation":"exact_original_webhook_message","verified_message_id":str(msg["id"])}
+              ledger._write(current)
+          ledger._locked(apply)
+          if ledger.get_status(key)!="sent": stop("post-write readback failed")
+          print("RECONCILED",key,"DELIVERED_UTC",delivered.isoformat(),"STATUS sent",flush=True)
+          print("REMAINING_UNCERTAIN",sum(v.get("status")=="uncertain" for v in ledger._locked(ledger._read).values()),flush=True)
+          PY
+          REMOTE
