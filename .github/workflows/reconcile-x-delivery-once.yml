@@ -37,11 +37,18 @@ jobs:
           
           def fetch(url, **kwargs):
               try:
-                  r=requests.get(url, timeout=12, **kwargs)
-                  if r.status_code!=200:
-                      print("READ_HTTP_STATUS", r.status_code, flush=True)
-                      stop("Discord read failed")
-                  return r.json()
+                  for attempt in range(4):
+                      r=requests.get(url, timeout=12, **kwargs)
+                      if r.status_code==429:
+                          delay=float(r.json().get("retry_after",2))
+                          if delay<0 or delay>45 or attempt==3: stop("Discord rate limit exceeded safe bound")
+                          print("DISCORD_READ_RATE_LIMIT_WAIT",round(delay,1),flush=True)
+                          time.sleep(delay+1)
+                          continue
+                      if r.status_code!=200:
+                          print("READ_HTTP_STATUS",r.status_code,flush=True)
+                          stop("Discord read failed")
+                      return r.json()
               except (requests.RequestException, ValueError):
                   stop("Discord request failed; no state change")
           
@@ -130,9 +137,10 @@ jobs:
                           # Bots without message-content intent may see empty components.
                           # A webhook's authenticated own-message endpoint supplies its original payload.
                           if not msg.get("components") and not msg.get("embeds") and not msg.get("content"):
-                              if webhook_read>=60: stop("bounded webhook history read exceeded")
+                              if webhook_read>=95: stop("bounded webhook history read exceeded")
                               msg=fetch(base+"/messages/"+str(mid),params={"thread_id":thread} if thread else {})
                               webhook_read+=1
+                              time.sleep(0.8)
                       if match_msg(msg): found[msg["id"]]=msg
                       blob=json.dumps({k:msg.get(k) for k in ("content","components","embeds")},ensure_ascii=False)
                       if re.search(r"(?<!\d)"+post+r"(?!\d)",blob): any_target.add(msg["id"])
