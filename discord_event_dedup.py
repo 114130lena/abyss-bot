@@ -111,12 +111,16 @@ def update(key, status, now=None, receipt=None, public_title=None):
         history = _read()
         if key not in history:
             raise ValueError("Event delivery claim missing")
-        row={"at": now.isoformat(), "status": status}
+        previous = history[key]
+        if previous.get("status")=="sent" and status=="uncertain":
+            return
+        row={**previous, "at": now.isoformat(), "status": status,
+             "claimed_at": previous.get("claimed_at", previous.get("at", now.isoformat()))}
         if status=="sent":
             preview=public_activity_title(key, public_title)
             if preview:
                 row["public_title"]=preview
-        if status=="sent" and key.startswith("cafe:") and isinstance(receipt,dict):
+        if status=="sent" and isinstance(receipt,dict):
             fields=("id","channel_id","webhook_id")
             if all(isinstance(receipt.get(k),str) and receipt[k].isdigit() for k in fields):
                 row["receipt"]={k:receipt[k] for k in fields}
@@ -159,3 +163,134 @@ def remember_receipt(key,receipt):
         _write(state)
         return True
     return _locked(action)
+
+
+def reconcile_receipt(key, expected, receipt, delivered_at):
+    """Compare-and-set a proven receipt; never re-open or resend an event."""
+    if not PATTERN.fullmatch(key) or expected.get("status") not in ("pending", "uncertain"):
+        return False
+    fields = ("id", "channel_id", "webhook_id")
+    if not isinstance(receipt,dict) or not all(str(receipt.get(k,"")).isdigit() for k in fields):
+        return False
+    if not isinstance(delivered_at,datetime) or delivered_at.tzinfo is None:
+        return False
+    def action():
+        state = _read()
+        if state.get(key) != expected:
+            return False
+        state[key] = {**expected, "status":"sent", "at":delivered_at.isoformat(),
+                      "claimed_at":expected.get("claimed_at",expected.get("at")),
+                      "reconciled_at":datetime.now(timezone.utc).isoformat(),
+                      "reconciliation":"verified_history_receipt",
+                      "receipt":{k:str(receipt[k]) for k in fields}}
+        _write(state)
+        return True
+    return _locked(action)
+
+
+def _official_source(key):
+    """Only unambiguous official source URLs; never match a channel-only live link."""
+    parts=key.split(":")
+    if len(parts)!=3: return None
+    platform,owner,external=parts
+    creators={"hanayohiyori":"하나요 히요리","sakihanehuya":"사키하네 후야",
+              "431":"하나요 히요리","382":"사키하네 후야",
+              "UCHAr9pWGS30akL4MQCQT4uQ":"하나요 히요리","UC0YQnenKBCu5sGb7H61n6HA":"사키하네 후야"}
+    if owner not in creators: return None
+    if platform=="x-original" and owner in ("hanayohiyori","sakihanehuya") and external.isdigit():
+        return creators[owner],"**𝕏 X**",r"https://(?:www\.)?(?:x\.com|twitter\.com)/"+owner+"/status/"+external,r"X 원문 보기"
+    if platform=="cafe" and owner in ("431","382") and external.isdigit():
+        return creators[owner],"**🟢 NAVER CAFE**",r"https://cafe\.naver\.com/f-e/cafes/29424353/articles/"+external+r"\?menuid="+owner,r"게시글 전체 보기"
+    if platform=="youtube" and owner.startswith("UC") and re.fullmatch(r"[A-Za-z0-9_-]{11}",external):
+        return creators[owner],"**🔴 YOUTUBE**",r"https://www\.youtube\.com/watch\?v="+re.escape(external),r"영상 보기"
+    return None
+
+
+def _receipt_matches(message, spec, wid, channel):
+    if str(message.get("webhook_id"))!=wid or str(message.get("channel_id"))!=channel: return False
+    creator,tag,source,button=spec
+    def walk(node):
+        if isinstance(node,dict):
+            yield node
+            for value in node.values(): yield from walk(value)
+        elif isinstance(node,list):
+            for value in node: yield from walk(value)
+    nodes=list(walk(message.get("components",[])))
+    texts=[n.get("content","") for n in nodes if n.get("type")==10 and isinstance(n.get("content"),str)]
+    if not any(t.startswith("## "+creator) for t in texts) or not any(t.startswith(tag) for t in texts): return False
+    for t in texts:
+        if t.startswith("## ["):
+            for url in re.findall(r"\]\((https://[^)\s]+)\)",t.split("\n",1)[0]):
+                if re.fullmatch(source,url,re.I if tag=="**𝕏 X**" else 0): return True
+    return any(n.get("type")==2 and n.get("label")==button and re.fullmatch(source,str(n.get("url","")),re.I if tag=="**𝕏 X**" else 0) for n in nodes)
+
+
+_reconcile_checked={}
+def reconcile_one(*,get=None,now=None,sleep=None):
+    """Bounded read-only Discord lookup for an aged claim. No automatic POST.
+    Unknown/missing history is not proof of a failed delivery.
+    """
+    import time
+    import requests
+    from discord_message_sync import cafe_webhook_identity
+    get=get or requests.get
+    sleep=sleep or time.sleep
+    now=now or datetime.now(timezone.utc)
+    token=os.getenv("DISCORD_BOT_TOKEN","")
+    if not token: return False
+    state=_locked(_read)
+    candidates=[]
+    for key,row in state.items():
+        if row.get("status") not in ("pending","uncertain") or not _official_source(key): continue
+        try: at=datetime.fromisoformat(row.get("claimed_at") or row["at"])
+        except (ValueError,KeyError,TypeError): continue
+        if at.tzinfo is None or (now-at).total_seconds()<900: continue
+        candidates.append((key,row,at))
+    for k in list(_reconcile_checked):
+        if k not in {x[0] for x in candidates}: _reconcile_checked.pop(k,None)
+    eligible=[x for x in candidates if now.timestamp()-_reconcile_checked.get(x[0],0)>=1800]
+    if not eligible: return False
+    key,row,at=min(eligible,key=lambda x:(_reconcile_checked.get(x[0],0),x[2]))
+    _reconcile_checked[key]=now.timestamp()
+    try:
+        url=os.getenv("DISCORD_WEBHOOK_URL","")
+        if key.startswith("youtube:"):
+            from youtube_notifier import youtube_thread_webhook_url
+            url=youtube_thread_webhook_url()
+        identity=cafe_webhook_identity(url)
+        if not identity: return False
+        wid,base,thread=identity
+        def read(url,**kw):
+            response=get(url,timeout=8,**kw)
+            if response.status_code!=200: raise ValueError("history read unavailable")
+            return response.json()
+        webhook=read(base)
+        channel=thread or str(webhook.get("channel_id",""))
+        if str(webhook.get("id"))!=wid or not channel.isdigit(): return False
+        def snow(t): return (int(t.timestamp()*1000)-1420070400000)<<22
+        upper=snow(at+timedelta(minutes=15));lower=snow(at-timedelta(minutes=5))
+        path="https://discord.com/api/v10/channels/"+channel+"/messages"
+        rows=read(path,params={"limit":100,"before":str(upper)},headers={"Authorization":"Bot "+token})
+        if not isinstance(rows,list) or not all(isinstance(m,dict) and str(m.get("id","")).isdigit() for m in rows): return False
+        if len(rows)==100 and min(int(m["id"]) for m in rows)>lower: return False
+        own=[m for m in rows if lower<=int(m["id"])<upper and str(m.get("webhook_id"))==wid]
+        if len(own)>30: return False
+        matches=[]
+        spec=_official_source(key)
+        for message in own:
+            if not message.get("components"):
+                message=read(base+"/messages/"+message["id"],params={"thread_id":thread} if thread else {})
+                sleep(.7)
+            if _receipt_matches(message,spec,wid,channel): matches.append(message)
+        if len(matches)!=1: return False
+        mid=matches[0]["id"]
+        verified=read(base+"/messages/"+mid,params={"thread_id":thread} if thread else {})
+        if str(verified.get("id"))!=mid or not _receipt_matches(verified,spec,wid,channel): return False
+        delivered=datetime.fromisoformat(verified["timestamp"].replace("Z","+00:00"))
+        if delivered.tzinfo is None or not lower<=snow(delivered)<upper: return False
+        if reconcile_receipt(key,row,verified,delivered):
+            logging.info("DISCORD_EVENT_RECONCILED key=%s",key)
+            return True
+    except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError,OSError):
+        logging.info("DISCORD_EVENT_RECONCILIATION_DEFERRED key=%s",key)
+    return False

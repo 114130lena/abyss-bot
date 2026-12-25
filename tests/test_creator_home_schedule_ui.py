@@ -31,6 +31,9 @@ let selected=withLatestSchedule(home,direct);
 assert.equal(scheduleRows(selected,c)[0].time,'21:00');
 assert.equal(selected.checked_at,900);
 assert.equal(selected.schedule_checked_at,999);
+assert.equal(scheduleRows(withLatestSchedule({...home,schedule_revision_at:200},{...direct,schedule_revision_at:100}),c)[0].time,'18:00');
+assert.equal(scheduleRows(withLatestSchedule({...home,schedule_revision_at:100},{...direct,checked_at:800,schedule_revision_at:200}),c)[0].time,'21:00');
+
 assert.equal(selected.activity,home.activity);
 assert.equal(scheduleFresh(selected),true);
 assert.equal(scheduleRows(withLatestSchedule(home,{...direct,checked_at:800}),c)[0].time,'18:00');

@@ -86,7 +86,8 @@ def _valid_backup(path):
         return False
 
 PRIVATE_JSON_BACKUPS = ("notice_ai_learning.json", "notice_ai_revisions.json",
-                        "notice_schedule_state.json", "notice_analysis_evidence.json")
+                        "notice_schedule_state.json", "notice_analysis_evidence.json",
+                        "discord_event_delivery_ledger.json", "x_repost_delivery_ledger.json")
 
 
 def _read_backup_json(path):

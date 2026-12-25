@@ -237,6 +237,7 @@ def _youtube_banner(channel_id):
 
 
 def _notify(video):
+    detected_at = time.time()
     channel_id = video.get("channel_id", "")
     replay_channel_id = _load_handle_cache().get("@Hiyorireplay", "")
     group = youtube_group(channel_id, replay_channel_id)
@@ -252,6 +253,7 @@ def _notify(video):
     payload["_abyss_event_key"] = "youtube:" + str(video["channel_id"]) + ":" + str(video["id"])
     payload["_abyss_activity_title"] = video["title"]
     payload["_abyss_source_platform"] = "youtube"
+    payload["_abyss_detected_at"] = detected_at
     payload["_abyss_source_time"] = video.get("published", "")
     send_webhook(youtube_thread_webhook_url(), payload)
 

@@ -106,6 +106,16 @@ class DeliveryLatencyTests(unittest.TestCase):
                 self.assertEqual(metrics.record_source_lag(platform, "2026-12-09 21:00:00", moment), 60)
             self.assertIsNone(metrics.record_source_lag("youtube", "2026-12-09 21:00:00", moment))
             self.assertIsNone(metrics.record_source_lag("chzzk-live", "2026-12-09", moment))
+class StageTimingTests(unittest.TestCase):
+    def test_stage_metrics_only_observed_values(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(metrics,"STAGE_STATE",Path(d)/"stages.json"):
+            metrics.record_stages("x-original", "2026-12-23T00:00:00Z", 1797984005,1797984008,1797984010)
+            result=json.loads(metrics.STAGE_STATE.read_text())["x-original"]
+            self.assertEqual(result["processing_to_post"],[3])
+            self.assertEqual(result["post_to_ack"],[2])
+            metrics.record_stages("x-original",None,None,1,2)
+            self.assertEqual(json.loads(metrics.STAGE_STATE.read_text())["x-original"],result)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -117,6 +117,7 @@ def send_discord_notification(live):
     payload["_abyss_event_key"] = key
     payload["_abyss_source_platform"] = "chzzk-live"
     payload["_abyss_source_time"] = live.get("open_date", "")
+    payload["_abyss_detected_at"] = live.get("detected_at", time.time())
     send_webhook(WEBHOOK_URL, payload)
     from discord_event_dedup import get_status
     if get_status(key) != "sent":
@@ -153,7 +154,7 @@ def queue_live_notification(live):
         fields = ("channel_id", "live_id", "name", "avatar", "status",
                   "title", "category", "thumbnail", "open_date", "url")
         outbox[key] = {
-            "live": {name: live.get(name, "") for name in fields},
+            "live": {**{name: live.get(name, "") for name in fields}, "detected_at":time.time()},
             "status": "queued", "retries": 0, "retry_at": 0,
         }
         save_json(LIVE_OUTBOX_FILE, outbox)

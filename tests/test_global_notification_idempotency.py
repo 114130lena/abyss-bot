@@ -168,6 +168,43 @@ class EventLedgerTests(unittest.TestCase):
         self.assertEqual(outcomes.count(True),1)
         self.assertEqual(outcomes.count(False),11)
 
+    def test_reconcile_hidden_components_read_only_exact_receipt(self):
+        from datetime import datetime,timezone,timedelta
+        import delivery_review
+        at=datetime(2026,12,23,1,23,44,tzinfo=timezone.utc)
+        key="x-original:hanayohiyori:2135546475195347403"
+        dedup.claim(key,at)
+        dedup.update(key,"uncertain",at)
+        moment=at+timedelta(seconds=8)
+        mid=str((int(moment.timestamp()*1000)-1420070400000)<<22)
+        hidden={"id":mid,"channel_id":"222","webhook_id":"111","components":[]}
+        full={**hidden,"timestamp":moment.isoformat(),"components":[{"type":17,"components":[
+            {"type":10,"content":"## 하나요 히요리 HANAYO HIYORI"},
+            {"type":10,"content":"**𝕏 X**"},
+            {"type":10,"content":"## [공식 게시물](https://x.com/HanayoHiyori/status/2135546475195347403)"}]}]}
+        def response(data):
+            r=Mock(status_code=200);r.json.return_value=data;return r
+        get=Mock(side_effect=[response({"id":"111","channel_id":"222"}),response([hidden]),response(full),response(full)])
+        with patch.dict("os.environ",{"DISCORD_WEBHOOK_URL":"https://discord.com/api/webhooks/111/token","DISCORD_BOT_TOKEN":"test"}), patch.object(dedup,"_reconcile_checked",{}):
+            self.assertTrue(dedup.reconcile_one(get=get,now=at+timedelta(minutes=30),sleep=lambda _:None))
+        self.assertEqual(get.call_count,4)
+        self.assertEqual(dedup.get_status(key),"sent")
+        self.assertEqual(json.loads(dedup.LEDGER.read_text())[key]["receipt"]["id"],mid)
+        with patch.object(delivery_review,"ROOT",Path(self.temp.name)):
+            self.assertEqual(delivery_review.count_pending(),0)
+
+    def test_missing_history_never_resends_or_clears_claim(self):
+        from datetime import datetime,timezone,timedelta
+        at=datetime(2026,12,23,1,23,44,tzinfo=timezone.utc)
+        key="x-original:hanayohiyori:2135546475195347403"
+        dedup.claim(key,at)
+        a=Mock(status_code=200);a.json.return_value={"id":"111","channel_id":"222"}
+        b=Mock(status_code=200);b.json.return_value=[]
+        with patch.dict("os.environ",{"DISCORD_WEBHOOK_URL":"https://discord.com/api/webhooks/111/token","DISCORD_BOT_TOKEN":"test"}), patch.object(dedup,"_reconcile_checked",{}):
+            self.assertFalse(dedup.reconcile_one(get=Mock(side_effect=[a,b]),now=at+timedelta(minutes=30)))
+        self.assertEqual(dedup.get_status(key),"pending")
+        self.assertFalse(dedup.claim(key))
+
 
 class XClassificationTests(unittest.TestCase):
     def test_own_original(self):

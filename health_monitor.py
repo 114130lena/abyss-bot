@@ -201,8 +201,9 @@ def snapshot(*, quick=False):
                   if isinstance(item, dict) and item.get("group") == "sakihane"]
     result["banner"]["huya_text_eligible_posts"] = sum(
         bool(eligible_huya_banner(item)) for item in huya_posts)
-    from delivery_review import count_pending
+    from delivery_review import count_pending, count_history
     result["discord_uncertain_deliveries"] = count_pending()
+    result["discord_uncertain_history_total"] = count_history()
     if quick:
         # This is the only expensive stage: inventory reads and hashes every
         # local cached image repeatedly. Keep it in periodic full snapshots,
@@ -287,6 +288,8 @@ def run():
                 logging.error("WATCHDOG_RESTART_REQUESTED critical_worker_stalled")
                 os._exit(75)
             publish_worker_health()
+            from discord_event_dedup import reconcile_one
+            reconcile_one()
             report = snapshot(quick=True)
             report['workers'] = worker_health()
             report['backup_verified'] = verify_backup_generations()
