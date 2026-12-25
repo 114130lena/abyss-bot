@@ -44,6 +44,23 @@ def observe(name,ok,root=ROOT,now=None,reason=None,route=None):
                 if os.path.exists(tmp): os.unlink(tmp)
         except (OSError,ValueError,TypeError):
             logging.warning("RECOVERY_TELEMETRY_UNAVAILABLE")
+def local_notice_status(root, resource):
+    """Shared read-only status for the public center and operational audit."""
+    try:
+        from notice_ai import notice_mode
+        from notice_intelligence import local_replay_quality
+        mode = notice_mode()
+    except Exception:
+        return {"configured_mode": "unverified", "replay": {"status": "unverified"}}
+    # Never start a replay during pressure or without current resource evidence.
+    try:
+        replay = (local_replay_quality(root) if resource.get("state") == "normal"
+                  else {"status": "deferred"})
+    except Exception:
+        replay = {"status": "unverified"}
+    return {"configured_mode": mode, "replay": replay}
+
+
 def public_status(root=ROOT):
     root=Path(root)
     try: data=_read(root)
@@ -70,6 +87,7 @@ def public_status(root=ROOT):
         schedule_quality['correction']=public_correction_quality(root)
     except Exception:
         schedule_quality={"status":"unverified"}
+    schedule_quality["local_engine"] = local_notice_status(root, resource)
 
     try:
         worker_report=json.loads((root/"worker-health.json").read_text())

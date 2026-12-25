@@ -52,9 +52,21 @@ _MAX_PER_DAY = 20
 _LEARNING_LOCK = threading.Lock()
 
 
+def notice_mode():
+    """Explicit local mode takes priority over legacy Groq configuration.
+
+    An unknown mode fails closed. The default preserves existing opt-in
+    assistance until independent replay can establish its coverage.
+    """
+    mode = os.getenv("ABYSS_NOTICE_MODE", "hybrid").strip().lower()
+    if mode != "hybrid":
+        return "local"
+    return ("hybrid" if os.getenv("NOTICE_AI_ENABLED") == "1"
+            and bool(os.getenv("GROQ_API_KEY", "").strip()) else "local")
+
+
 def _enabled():
-    return (os.getenv("NOTICE_AI_ENABLED") == "1"
-            and bool(os.getenv("GROQ_API_KEY", "").strip()))
+    return notice_mode() == "hybrid"
 
 
 def _public_cafe(url):
@@ -483,6 +495,8 @@ def _apply(group, title, body, published, url, rule_events, diagnostics, revisio
     if not posted:
         return
     with _STATE_LOCK:
+        if not _enabled():
+            return
         if _current_revision(group, url).get("digest") != revision:
             logging.info("NOTICE_AI_STALE_RESULT")
             return

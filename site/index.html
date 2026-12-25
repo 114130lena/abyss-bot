@@ -1038,6 +1038,17 @@ function renderIncidentTimeline(d,stale){
   node('p','실제 시작 시간 비교 '+(a.samples||0)+'건 · 5분 이내 '+(a.within_5min||0)+'건 · 일찍 시작 '+(a.early||0)+'건 · 늦게 시작 '+(a.late||0)+'건',root);
   node('small','정확한 공지 시간과 치지직 API 시작 시간이 있는 종료 방송만 비교. 실제 시작 차이는 분석 오류의 증거가 아닙니다.',root);
  }else node('p','일정 분석 관측 자료 없음 또는 집계 미확인',root);
+ const localEngine=q?.local_engine;
+ if(localEngine?.configured_mode==='local'||localEngine?.configured_mode==='hybrid'){
+  node('h3','자체 공지 분석 엔진',root);
+  node('p',localEngine.configured_mode==='local'?'서버 자체 분석 · 외부 공지 AI 비활성':'서버 자체 분석 우선 · 외부 AI 보조 허용',root);
+  const replay=localEngine.replay;
+  if(replay?.status==='observed'){
+   node('p','재검증 '+replay.sampled+'건 · 기록 일치 '+replay.matched+'건 · 차이 '+replay.different+'건 · 판단 보류 '+replay.review_required+'건 · 오류 '+replay.errors+'건',root);
+   node('p','검토 확정 사례 일치 '+replay.verified_matched+' / '+replay.verified_sampled+'건',root);
+   node('small','최대 24개 보존 공지의 기존 기록과 비교한 수치이며, 실제 분석 정확도는 아닙니다. 원문·일정은 변경하지 않습니다.',root);
+  }else node('p',replay?.status==='deferred'?'서버 자원 보호 또는 상태 미확인 · 재검증 보류':'재검증할 보존 기록 미확인',root);
+ }
  const fix=q?.correction;
  node('h3','기존 카페 알림 자동 정정 · 최근 7일',root);
  if(fix?.status==='observed'){
@@ -1285,7 +1296,7 @@ function render(data,stats,subscribers,liveData,home,historyData,archive,recover
  const p=$("creatorUpdated");p.textContent=Number.isInteger(snapshot?.checked_at)?(direct?"라이브 조회 ":"공개 집계 ")+kst(snapshot.checked_at)+" KST"+(direct?"":fresh?" · 보조 자료":" · 갱신 지연"):"라이브 확인 대기";p.className=direct?"":"creator-warn";
 const alert=$("creatorAlert"),diag=recovery?.diagnosis,confirmed=age(recovery?.checked_at)>=-60&&age(recovery?.checked_at)<=2700&&diag?.version===1&&diag.checked_at===recovery.checked_at&&Array.isArray(diag.incidents)?diag.incidents.filter(v=>v.confirmed===true):[];
 alert.hidden=!confirmed.length;
-if(confirmed.length){const msg="실제 운영 장애 "+confirmed.length+"건 · "+confirmed.map(v=>String(v.label||"확인 필요")).join(", ");if(alert.dataset.msg!==msg){alert.replaceChildren(el("strong","",msg));const a=el("a","","상세 확인 →");a.href="#diagnosis";alert.append(a);alert.dataset.msg=msg}}else alert.dataset.msg="";
+if(confirmed.length){const resourceKeys=new Set(["cpu","memory","disk","inode"]),service=confirmed.filter(v=>!resourceKeys.has(v.key)),resources=confirmed.filter(v=>resourceKeys.has(v.key));const msg=[service.length?"실제 운영 장애 "+service.length+"건 · "+service.map(v=>String(v.label||"확인 필요")).join(", "):"",resources.length?"자원 상태 확인 "+resources.length+"건 · "+resources.map(v=>String(v.label||"확인 필요")).join(", "):""].filter(Boolean).join(" / ");if(alert.dataset.msg!==msg){alert.replaceChildren(el("strong","",msg));const a=el("a","","상세 확인 →");a.href="#diagnosis";alert.append(a);alert.dataset.msg=msg}}else alert.dataset.msg="";
 
 for(const c of creators){const old=data?.creators?.[c.key]||{},current=snapshot?.creators?.[c.key]||{};
 const r={...old,...current,profile_url:current.profile_url||old.profile_url,followers:current.followers??old.followers,followers_at:current.followers_at??old.followers_at};
