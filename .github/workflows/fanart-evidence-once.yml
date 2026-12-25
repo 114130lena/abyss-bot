@@ -1,0 +1,45 @@
+name: 진단 · Bluebird 팬아트 보존 증거
+on:
+  push:
+    branches: [ops/fanart-evidence-20261225]
+    paths: ['.github/workflows/fanart-evidence-once.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read-only aggregate validation
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'python3 -' <<'PY'
+          import ast,json,os,pathlib,subprocess,time
+          root=pathlib.Path("/home/ubuntu/chzzk-bot/creator_media")
+          queue=json.loads((root/"fanart_discovery.json").read_text())
+          snap=pathlib.Path("/home/ubuntu/bluebird-shadow/data/bluebird_fanart_search.json")
+          obj=json.loads(snap.read_text()) if snap.is_file() else {}
+          out={}
+          for group in ("hanayo","sakihane"):
+              rows=[r for r in queue.values() if isinstance(r,dict) and r.get("group")==group and r.get("source")=="bluebird_hashtag_search"]
+              cached=[r for r in rows if any(isinstance(p,str) and (root/p).is_file() for p in r.get("cached_files",[]))]
+              g=obj.get("groups",{}).get(group,{})
+              out[group]={"snapshot_status":g.get("status"),"snapshot_posts":len(g.get("posts",[])),"snapshot_age_seconds":int(time.time())-g["checked_at"] if isinstance(g.get("checked_at"),int) else None,"imported_posts":len(rows),"imported_artists":len({r.get("artist") for r in rows if r.get("artist")}),"cached_imported_posts":len(cached),"logged_new_artist_discoveries":0,"logged_added_posts":0}
+          p=subprocess.run(["journalctl","-u","chzzk-bot.service","--since","7 days ago","--no-pager","-o","cat","-g","FANART_BLUEBIRD_IMPORT result="],capture_output=True,text=True,timeout=25)
+          for line in p.stdout.splitlines():
+              if "FANART_BLUEBIRD_IMPORT result=" not in line: continue
+              try: data=ast.literal_eval(line.split("FANART_BLUEBIRD_IMPORT result=",1)[1])
+              except (ValueError,SyntaxError): continue
+              for group in out:
+                  v=data.get("groups",{}).get(group,{})
+                  out[group]["logged_new_artist_discoveries"]+=int(v.get("new_artists",0))
+                  out[group]["logged_added_posts"]+=int(v.get("added",0))
+          print("BLUEBIRD_FANART_EVIDENCE",json.dumps({"groups":out,"journal_readable":p.returncode==0},ensure_ascii=False))
+          PY
