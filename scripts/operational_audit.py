@@ -121,6 +121,9 @@ def component_check_summary():
         sys.path.insert(0, str(BASE))
     from health_monitor import snapshot, health_warnings
     raw = snapshot()
+    from recovery_manager import local_notice_status
+    from resource_guard import public_resource_state
+    local_engine = local_notice_status(BASE, public_resource_state(BASE))
     art = raw.get("fanart", {})
     banner = raw.get("banner", {})
     clip = raw.get("clip", {})
@@ -160,6 +163,7 @@ def component_check_summary():
             "global_search_coverage_verified": bool(global_status.get("coverage_verified", False)),
         }
     return {
+        "local_notice_engine": local_engine,
         "fanart": {
             "groups": groups, "search_age_hours": art.get("search_age_hours"),
             "queue_age_hours": art.get("queue_age_hours"),

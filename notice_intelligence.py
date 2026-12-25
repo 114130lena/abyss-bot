@@ -902,6 +902,71 @@ def public_analysis_quality(root=ROOT,now=None):
                                  "late":sum(v>5 for v in diffs)}}
 
 
+def local_replay_quality(root=ROOT, *, limit=24, time_budget=0.5):
+    """Re-run bounded stored notices with only the local rules.
+
+    Compare *recorded* facts, not a presumed ground truth. Verified cases
+    are counted separately. Never write state, learn, send, or call an AI.
+    """
+    import time
+    path = _analysis_path(Path(root) / "notice_schedule_state.json")
+    result = {"status": "unverified", "sampled": 0, "matched": 0,
+              "different": 0, "review_required": 0, "errors": 0,
+              "skipped": 0, "verified_sampled": 0, "verified_matched": 0,
+              "truncated_batch": False}
+    try:
+        if path.is_symlink() or path.stat().st_size > 8 * 1024 * 1024:
+            return result
+        data = _read(path)
+        if data.get("version") != 1 or not isinstance(data.get("notices"), list):
+            return result
+    except OSError:
+        return result
+    rows = data["notices"]
+    limit = max(1, min(24, int(limit)))
+    deadline = time.monotonic() + max(0.0, min(0.5, float(time_budget)))
+    result["truncated_batch"] = len(rows) > limit
+    for row in reversed(rows[-limit:]):
+        if time.monotonic() >= deadline:
+            result["truncated_batch"] = True
+            break
+        if (not isinstance(row, dict) or row.get("group") not in ("hanayo", "sakihane")
+                or row.get("truncated") is not False
+                or any(not isinstance(row.get(k), str) for k in ("title", "body", "published"))
+                or len(row["title"]) >= 300 or len(row["body"]) > 4000
+                or not isinstance(row.get("final"), list) or len(row["final"]) > 30
+                or any(not isinstance(e, dict) or any(not isinstance(e.get(k), str)
+                       for k in ("date", "status", "topic", "time", "time_note"))
+                       for e in row["final"])):
+            result["skipped"] += 1
+            continue
+        try:
+            diag = {}
+            actual = analyze_schedule(row["title"], row["body"], row["published"],
+                                      group=row["group"], diagnostics=diag)
+            result["sampled"] += 1
+            verified = row.get("review") == "verified"
+            if verified:
+                result["verified_sampled"] += 1
+            if (row.get("comparison") == "conflict" or any(diag.get(k) for k in
+                ("conflicting_days", "cross_conflicts", "missing_publication", "analysis_exception"))):
+                result["review_required"] += 1
+                continue
+            if sorted(map(_event_signature, actual)) == sorted(map(_event_signature, row["final"])):
+                result["matched"] += 1
+                if verified:
+                    result["verified_matched"] += 1
+            else:
+                result["different"] += 1
+        except Exception:
+            # Read-only replay must not affect notification or publication.
+            result["errors"] += 1
+    if result["sampled"] or result["errors"]:
+        result["status"] = "observed"
+    return result
+
+
+
 _CORRECTION_LIMIT=240
 def _correction_path(root):
     return Path(root)/"notice_correction_state.json"
