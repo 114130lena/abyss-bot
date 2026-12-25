@@ -116,11 +116,12 @@ def source_check_summary(state=None, now=None):
 def notice_difference_diagnostics(root, *, limit=80, budget=2.0):
     """Read-only server-side comparison. Only categorical evidence leaves host."""
     from collections import Counter
-    from notice_intelligence import analyze_schedule, _event_signature, _notice_revision
+    from notice_intelligence import (analyze_schedule, _event_signature, _notice_revision,
+                                     replay_context_explanation)
     from notice_ai import _verified_event
     root = Path(root)
     report = {"status": "unverified", "sampled": 0, "matched": 0, "different": 0,
-              "conflicts": 0, "skipped": 0, "errors": 0, "categories": {},
+              "conflicts": 0, "contextual": 0, "skipped": 0, "errors": 0, "categories": {},
               "recorded_ai_evidence_valid": 0, "recorded_ai_evidence_invalid": 0,
               "exact_revision_preserved": 0, "checked_cases": []}
     path = root / "notice_analysis_evidence.json"
@@ -174,12 +175,25 @@ def notice_difference_diagnostics(root, *, limit=80, budget=2.0):
             if old == new:
                 report["matched"] += 1
                 continue
+            if replay_context_explanation(row, actual, payload):
+                report["contextual"] += 1
+                categories["reproduced_midnight_weekly_context"] += 1
+                if len(report["checked_cases"]) < 12:
+                    report["checked_cases"].append({"creator": row["group"],
+                        "category": "reproduced_midnight_weekly_context",
+                        "changed_fields": ["date"], "historical_state_complete": False})
+                continue
             report["different"] += 1
             missing = old - new
             extra = new - old
             case = {"creator": row["group"], "missing_facts": sum(missing.values()),
                     "extra_facts": sum(extra.values()), "verified_ai_additions": 0,
-                    "invalid_ai_evidence": 0, "exact_revision_preserved": False}
+                    "invalid_ai_evidence": 0, "exact_revision_preserved": False,
+                    "stored_contextual": any(e.get("confidence") == "contextual" for e in row["final"])}
+            if sum(missing.values()) == sum(extra.values()) == 1:
+                before, after = next(iter(missing)), next(iter(extra))
+                case["changed_fields"] = [field for field, a, b in zip(
+                    ("date","status","topic","time","time_note"), before, after) if a != b]
             for e in row["final"]:
                 signature = _event_signature(e)
                 if not missing[signature] or e.get("confidence") != "ai_verified":

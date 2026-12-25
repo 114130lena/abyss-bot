@@ -369,7 +369,7 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     return validate_events(_apply_negative_actions(events,title,body,published,posted), posted)
 
 
-def _midnight_schedule_context(group, title, body, published, url, events, state):
+def _midnight_schedule_context(group, title, body, published, url, events, state, *, corpus=None):
     """Corroborate a sleep-boundary 'tomorrow' against an explicit weekly plan.
 
     Never shift all overnight posts. Only a clockless return announcement with
@@ -403,7 +403,7 @@ def _midnight_schedule_context(group, title, body, published, url, events, state
             return events
         if key.startswith(str(group) + ":" + tomorrow + ":") and row.get("source") != url:
             return events
-    evidence = _read(_analysis_path(SCHEDULE_FILE))
+    evidence = _read(_analysis_path(SCHEDULE_FILE)) if corpus is None else corpus
     prior_rows = [r for r in evidence.get("notices", []) if isinstance(r, dict)
                   and r.get("group") == group
                   and urlsplit(str(r.get("source") or "")).hostname == "cafe.naver.com"]
@@ -902,6 +902,29 @@ def public_analysis_quality(root=ROOT,now=None):
                                  "late":sum(v>5 for v in diffs)}}
 
 
+def replay_context_explanation(row, actual, corpus):
+    """Identify an existing deterministic contextual correction, not ground truth.
+
+    The replay has no complete historical calendar snapshot. Reproduce the
+    original weekly-plan/sleep rule using only the archived prior notices and
+    require the exact recorded contextual evidence. Do not mark this a raw
+    parser match or modify any stored schedule.
+    """
+    expected = row.get("final")
+    if (not isinstance(expected, list) or len(expected) != 1 or len(actual) != 1
+            or not isinstance(expected[0], dict)
+            or expected[0].get("confidence") != "contextual"
+            or not str(expected[0].get("evidence", "")).startswith("자정 이후 수면 문맥 · 기존 카페 주간 일정 ")
+            or not isinstance(row.get("source"), str)):
+        return False
+    corrected = _midnight_schedule_context(
+        row["group"], row["title"], row["body"], row["published"], row["source"],
+        actual, {}, corpus=corpus)
+    return (corrected != actual and len(corrected) == 1
+            and _event_signature(corrected[0]) == _event_signature(expected[0])
+            and corrected[0].get("evidence") == expected[0].get("evidence"))
+
+
 def local_replay_quality(root=ROOT, *, limit=24, time_budget=0.5):
     """Re-run bounded stored notices with only the local rules.
 
@@ -911,7 +934,7 @@ def local_replay_quality(root=ROOT, *, limit=24, time_budget=0.5):
     import time
     path = _analysis_path(Path(root) / "notice_schedule_state.json")
     result = {"status": "unverified", "sampled": 0, "matched": 0,
-              "different": 0, "review_required": 0, "errors": 0,
+              "different": 0, "contextual": 0, "review_required": 0, "errors": 0,
               "skipped": 0, "verified_sampled": 0, "verified_matched": 0,
               "truncated_batch": False}
     try:
@@ -956,6 +979,8 @@ def local_replay_quality(root=ROOT, *, limit=24, time_budget=0.5):
                 result["matched"] += 1
                 if verified:
                     result["verified_matched"] += 1
+            elif replay_context_explanation(row, actual, data):
+                result["contextual"] += 1
             else:
                 result["different"] += 1
         except Exception:
