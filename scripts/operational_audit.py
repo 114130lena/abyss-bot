@@ -113,6 +113,113 @@ def source_check_summary(state=None, now=None):
     return summary
 
 
+def notice_difference_diagnostics(root, *, limit=80, budget=2.0):
+    """Read-only server-side comparison. Only categorical evidence leaves host."""
+    from collections import Counter
+    from notice_intelligence import analyze_schedule, _event_signature, _notice_revision
+    from notice_ai import _verified_event
+    root = Path(root)
+    report = {"status": "unverified", "sampled": 0, "matched": 0, "different": 0,
+              "conflicts": 0, "skipped": 0, "errors": 0, "categories": {},
+              "recorded_ai_evidence_valid": 0, "recorded_ai_evidence_invalid": 0,
+              "exact_revision_preserved": 0, "checked_cases": []}
+    path = root / "notice_analysis_evidence.json"
+    try:
+        if path.is_symlink() or path.stat().st_size > 8 * 1024 * 1024:
+            return report
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("version") != 1 or not isinstance(payload.get("notices"), list):
+            return report
+    except (OSError, ValueError, TypeError, AttributeError):
+        return report
+    revisions = {}
+    try:
+        rp = root / "notice_ai_revisions.json"
+        if not rp.is_symlink() and rp.stat().st_size <= 8 * 1024 * 1024:
+            parsed = json.loads(rp.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                revisions = parsed
+    except (OSError, ValueError):
+        pass
+    limit = max(1, min(80, int(limit)))
+    rows = payload["notices"]
+    report["bounded"] = len(rows) > limit
+    until = time.monotonic() + max(0, min(2.0, float(budget)))
+    categories = Counter()
+    for row in reversed(rows[-limit:]):
+        if time.monotonic() >= until:
+            report["bounded"] = True
+            break
+        if (not isinstance(row, dict) or row.get("truncated") is not False
+                or row.get("group") not in ("hanayo", "sakihane")
+                or any(not isinstance(row.get(k), str) for k in ("title", "body", "published", "source"))
+                or len(row["title"]) >= 300 or len(row["body"]) > 4000
+                or not isinstance(row.get("final"), list) or len(row["final"]) > 30
+                or any(not isinstance(e, dict) or any(not isinstance(e.get(k),str)
+                    for k in ("date","status","topic","time","time_note")) for e in row["final"])):
+            report["skipped"] += 1
+            continue
+        try:
+            diag = {}
+            actual = analyze_schedule(row["title"], row["body"], row["published"],
+                                      group=row["group"], diagnostics=diag)
+            if row.get("comparison") == "conflict" or any(diag.get(k) for k in
+                    ("conflicting_days","cross_conflicts","missing_publication","analysis_exception")):
+                report["sampled"] += 1
+                report["conflicts"] += 1
+                continue
+            old = Counter(map(_event_signature, row["final"]))
+            new = Counter(map(_event_signature, actual))
+            report["sampled"] += 1
+            if old == new:
+                report["matched"] += 1
+                continue
+            report["different"] += 1
+            missing = old - new
+            extra = new - old
+            case = {"creator": row["group"], "missing_facts": sum(missing.values()),
+                    "extra_facts": sum(extra.values()), "verified_ai_additions": 0,
+                    "invalid_ai_evidence": 0, "exact_revision_preserved": False}
+            for e in row["final"]:
+                signature = _event_signature(e)
+                if not missing[signature] or e.get("confidence") != "ai_verified":
+                    continue
+                verified = _verified_event(e, row["title"], row["body"], row["published"])
+                if verified and _event_signature(verified) == signature:
+                    report["recorded_ai_evidence_valid"] += 1
+                    case["verified_ai_additions"] += 1
+                else:
+                    report["recorded_ai_evidence_invalid"] += 1
+                    case["invalid_ai_evidence"] += 1
+            rev = revisions.get(row["group"]+"|"+row["source"], {})
+            if isinstance(rev, dict) and rev.get("digest") == _notice_revision(
+                    row["group"],row["title"],row["body"],row["published"],row["source"]):
+                events = rev.get("events")
+                if isinstance(events,list) and all(isinstance(e,dict) for e in events):
+                    case["exact_revision_preserved"] = Counter(map(_event_signature,events)) == old
+                    report["exact_revision_preserved"] += int(case["exact_revision_preserved"])
+            if case["verified_ai_additions"] == case["missing_facts"] and not extra and missing:
+                category = "verified_ai_addition_not_extracted"
+            elif case["invalid_ai_evidence"]:
+                category = "recorded_ai_evidence_needs_review"
+            elif missing and extra:
+                category = "changed_interpretation"
+            elif missing:
+                category = "recorded_fact_not_extracted"
+            else:
+                category = "new_local_candidate"
+            categories[category] += 1
+            case["category"] = category
+            if len(report["checked_cases"]) < 12:
+                report["checked_cases"].append(case)
+        except Exception:
+            report["errors"] += 1
+    report["categories"] = dict(categories)
+    if report["sampled"] or report["errors"]:
+        report["status"] = "observed"
+    return report
+
+
 def component_check_summary():
     """Summarize live disk/cache/clip/banner state without exposing URLs or tokens."""
     from dotenv import load_dotenv
@@ -121,9 +228,19 @@ def component_check_summary():
         sys.path.insert(0, str(BASE))
     from health_monitor import snapshot, health_warnings
     raw = snapshot()
-    from recovery_manager import local_notice_status
+    from recovery_manager import local_notice_status, read_local_reliability
     from resource_guard import public_resource_state
-    local_engine = local_notice_status(BASE, public_resource_state(BASE))
+    resource = public_resource_state(BASE)
+    local_engine = local_notice_status(BASE, resource)
+    if resource.get("state") == "normal":
+        local_engine["difference_diagnostics"] = notice_difference_diagnostics(BASE)
+    else:
+        local_engine["difference_diagnostics"] = {"status": "deferred"}
+    reliability = read_local_reliability(BASE)
+    week = reliability.get("week", {}) if isinstance(reliability, dict) else {}
+    # 15-minute observation coverage is not proof of continuous uptime.
+    local_observation = {k: week.get(k) for k in ("expected", "observed", "missing", "services")}
+
     art = raw.get("fanart", {})
     banner = raw.get("banner", {})
     clip = raw.get("clip", {})
@@ -164,6 +281,7 @@ def component_check_summary():
         }
     return {
         "local_notice_engine": local_engine,
+        "local_observation": local_observation,
         "fanart": {
             "groups": groups, "search_age_hours": art.get("search_age_hours"),
             "queue_age_hours": art.get("queue_age_hours"),

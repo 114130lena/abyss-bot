@@ -105,9 +105,7 @@ def _fetch_merged_posts(on_batch=None):
                 continue
             successes += 1
             for item in items:
-                previous = posts.get(item["id"])
-                if previous is None or (item.get("repost"), len(item.get("images", []))) > (previous.get("repost"), len(previous.get("images", []))):
-                    posts[item["id"]] = item
+                common.merge_source_post(posts, item)
             if on_batch is not None and items:
                 on_batch(sorted(items, key=lambda p: int(p["id"])))
     if successes == 0:
@@ -218,7 +216,7 @@ def check_huya_x():
         except (OSError, ValueError, TypeError):
             repost_seen = None
         from x_repost_notifier import is_repost_post, notify as notify_repost
-        from x_post_classification import classify, status_author
+        from x_post_classification import classify
         fx_source = "https://fxtwitter.com/" + USERNAME + "/feed.xml"
 
         def deliver(post, fast=False):
@@ -227,10 +225,7 @@ def check_huya_x():
                 logging.info("X_REPLY_SKIPPED creator=%s id=%s", USERNAME, post.get("id"))
                 return
             repost = is_repost_post(post, USERNAME)
-            if fast and not repost and not (
-                    kind == "original" and (
-                        post.get("source") == fx_source
-                        or status_author(post.get("source_link")) == USERNAME.lower())):
+            if fast and not common.fast_original_allowed(post, kind, repost, USERNAME, fx_source):
                 return
             if repost:
                 if post["id"] not in repost_seen:

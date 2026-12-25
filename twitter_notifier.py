@@ -259,6 +259,21 @@ _BACKUP_SWEEP_SECONDS = 900
 _last_backup_sweep = float("-inf")
 
 
+def merge_source_post(posts_by_id, post):
+    """Shared mirror selection; keep repost and richer media preference unchanged."""
+    previous = posts_by_id.get(post["id"])
+    if previous is None or (post.get("repost"), len(post.get("images", []))) > (
+            previous.get("repost"), len(previous.get("images", []))):
+        posts_by_id[post["id"]] = post
+
+
+def fast_original_allowed(post, kind, repost, username, fx_source):
+    """Keep ambiguous originals waiting for all source batches."""
+    from x_post_classification import status_author
+    return repost or (kind == "original" and (
+        post.get("source") == fx_source or status_author(post.get("source_link")) == username.lower()))
+
+
 def _fetch_merged_posts(include_backups=True, on_batch=None):
     """Poll all configured RSS sources concurrently and deduplicate post IDs."""
     posts_by_id = {}
@@ -309,9 +324,7 @@ def _fetch_merged_posts(include_backups=True, on_batch=None):
                 continue
             successes += 1
             for post in items:
-                previous = posts_by_id.get(post["id"])
-                if previous is None or (post.get("repost"), len(post.get("images", []))) > (previous.get("repost"), len(previous.get("images", []))):
-                    posts_by_id[post["id"]] = post
+                merge_source_post(posts_by_id, post)
             if on_batch is not None and items:
                 # Alert failures must propagate to the caller, never be
                 # mistaken for an upstream RSS outage.
@@ -383,7 +396,7 @@ def check_twitter():
         except (OSError, ValueError, TypeError):
             repost_seen = None
         from x_repost_notifier import is_repost_post, notify as notify_repost
-        from x_post_classification import classify, status_author
+        from x_post_classification import classify
         fx_source = "https://fxtwitter.com/" + USERNAME + "/feed.xml"
 
         def deliver(post, fast=False):
@@ -392,10 +405,7 @@ def check_twitter():
                 logging.info("X_REPLY_SKIPPED creator=%s id=%s", USERNAME, post.get("id"))
                 return
             repost = is_repost_post(post, USERNAME)
-            if fast and not repost and not (
-                    kind == "original" and (
-                        post.get("source") == fx_source
-                        or status_author(post.get("source_link")) == USERNAME.lower())):
+            if fast and not fast_original_allowed(post, kind, repost, USERNAME, fx_source):
                 # Ambiguous originals wait for all sources to be reconciled.
                 return
             if repost:
