@@ -43,6 +43,37 @@ class Stage2Tests(unittest.TestCase):
             self.assertNotIn("19일 휴방입니다.",str(result))
             self.assertEqual(corpus.read_bytes(),before)
 
+    def test_deterministic_midnight_correction_separate_from_raw_match(self):
+        published = "2026-12-18T00:11:34+09:00"
+        source = "https://x.com/SakihaneHuya/status/2133580873421426720"
+        text = "잠이 안 와서 뭐라도 해야겠습니다.\n내일은 방송도 하는 날이에요!"
+        prior = {"group":"sakihane","source":URL,"published":"2026-12-14T10:43:17+09:00",
+                 "body":"이번주는 오늘이랑 18일 방송 밖에 없네요"}
+        actual = notice.analyze_schedule("",text,published,group="sakihane")
+        self.assertEqual(actual[0]["date"],"2026-12-19")
+        corrected = notice._midnight_schedule_context("sakihane","",text,published,source,actual,{},
+                                                     corpus={"notices":[prior]})
+        self.assertEqual(corrected[0]["date"],"2026-12-18")
+        row = {"group":"sakihane","title":"","body":text,"published":published,
+               "source":source,"truncated":False,"final":[notice._compact_event(corrected[0])]}
+        corpus = {"version":1,"notices":[prior,row]}
+        self.assertTrue(notice.replay_context_explanation(row,actual,corpus))
+        # A conflicting or missing weekly plan may not be waved away.
+        self.assertFalse(notice.replay_context_explanation(row,actual,{"notices":[row]}))
+        row_bad = dict(row, final=[dict(row["final"][0], evidence="자정 이후 수면 문맥 · 기존 카페 주간 일정 incorrect")])
+        self.assertFalse(notice.replay_context_explanation(row_bad,actual,corpus))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"notice_analysis_evidence.json"
+            path.write_text(json.dumps(corpus))
+            summary = notice_difference_diagnostics(directory)
+            self.assertEqual(summary["contextual"],1)
+            self.assertEqual(summary["different"],0)
+            self.assertEqual(summary["matched"],0)
+            replay = notice.local_replay_quality(directory)
+            self.assertEqual(replay["contextual"],1)
+            self.assertEqual(replay["different"],0)
+            self.assertEqual(replay["matched"],0)
+
     def test_unverified_corpus_and_zero_budget(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(notice_difference_diagnostics(directory)["status"],"unverified")
