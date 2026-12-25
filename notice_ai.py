@@ -394,6 +394,8 @@ def _learning_examples(title, body):
 
 
 def _proposals(title, body, published):
+    if not _enabled():
+        return []
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     request = {
         "model": MODEL, "temperature": 0, "max_completion_tokens": 550,

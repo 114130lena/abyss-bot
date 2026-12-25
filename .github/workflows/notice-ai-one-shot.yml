@@ -1,11 +1,7 @@
 name: "검증 · Groq 실제 방송 공지 문맥 분석"
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/notice-ai-one-shot.yml"
-      - "notice_ai.py"
+  # Live external AI probes are explicit operator actions, not routine CI.
   workflow_dispatch:
 
 permissions:

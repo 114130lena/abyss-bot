@@ -20,6 +20,9 @@ class IndependentNoticeTests(unittest.TestCase):
         with patch.dict(os.environ, {"ABYSS_NOTICE_MODE": "local",
                                      "NOTICE_AI_ENABLED": "1", "GROQ_API_KEY": "dummy"}):
             self.assertEqual(notice_ai.notice_mode(), "local")
+            with patch("notice_ai.requests.post") as request:
+                self.assertEqual(notice_ai._proposals(TITLE, BODY, POST), [])
+                request.assert_not_called()
             with patch("notice_ai._proposals") as proposals:
                 self.assertFalse(notice_ai.maybe_enqueue("sakihane", TITLE, BODY, POST, URL, []))
                 notice_ai._apply("sakihane", TITLE, BODY, POST, URL, [], {})
