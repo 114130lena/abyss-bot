@@ -611,7 +611,8 @@ jobs:
               assert public.status_code==200 and public.headers.get("Access-Control-Allow-Origin")=="https://114130lena.github.io"
               assert set(public.json()) <= {"version","checked_at","ranking_size","creators","schedule_summary"}, "Unexpected public aggregate fields"
               schedule=public.json()["schedule_summary"]
-              assert set(schedule)=={"version","checked_at","schedule_available","schedule"} and schedule["version"]==1
+              assert set(schedule)=={"version","checked_at","schedule_available","schedule_revision_at","schedule"} and schedule["version"]==1
+              assert schedule["schedule_revision_at"] is None or type(schedule["schedule_revision_at"]) is int and schedule["schedule_revision_at"]>=0, "Invalid schedule revision timestamp"
               assert set(schedule["schedule"])=={"hanayo","sakihane"}
               for rows in schedule["schedule"].values():
                   assert all(set(row)=={"date","status","time","time_note","topic","url","changed_to_space"} for row in rows), "Unexpected schedule fields"
