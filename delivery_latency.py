@@ -175,3 +175,35 @@ def source_lag_summary():
             }
     return result
 
+
+
+STAGE_STATE=ROOT/"discord_delivery_stages.json"
+_STAGE_LOCK=threading.Lock()
+def record_stages(platform,source_time,detected,started,finished):
+    """Observed alert-processing entry and actual HTTP POST times, no private payload."""
+    if platform not in ("cafe","youtube","chzzk-live","chzzk-replay","x-original","x-repost"): return
+    if any(type(v) not in (int,float) for v in (detected,started,finished)) or not 0<=started-detected<=86400 or not 0<=finished-started<=3600: return
+    published=parse_source_time(source_time)
+    if published is None and platform in ("chzzk-live","chzzk-replay") and isinstance(source_time,str):
+        from zoneinfo import ZoneInfo
+        try:
+            local=datetime.fromisoformat(source_time)
+            if local.tzinfo is None: published=local.replace(tzinfo=ZoneInfo("Asia/Seoul"))
+        except ValueError: pass
+    samples={"processing_to_post":started-detected,"post_to_ack":finished-started}
+    if published is not None and 0<=detected-published.timestamp()<=7*86400:
+        samples["source_to_processing"]=detected-published.timestamp()
+    with _STAGE_LOCK:
+        try: data=json.loads(STAGE_STATE.read_text())
+        except (OSError,ValueError): data={}
+        if not isinstance(data,dict): data={}
+        row=data.setdefault(platform,{})
+        if not isinstance(row,dict): row={};data[platform]=row
+        for stage,value in samples.items():
+            previous=row.get(stage,[])
+            if not isinstance(previous,list): previous=[]
+            row[stage]=(previous+[round(value,3)])[-100:]
+        STAGE_STATE.parent.mkdir(parents=True,exist_ok=True)
+        temp=STAGE_STATE.with_suffix(".tmp")
+        temp.write_text(json.dumps(data,separators=(",",":")))
+        temp.replace(STAGE_STATE)

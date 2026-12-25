@@ -96,6 +96,7 @@ def thread_webhook_url():
     return WEBHOOK + sep + "thread_id=" + THREAD_ID
 
 def notify(replay):
+    detected_at = time.time()
     message = unified_alert(
         "chzzk", "하나요 히요리", get_banner("hanayo"),
         title=replay["title"], url=replay["url"],
@@ -104,6 +105,7 @@ def notify(replay):
         handle=creator_handle("hanayo"), avatar=creator_avatar("hanayo"))
     message["_abyss_event_key"] = "chzzk-replay:hanayo:" + str(replay["id"])
     message["_abyss_source_platform"] = "chzzk-replay"
+    message["_abyss_detected_at"] = detected_at
     message["_abyss_source_time"] = replay.get("date", "")
     send_webhook(thread_webhook_url(), message)
 

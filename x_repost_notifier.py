@@ -66,6 +66,7 @@ def thread_url(webhook):
     return urlunsplit((p.scheme,p.netloc,p.path,urlencode(query),p.fragment))
 
 def notify(group,post,webhook):
+    detected_at = time.time()
     started_total=time.monotonic()
     creator="하나요 히요리" if group=="hanayo" else "사키하네 후야"
     title=str(post.get("rss_title") or "리트윗").strip()
@@ -107,6 +108,7 @@ def notify(group,post,webhook):
     payload["_abyss_source_collector"] = "bluebird" if post.get("source") == "bluebird-twscraper" else "legacy"
     # Fx/Nitter original-author timestamps are not necessarily repost times.
     # Only an authenticated Bluebird repost event has a verified event clock.
+    payload["_abyss_detected_at"] = detected_at
     payload["_abyss_source_time"] = (
         post.get("pub_date", "") if post.get("source") == "bluebird-twscraper" else ""
     )

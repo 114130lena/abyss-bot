@@ -134,11 +134,17 @@ def _save_seen(ids):
 
 
 def _notify(post):
+    detected_at = time.time()
     # Final safety gate: reposts must NEVER enter the normal broadcast webhook,
     # even if a future poller inadvertently invokes this function directly.
     from x_repost_notifier import is_repost_post
     if is_repost_post(post, USERNAME):
         raise ValueError("Repost cannot be sent via ordinary X notification")
+    try:
+        from notice_intelligence import record_schedule
+        record_schedule(GROUP, "", post.get("text", ""), post.get("pub_date", ""), post["url"])
+    except Exception:
+        logging.exception("후야 X 일정 추적 오류")
     from x_post_media import resolve_media, describe_x_link_post
     photo_urls, video_preview, has_video, media_known = resolve_media(post, USERNAME)
     link_post = describe_x_link_post(post.get("text", ""))
@@ -187,13 +193,9 @@ def _notify(post):
         logging.warning("X_ORIGINAL_EVENT_ID_MISSING creator=%s", USERNAME)
     payload["_abyss_source_platform"] = "x-original"
     payload["_abyss_source_collector"] = "bluebird" if post.get("source") == "bluebird-twscraper" else "legacy"
+    payload["_abyss_detected_at"] = detected_at
     payload["_abyss_source_time"] = post.get("pub_date", "")
     send_webhook(WEBHOOK_URL, payload)
-    try:
-        from notice_intelligence import record_schedule
-        record_schedule(GROUP, "", post.get("text", ""), post.get("pub_date", ""), post["url"])
-    except Exception:
-        logging.exception("후야 X 일정 추적 오류(알림은 정상 전송)")
 
 
 def check_huya_x():

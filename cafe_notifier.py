@@ -200,6 +200,7 @@ def save_seen(path, ids):
 
 
 def notify(article, role_id, menu_id, group):
+    detected_at = time.time()
     role_id = role_for(group)
     creator = "하나요 히요리" if group == "hanayo" else "사키하네 후야"
     title = " ".join(article["title"].split())[:300]
@@ -227,6 +228,7 @@ def notify(article, role_id, menu_id, group):
         logging.warning("CAFE_DELIVERY_ID_MISSING menu=%s; transport event dedup unavailable",
                         menu_id)
     payload["_abyss_source_platform"] = "cafe"
+    payload["_abyss_detected_at"] = detected_at
     payload["_abyss_source_time"] = article.get("date", "")
     send_webhook(WEBHOOK_URL, payload)
     try:

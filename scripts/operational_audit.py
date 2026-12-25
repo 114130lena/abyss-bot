@@ -187,20 +187,33 @@ def component_check_summary():
 
 def delivery_integrity():
     """Read-only unresolved delivery claims and privacy-safe latency."""
+    from datetime import datetime, timezone
     records = {}
+    stale_pending = {}
+    now = datetime.now(timezone.utc)
     for label, filename in (("global", "discord_event_delivery_ledger.json"),
                             ("x_repost", "x_repost_delivery_ledger.json")):
         data = _read_dict(BASE / filename)
         counts = {"pending": 0, "uncertain": 0}
         seen = set()
+        stale_pending[label] = 0
         for key, row in data.items():
-            if not isinstance(row, dict) or row.get("status") not in counts:
-                continue
-            identity = str(row.get("post_id") or key) if label == "x_repost" else key
+            if not isinstance(row,dict): continue
+            status=row.get("status")
+            if label=="x_repost" and status=="needs_review": status="uncertain"
+            if status not in counts: continue
+            identity=(key.split(":")[1:2],str(row.get("post_id") or key)) if label=="x_repost" else key
+            if isinstance(identity,tuple): identity=(tuple(identity[0]),identity[1])
             if identity in seen:
                 continue
             seen.add(identity)
-            counts[row["status"]] += 1
+            counts[status] += 1
+            if status=="pending":
+                try:
+                    at=datetime.fromisoformat(row.get("at") or row["time"])
+                    aged=at.tzinfo is None or (now-at).total_seconds()>=900
+                except (ValueError,TypeError,KeyError): aged=True
+                stale_pending[label]+=int(aged)
         records[label] = counts
     lag = _read_dict(BASE / "discord_source_delivery_latency.json")
     summaries = {}
@@ -215,7 +228,15 @@ def delivery_integrity():
                 "p50_seconds": round(values[(len(values)-1)//2], 2),
                 "p95_seconds": round(values[max(0, (95*len(values)+99)//100-1)], 2),
             }
-    return {"unresolved": records, "source_to_discord": summaries}
+    stage_summary={}
+    for platform,stages in _read_dict(BASE/"discord_delivery_stages.json").items():
+        if not isinstance(stages,dict): continue
+        for stage,values in stages.items():
+            if not isinstance(values,list): continue
+            valid=sorted(v for v in values if type(v) in (int,float) and 0<=v<=7*86400)
+            if valid:
+                stage_summary.setdefault(platform,{})[stage]={"samples":len(valid),"p50_seconds":round(valid[(len(valid)-1)//2],2),"p95_seconds":round(valid[max(0,(95*len(valid)+99)//100-1)],2)}
+    return {"unresolved": records, "stale_pending":stale_pending, "source_to_discord": summaries,"observed_stages":stage_summary}
 
 
 def bluebird_integrity(now=None):
@@ -292,6 +313,7 @@ if __name__ == "__main__":
     # an ambiguous Discord delivery; never repair by blindly resending.
     if report.get("bluebird", {}).get("status") != "ok":
         raise SystemExit(3)
-    if any(item.get("uncertain", 0) for item in
-           report.get("delivery_integrity", {}).get("unresolved", {}).values()):
+    if (any(item.get("uncertain", 0) for item in
+           report.get("delivery_integrity", {}).get("unresolved", {}).values())
+           or any(report.get("delivery_integrity", {}).get("stale_pending", {}).values())):
         raise SystemExit(4)

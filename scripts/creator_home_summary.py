@@ -1,6 +1,7 @@
 """Read-only projection of existing public creator records; never exports raw ledger or notice text."""
 import argparse
 import json
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,7 +42,13 @@ def schedule_url(value, group):
 def project_schedule(root, now):
     """Read the same current schedule state as the Discord hub, with public fields only."""
     today = datetime.fromtimestamp(now, KST).date()
-    schedule = read(root / "notice_schedule_state.json")
+    revision = None
+    try:
+        with (root / "notice_schedule_state.json").open(encoding="utf-8") as stream:
+            schedule = json.load(stream)
+            revision = os.fstat(stream.fileno()).st_mtime_ns // 1_000_000
+        if not isinstance(schedule,dict): schedule=None; revision=None
+    except (OSError,ValueError): schedule=None
     events = {key: [] for key in GROUPS}
     for key, row in (schedule or {}).items():
         if not isinstance(row, dict):
@@ -68,7 +75,7 @@ def project_schedule(root, now):
                               "url": url, "changed_to_space": status == "cancelled" and row.get("kind") == "🔄 방송 → 스페이스 변경"})
     for group in GROUPS:
         events[group] = sorted(events[group], key=lambda row: (row["date"], row["time"] or "", row["status"]))[:12]
-    return {"version": 1, "checked_at": now, "schedule_available": schedule is not None, "schedule": events}
+    return {"version": 1, "checked_at": now, "schedule_available": schedule is not None, "schedule_revision_at":revision, "schedule": events}
 
 
 def project(root, now):

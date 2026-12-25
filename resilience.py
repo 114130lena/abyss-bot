@@ -318,10 +318,7 @@ def send_webhook(url, payload, attempts=3):
     cleaned = {k: v for k, v in payload.items() if k != "_abyss_event_key"}
     try:
         outcome = _send_webhook_transport(url, cleaned, attempts)
-        if key.startswith("cafe:"):
-            update(key, "sent", receipt=outcome, public_title=title)
-        else:
-            update(key, "sent", public_title=title)
+        update(key, "sent", receipt=outcome, public_title=title)
         return outcome
     except requests.ConnectTimeout:
         # The transport only raises ConnectTimeout when no connection succeeded
@@ -363,6 +360,7 @@ def _send_webhook_transport(url, payload, attempts=3):
             prepared.pop('_abyss_photo_unknown', None)
             prepared.pop('_abyss_has_video', None)
             prepared.pop('_abyss_verified_text_only', None)
+            detected_at = prepared.pop('_abyss_detected_at', None)
             source_lag_platform = prepared.pop('_abyss_source_platform', None)
             source_lag_time = prepared.pop('_abyss_source_time', None)
             source_collector = prepared.pop('_abyss_source_collector', None)
@@ -453,10 +451,13 @@ def _send_webhook_transport(url, payload, attempts=3):
                         filename = "abyss_notification_fanart" + extension
                         uploaded[f"files[{offset + len(x_photos) + len(x_videos)}]"] = (
                             filename, stack.enter_context(local_fanart.open("rb")), mime)
+                    http_started=time.time()
                     response = requests.post(url, data={"payload_json": json.dumps(prepared, ensure_ascii=False)},
                                              files=uploaded, timeout=35)
             else:
+                http_started=time.time()
                 response = requests.post(url, json=prepared, timeout=12)
+            http_finished=time.time()
             # A 5xx response does not prove the Discord write failed. Retrying
             # could create a second message or ping users twice. Fail closed:
             # the caller retains its pre-send claim as uncertain for review.
@@ -472,6 +473,11 @@ def _send_webhook_transport(url, payload, attempts=3):
                 raise requests.HTTPError("Ambiguous Discord 5xx delivery")
             if response.status_code != 429:
                 response.raise_for_status()
+                try:
+                    from delivery_latency import record_stages
+                    record_stages(source_lag_platform,source_lag_time,detected_at,http_started,http_finished)
+                except (OSError,ValueError,TypeError,ImportError):
+                    logging.warning("DISCORD_STAGE_METRICS_UNAVAILABLE")
                 if selected_urls:
                     try:
                         from fanart_url_media import mark_delivered as mark_fanart_delivered
