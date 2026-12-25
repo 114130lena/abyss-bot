@@ -202,7 +202,7 @@ def snapshot(*, quick=False):
     result["banner"]["huya_text_eligible_posts"] = sum(
         bool(eligible_huya_banner(item)) for item in huya_posts)
     from delivery_review import count_pending, count_history
-    result["discord_uncertain_deliveries"] = count_pending()
+    result["discord_uncertain_deliveries"] = count_pending(ROOT)
     result["discord_uncertain_history_total"] = count_history()
     if quick:
         # This is the only expensive stage: inventory reads and hashes every

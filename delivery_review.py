@@ -43,11 +43,19 @@ def count_history():
         return 0
 
 
-def count_pending():
+def count_pending(root=None):
     """Current unresolved keyed deliveries, not the append-only historical log."""
-    from discord_event_dedup import _locked, _read
+    from discord_event_dedup import _read
     now=datetime.now(timezone.utc)
-    rows=_locked(_read)
+    if root is None:
+        rows=_read()
+        root=ROOT
+    else:
+        root=Path(root)
+        try: rows=json.loads((root/"discord_event_delivery_ledger.json").read_text(encoding="utf-8"))
+        except FileNotFoundError: rows={}
+    if not isinstance(rows,dict) or any(not isinstance(v,dict) for v in rows.values()):
+        raise ValueError("invalid delivery journal")
     count=0
     for row in rows.values():
         if row.get("status")=="uncertain": count+=1
@@ -57,7 +65,7 @@ def count_pending():
                 if at.tzinfo is None or (now-at).total_seconds()>=900: count+=1
             except (KeyError,TypeError,ValueError): count+=1
     try:
-        repost=json.loads((ROOT/"x_repost_delivery_ledger.json").read_text(encoding="utf-8"))
+        repost=json.loads((root/"x_repost_delivery_ledger.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
         repost={}
     if not isinstance(repost,dict): raise ValueError("invalid repost delivery journal")

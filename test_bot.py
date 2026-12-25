@@ -202,7 +202,7 @@ class DeliveryReviewTests(unittest.TestCase):
             payload = {"content": "private text", "components": [{"content": "𝕏 X"}]}
             with patch.object(delivery_review, "JOURNAL", path):
                 token = delivery_review.record(payload, "ReadTimeout")
-                self.assertEqual(delivery_review.count_pending(), 1)
+                self.assertEqual(delivery_review.count_history(), 1)
             data = path.read_text(encoding="utf-8")
             self.assertEqual(len(token), 20)
             self.assertNotIn("private text", data)
@@ -216,11 +216,15 @@ class DeliveryReviewTests(unittest.TestCase):
             (root / "creator_media").mkdir()
             path = root / "discord_delivery_uncertain.jsonl"
             path.write_text('{"status":"needs_manual_review"}\\n', encoding="utf-8")
+            (root/"discord_event_delivery_ledger.json").write_text('{"x-original:hanayohiyori:123":{"status":"uncertain"}}',encoding="utf-8")
             with patch.object(delivery_review, "JOURNAL", path), \
                  patch.object(health_monitor, "ROOT", root), \
                  patch("guild_server_banner.collected_hanayo_art", return_value=[]):
                 status = health_monitor.snapshot()
             self.assertEqual(status["discord_uncertain_deliveries"], 1)
+            self.assertEqual(status["discord_uncertain_history_total"],1)
+            (root/"discord_event_delivery_ledger.json").write_text('{"x-original:hanayohiyori:123":{"status":"sent"}}',encoding="utf-8")
+            self.assertEqual(delivery_review.count_pending(root),0)
             self.assertEqual(status["banner"]["collected_candidates"], 0)
 
 
