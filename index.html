@@ -1044,9 +1044,9 @@ function renderIncidentTimeline(d,stale){
   node('p',localEngine.configured_mode==='local'?'서버 자체 분석 · 외부 공지 AI 비활성':'서버 자체 분석 우선 · 외부 AI 보조 허용',root);
   const replay=localEngine.replay;
   if(replay?.status==='observed'){
-   node('p','재검증 '+replay.sampled+'건 · 기록 일치 '+replay.matched+'건 · 차이 '+replay.different+'건 · 판단 보류 '+replay.review_required+'건 · 오류 '+replay.errors+'건',root);
+   node('p','재검증 '+replay.sampled+'건 · 기록 일치 '+replay.matched+'건 · 문맥 보정 재현 '+(replay.contextual||0)+'건 · 차이 '+replay.different+'건 · 판단 보류 '+replay.review_required+'건 · 오류 '+replay.errors+'건',root);
    node('p','검토 확정 사례 일치 '+replay.verified_matched+' / '+replay.verified_sampled+'건',root);
-   node('small','최대 24개 보존 공지의 기존 기록과 비교한 수치이며, 실제 분석 정확도는 아닙니다. 원문·일정은 변경하지 않습니다.',root);
+   node('small','최대 24개 보존 공지의 기존 기록과 비교한 수치이며, 실제 분석 정확도는 아닙니다. 문맥 보정은 당시 달력 전체가 아닌 보존 근거의 재현입니다. 원문·일정은 변경하지 않습니다.',root);
   }else node('p',replay?.status==='deferred'?'서버 자원 보호 또는 상태 미확인 · 재검증 보류':'재검증할 보존 기록 미확인',root);
  }
  const fix=q?.correction;
