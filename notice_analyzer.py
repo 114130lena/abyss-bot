@@ -59,6 +59,37 @@ _DATE_HEADING = re.compile(
     r"^[\W_]*(?:오늘|금일|내일|모레|다음\s*날|"
     r"\d{1,2}월\s*\d{1,2}일|\d{1,2}일)\s*(?:은|는|에|에는)?[\W_]*$")
 _PERSONAL_WORD = re.compile(r"일정|약속|병원|출근|등교|회사|미팅|회의|학교|시험|촬영|예약|식사|외출")
+# A dated broadcast can be the source of an already-created artifact,
+# not an announcement of a future broadcast. Require a completed-action
+# modifier and exclude any clause containing prospective schedule language.
+_PAST_BROADCAST = re.compile(
+    r"(?:방송|생방|라이브)(?:에서|중에|때)\s*(?:직접\s*)?"
+    r"(?:그린|그렸던|만든|만들었던|했던|보여드린|보여줬던|나왔던|말했던|"
+    r"소개한|소개했던|찍은|찍었던|사용한|공개한|부른|불렀던)(?=\s|[.!?]|$)")
+_FUTURE_ACTION = re.compile(
+    r"휴방|스페(?:이스)?|취소|변경|일정|예정|내일|모레|"
+    r"(?:방송|생방|라이브)(?:은|는|을|이|도)?\s*(?:시작|합니다|해요|할|켜|킵|킬|있)|"
+    r"찾아\s*올|찾아\s*오|만나(?:요|자|겠)|(?:오전|오후|저녁|새벽)?\s*\d{1,2}시")
+
+def retrospective_broadcast_clause(line):
+    match = _PAST_BROADCAST.search(normalize(line))
+    if (not match or _FUTURE_ACTION.search(line) or len(_LIVE_WORD.findall(line)) != 1
+            or not _DATE_TOKEN.search(line[:match.start()])):
+        return False
+    # A later date in the same clause can introduce a separate plan.
+    return not _DATE_TOKEN.search(line[match.end():])
+
+def retrospective_only(title, body):
+    """Positive evidence of a non-schedule post, not merely an empty parse."""
+    if re.search(r"방송|생방|라이브|합방|휴방|스페|일정|공지", normalize(title)):
+        return False
+    lines = split_clauses(body)
+    if not any(retrospective_broadcast_clause(line) for line in lines):
+        return False
+    return all(retrospective_broadcast_clause(line) or not (
+        _DATE_TOKEN.search(line) or _LIVE_WORD.search(line) or _FUTURE_ACTION.search(line))
+        for line in lines)
+
 def _date_candidates(text, posted, resolve_date):
     days = set()
     for m in _DATE_TOKEN.finditer(text):
@@ -84,6 +115,8 @@ def scheduled_day(title, body, posted, resolve_date):
     days=set()
     heading=set()
     for line in split_clauses(body):
+        if retrospective_broadcast_clause(line):
+            continue
         if _DATE_HEADING.fullmatch(line):
             heading=_date_candidates(line,posted,resolve_date)
             if heading is None or len(heading)>1: return None
@@ -223,7 +256,7 @@ def analyze_notice(title, body, posted, resolve_date):
     clauses = split_clauses(body)
     for line in clauses:
         line = line.strip()
-        if not line:
+        if not line or retrospective_broadcast_clause(line):
             continue
         earlier = "\n".join(kept)
         anchored = primary == posted.date().isoformat() or bool(re.search(r"오늘|금일|이따", earlier))

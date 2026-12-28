@@ -297,7 +297,7 @@ def _apply_negative_actions(events, title, body, published, posted):
 def analyze_schedule(title, body, published, group=None, diagnostics=None):
     """Read-only structured analysis shared by Cafe cards and hub storage."""
     from discord_v2 import _parse_korean_datetime
-    from notice_analyzer import analyze_notice, rest_range
+    from notice_analyzer import analyze_notice, rest_range, retrospective_only, retrospective_broadcast_clause
     from notice_context import contextual_events, schedule_frames, merge_schedule_frames, scoped_clock_correction
     from notice_validator import validate_events
     if diagnostics is not None:
@@ -307,6 +307,13 @@ def analyze_schedule(title, body, published, group=None, diagnostics=None):
     if not posted:
         if diagnostics is not None: diagnostics["missing_publication"]=True
         return []
+    if retrospective_only(title, body):
+        if diagnostics is not None:
+            diagnostics["retrospective_only"] = True
+        return []
+    from notice_normalizer import clauses
+    if any(retrospective_broadcast_clause(line) for line in clauses(body)):
+        body = "\n".join(line for line in clauses(body) if not retrospective_broadcast_clause(line))
     from notice_analyzer import replacement_space_and_return
     replacement = replacement_space_and_return(title, body, posted, _clock_result)
     if replacement is not None:
@@ -487,6 +494,21 @@ def record_schedule(group, title, body, published, url, events=None, diagnostics
         if ai_revision is not None and (digest != ai_revision or latest.get("digest") != ai_revision):
             return None
         conflict = any(diag.get(k) for k in ("conflicting_days","cross_conflicts","missing_publication","analysis_exception"))
+        from notice_analyzer import retrospective_only
+        from discord_v2 import _parse_korean_datetime
+        if is_cafe and not conflict and _parse_korean_datetime(published) and retrospective_only(title, body):
+            if ai_revision is not None:
+                return None
+            # Remove only records created from this exact post, never a
+            # separate source's valid schedule or an ambiguous empty parse.
+            cleaned = {k: v for k, v in state.items()
+                       if not (k.startswith(str(group) + ":") and isinstance(v, dict)
+                               and v.get("source") == url)}
+            if cleaned != state:
+                _save(SCHEDULE_FILE, cleaned)
+            _remember_revision(group, url, digest, [])
+            _record_analysis_evidence(group,title,body,published,url,[],diagnostics,state,cleaned)
+            return None
         if is_cafe and ai_revision is None and latest.get("digest") == digest and not conflict:
             from notice_validator import validate_events
             from discord_v2 import _parse_korean_datetime
@@ -1032,7 +1054,11 @@ def _reconcile_cafe_message(board,article,title,body,events,diagnostics,history_
         # Do not turn an unresolved analysis into removal of a previously
         # announced schedule. The evidence engine retains the case for review.
         diag=diagnostics or {}
-        safe=bool(events) and not (diag.get("conflicting_days") or diag.get("cross_conflicts") or diag.get("missing_publication") or diag.get("analysis_exception"))
+        from notice_analyzer import retrospective_only
+        from discord_v2 import _parse_korean_datetime
+        confirmed_non_schedule = (not events and bool(_parse_korean_datetime(article.get("date")))
+                                  and retrospective_only(title, body))
+        safe=(bool(events) or confirmed_non_schedule) and not (diag.get("conflicting_days") or diag.get("cross_conflicts") or diag.get("missing_publication") or diag.get("analysis_exception"))
         creator="하나요 히요리" if group=="hanayo" else "사키하네 후야"
         target=alert("cafe",creator,title=title,body=body,url=source,
                      date=article.get("date",""),schedule_events=events)
