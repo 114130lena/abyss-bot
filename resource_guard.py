@@ -182,6 +182,20 @@ def _write(root,report):
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 
+def cpu_pressure_evidence(previous, point, usage):
+    """Keep bounded service-counter samples from pressure periods, not guessed causes."""
+    at = point["at"]
+    rows = [r for r in (previous if isinstance(previous,list) else []) if isinstance(r,dict)
+            and type(r.get("at")) is int and 0 <= at-r["at"] <= 7*86400]
+    if point["cpu"] >= 80:
+        services = {name: round(value["cpu"],1) for name,value in usage.items()
+                    if name in (*SERVICE_CGROUPS, "containers") and isinstance(value,dict)
+                    and type(value.get("cpu")) in (int,float) and 0 <= value["cpu"] <= 100}
+        rows.append({"at":at,"cpu":point["cpu"],"service_cpu":services,
+                     "status":"observed" if services else "unverified"})
+    return rows[-168:]
+
+
 def monitor(root=ROOT):
     """One independent low-cost sampler; no extra requests or content scans."""
     previous=_read(root)
@@ -194,6 +208,7 @@ def monitor(root=ROOT):
                 report=evaluate(point,previous)
                 report["service_usage"],counters=service_usage(previous=counters)
                 report["history"]=append_history(previous.get("history",[]),point)
+                report["cpu_pressure_evidence"]=cpu_pressure_evidence(previous.get("cpu_pressure_evidence",[]),point,report["service_usage"])
                 if report["state"]!=previous.get("state"):
                     logging.info("RESOURCE_GUARD_STATE state=%s reasons=%s",report["state"],",".join(report["reasons"]))
                 _write(root,report)
@@ -215,7 +230,7 @@ def public_resource_state(root=ROOT,now=None):
         return {"state":"unverified","checked_at":None}
     if not _valid_point(r.get("sample"),now):
         return {"state":"unverified","checked_at":None}
-    return {k:r.get(k) for k in ("version","checked_at","state","reasons","sample","changed_at","history","service_usage")}
+    return {k:r.get(k) for k in ("version","checked_at","state","reasons","sample","changed_at","history","service_usage","cpu_pressure_evidence")}
 
 def defer_optional(root=ROOT):
     """Only confirmed pressure defers optional discovery; unknown is not overload."""

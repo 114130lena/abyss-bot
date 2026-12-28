@@ -253,7 +253,7 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
           url="", media_url="", images=None, category="", date="",
           author="", board="", replay=False, ping=True, username="정덕삼",
           handle="", avatar="", chzzk_channel_id="", schedule_events=None,
-          source_button_label=""):
+          source_button_label="", date_label=""):
     """Unified V2 card: creator, platform, title/media, date, final banner."""
     creator = str(creator or "알 수 없음")
     tag = {
@@ -334,7 +334,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
             if platform == "cafe" and len(content) > 3000:
                 content = content[:2980].rstrip() + "\n\n… [전체 글 보기](" + url + ")" if _valid_url(url) else content[:3000]
             if analysis_lines:
-                content = "\n\n".join(analysis_lines) + "\n\n" + content
+                gap = "\n\n\u200b\n\n" if platform == "cafe" and schedule_events else "\n\n"
+                content = "\n\n".join(analysis_lines) + gap + content
                 analysis_lines = []
             pieces.append(text(content[:3900] if platform == "cafe" else content[:2900]))
     if analysis_lines:
@@ -358,7 +359,7 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     if category and platform != "chzzk":
         footer.append(str(category)[:100])
     if date and platform != "chzzk":
-        label = ("방송 시작" if platform == "chzzk" and not replay else
+        label = date_label or ("방송 시작" if platform == "chzzk" and not replay else
                  "등록" if replay else "업로드" if platform == "youtube" else "작성")
         footer.append(label + " · " + _korean_datetime(date) + " KST")
     if platform == "cafe" and not date:
