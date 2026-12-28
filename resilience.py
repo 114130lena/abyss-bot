@@ -776,23 +776,88 @@ def _send_webhook_transport(url, payload, attempts=3):
                 logging.warning("Delivery review journal unavailable: %s", type(exc).__name__)
             raise
 
-def warn_failure(service, failures, error):
+_ERROR_IMAGES = {
+    "hanayo": ("하나요 히요리", "error_hanayo.png", "image/png"),
+    "sakihane": ("사키하네 후야", "error_sakihane.webp", "image/webp"),
+}
+
+
+def _error_creator(service):
+    """Use exact service identity, never a substring of exception text."""
+    from creator_groups import CHZZK_GROUPS, YOUTUBE_GROUPS, CAFE_MENU_GROUPS
+    exact = {"X RSS": "hanayo", "후야 X RSS": "sakihane",
+             "히요리 이미지 분석": "hanayo", "clip_collection": "hanayo",
+             "CHZZK replay": "hanayo", "치지직 다시보기": "hanayo"}
+    if service in exact:
+        return exact[service]
+    for prefix, mapping in (("치지직 ", CHZZK_GROUPS),
+                            ("YouTube ", YOUTUBE_GROUPS),
+                            ("네이버 카페 ", CAFE_MENU_GROUPS)):
+        if service.startswith(prefix):
+            return mapping.get(service[len(prefix):])
+    return None
+
+
+def _send_error_photo(url, payload, group):
+    """Attach a fixed deployed image; no random art, mentions or public writes."""
+    import copy
+    creator, filename, mime = _ERROR_IMAGES[group]
+    prepared = copy.deepcopy(payload)
+    prepared["embeds"][0]["title"] = creator + " · " + prepared["embeds"][0]["title"]
+    try:
+        raw = Path(__file__).with_name(filename).read_bytes()
+        if not 0 < len(raw) <= 2_000_000:
+            raise ValueError("invalid error image size")
+        _, actual_mime = _image_kind(raw)
+        if actual_mime != mime:
+            raise ValueError("invalid error image format")
+    except (OSError, ValueError, SyntaxError):
+        logging.warning("ERROR_IMAGE_UNAVAILABLE group=%s", group)
+        return send_webhook(url, prepared, attempts=2)
+    prepared["embeds"][0]["image"] = {"url": "attachment://" + filename}
+    prepared["attachments"] = [{"id": 0, "filename": filename}]
+    if "wait=" not in url:
+        url += ("&" if "?" in url else "?") + "wait=true"
+    # Only a definite rate-limit rejection may be retried. A timeout or 5xx
+    # could already have created the warning, so never blindly resend it.
+    for attempt in range(2):
+        response = requests.post(url, data={"payload_json": json.dumps(prepared, ensure_ascii=False)},
+                                 files={"files[0]": (filename, raw, mime)}, timeout=15)
+        if response.status_code == 429 and attempt == 0:
+            try:
+                delay = float(response.json().get("retry_after", 1))
+            except (ValueError, TypeError, AttributeError):
+                delay = 1
+            time.sleep(min(max(delay, .5), 30))
+            continue
+        response.raise_for_status()
+        return
+
+
+def warn_failure(service, failures, error, *, creator=None):
     """Operator alerts are opt-in, not sent to public notification channels."""
     logging.warning("%s failure #%s: %s", service, failures, error)
-    if failures < 3 or not ADMIN_WEBHOOK.startswith("https://"):
+    group = creator or _error_creator(service)
+    minimum = 1 if group in _ERROR_IMAGES else 3
+    if failures < minimum or not ADMIN_WEBHOOK.startswith("https://"):
         return
     now = time.monotonic()
     if now - _last_alert.get(service, -100000) < 3600:
         return
     _last_alert[service] = now
     try:
-        send_webhook(ADMIN_WEBHOOK, {
+        payload = {
             "username": "어비스봇 상태 알림",
             "content": "",
             "embeds": [{"title": service + " 확인 오류", "description": str(error)[:1000], "color": 0xE67E22}],
             "allowed_mentions": {"parse": []}
-        }, attempts=2)
+        }
+        if group in _ERROR_IMAGES:
+            _send_error_photo(ADMIN_WEBHOOK, payload, group)
+        else:
+            send_webhook(ADMIN_WEBHOOK, payload, attempts=2)
     except Exception as exc:
-        logging.warning("관리자 경고 전송 실패: %s", exc)
+        # Requests errors can include the private webhook URL.
+        logging.warning("관리자 경고 전송 실패: %s", type(exc).__name__)
 
 

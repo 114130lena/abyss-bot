@@ -302,7 +302,7 @@ def run():
                 failures[name] = failures.get(name, 0) + 1
                 # Alerts are opt-in via ADMIN_DISCORD_WEBHOOK_URL, throttled in
                 # warn_failure; never send them to public notification threads.
-                if failures[name] >= 3:
+                if failures[name] >= 3 or name == "clip_collection":
                     from resilience import warn_failure
                     warn_failure(name, failures[name], RuntimeError(warnings[name]))
         except Exception:
@@ -312,4 +312,5 @@ def run():
 
 def start():
     threading.Thread(target=run, name="abyss-health", daemon=True).start()
+
 

@@ -40,7 +40,7 @@ jobs:
           mapfile -t runtime_sources < runtime_files.txt
           python_files=()
           for source in "${runtime_sources[@]}"; do
-            [[ "$source" =~ ^(scripts/)?[a-zA-Z0-9_]+\.(py|txt)$ ]]
+            [[ "$source" =~ ^(scripts/)?[a-zA-Z0-9_]+\.(py|txt|png|webp)$ ]]
             test -f "$source"
             [[ "$source" != *.py ]] || python_files+=("$source")
           done
@@ -256,7 +256,7 @@ jobs:
           staged_python=()
           declare -A seen=()
           for source in "${runtime_sources[@]}"; do
-            [[ "$source" =~ ^(scripts/)?[a-zA-Z0-9_]+\.(py|txt)$ ]]
+            [[ "$source" =~ ^(scripts/)?[a-zA-Z0-9_]+\.(py|txt|png|webp)$ ]]
             module="${source##*/}"
             [[ -z "${seen[$module]+yes}" ]]
             seen[$module]=1
@@ -917,7 +917,7 @@ jobs:
           test "${#runtime_files[@]}" -gt 20
           # Validate every manifest entry before any restoration can mutate files.
           for module in "${runtime_files[@]}"; do
-            [[ "$module" =~ ^[a-zA-Z0-9_]+\.(py|txt)$ ]]
+            [[ "$module" =~ ^[a-zA-Z0-9_]+\.(py|txt|png|webp)$ ]]
           done
           for module in "${runtime_files[@]}"; do
             if [ -f "$backup_dir/$module" ]; then cp "$backup_dir/$module" .; else rm -f "$module"; fi

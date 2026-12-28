@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 # variables at import time (webhooks, API clients, WebSub receiver, alert routing).
 load_dotenv(Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot")) / ".env")
 
-from cafe_notifier import check_cafe
+from cafe_notifier import check_cafe, CafeBoardCheckError
 from chzzk_replay_notifier import check_replays, note_live_status
 from twitter_notifier import check_twitter
 from twitter_huya_notifier import check_huya_x
@@ -299,7 +299,8 @@ def run_worker(name, checker, interval, initial_delay=0):
                 except Exception:
                     logging.exception("카페 수집 장애 기록 실패")
             logging.warning('WORKER_FAILURE_CLASS name=%s category=%s',name,classify_failure(exc))
-            warn_failure(name, failures, exc)
+            if not isinstance(exc, CafeBoardCheckError):
+                warn_failure(name, failures, exc)
         finally:
             worker_event(name, 'finish')
         time.sleep(max(1, interval - (time.monotonic() - started)))
@@ -408,3 +409,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

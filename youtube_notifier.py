@@ -333,7 +333,8 @@ def _check_youtube_channels(channel_ids):
                         reason = classify_failure(exc)
                         logging.warning("YOUTUBE_RSS_BACKOFF channel=%s seconds=%d failures=%d error=%s",
                                         cid, delay, count, type(exc).__name__)
-                        warn_failure("YouTube " + cid, count, exc)
+                        warn_failure("YouTube " + cid, count, exc,
+                                     creator=youtube_group(cid, _load_handle_cache().get("@Hiyorireplay", "")))
     # Do not call a deferred retry another failure; a verified primary route
     # may keep the channel available, but delivery errors remain critical.
     primary = {cid: _websub_ready(cid) for cid in channel_ids}
@@ -389,4 +390,5 @@ def receive_websub_feed(xml_bytes):
             _save_seen(seen)
             logging.info("YouTube WebSub notification sent: %s", video["url"])
     return feed_channel
+
 
