@@ -65,6 +65,27 @@ class ErrorPhotoTests(unittest.TestCase):
             resilience.warn_failure("X RSS", 1, RuntimeError("test"))
             post.assert_called_once()
 
+    def test_live_delivery_failure_warns_after_persisting_review_state(self):
+        import main
+        key = "test-event"
+        cid = "49d2c3cf8f0b2843d934ec15e82bb54c"
+        state = {key: {"status": "queued", "live": {"channel_id": cid}}}
+        error = requests.ReadTimeout("test")
+        with patch.object(main, "_read_live_outbox", return_value=state), patch.object(main, "send_discord_notification", side_effect=error), patch("discord_event_dedup.get_status", return_value="uncertain"), patch.object(main, "save_json") as save, patch.object(main, "warn_failure") as warn:
+            main._deliver_live_notification(key)
+            save.assert_called_once()
+            warn.assert_called_once_with("치지직 " + cid, 1, error)
+            self.assertEqual(state[key]["status"], "needs_review")
+
+    def test_confirmed_live_receipt_never_warns(self):
+        import main
+        key = "test-event"
+        state = {key: {"status": "queued", "live": {"channel_id": "49d2c3cf8f0b2843d934ec15e82bb54c"}}}
+        with patch.object(main, "_read_live_outbox", return_value=state), patch.object(main, "send_discord_notification", side_effect=ValueError("after receipt")), patch("discord_event_dedup.get_status", return_value="sent"), patch.object(main, "save_json"), patch.object(main, "warn_failure") as warn:
+            main._deliver_live_notification(key)
+            warn.assert_not_called()
+            self.assertNotIn(key, state)
+
     def test_cafe_board_independent_first_failure_and_reset(self):
         boards = [{"menu_id": "431"}, {"menu_id": "382"}]
         def check(board):

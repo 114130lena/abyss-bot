@@ -9,6 +9,7 @@ from pathlib import Path
 import requests
 
 BASE_DIR = Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot"))
+ADMIN_WEBHOOK = os.getenv("ADMIN_DISCORD_WEBHOOK_URL", "").strip()
 BROADCAST_WEBHOOK = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 _last_alert = {}
 _alert_lock = threading.Lock()
