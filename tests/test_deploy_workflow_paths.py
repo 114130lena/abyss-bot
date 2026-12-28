@@ -18,7 +18,7 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertGreater(len(manifest), 20)
         self.assertEqual(len(manifest), len(set(Path(item).name for item in manifest)))
         for item in manifest:
-            self.assertRegex(item, r"^(scripts/)?[a-zA-Z0-9_]+\.(py|txt)$")
+            self.assertRegex(item, r"^(scripts/)?[a-zA-Z0-9_]+\.(py|txt|png|webp)$")
             self.assertTrue((root / item).is_file(), item)
         for required in ("main.py","cafe_notifier.py","twitter_notifier.py","requirements.txt",
                          "scripts/creator_public_metrics.py","scripts/creator_home_summary.py"):

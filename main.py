@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 # variables at import time (webhooks, API clients, WebSub receiver, alert routing).
 load_dotenv(Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot")) / ".env")
 
-from cafe_notifier import check_cafe
+from cafe_notifier import check_cafe, CafeBoardCheckError
 from chzzk_replay_notifier import check_replays, note_live_status
 from twitter_notifier import check_twitter
 from twitter_huya_notifier import check_huya_x
@@ -170,9 +170,11 @@ def _deliver_live_notification(key):
             if not isinstance(item, dict) or item.get("status") != "queued":
                 return
             live = dict(item["live"])
+        delivery_error = None
         try:
             send_discord_notification(live)
         except Exception as exc:
+            delivery_error = exc
             logging.warning("CHZZK_DELIVERY_ERROR key=%s reason=%s", key, type(exc).__name__)
         from discord_event_dedup import get_status
         status = get_status(key)
@@ -195,6 +197,10 @@ def _deliver_live_notification(key):
                 item["retry_at"] = time.time() + min(60, 2 ** min(retries + 1, 6))
                 logging.warning("CHZZK_OUTBOX_SAFE_RETRY key=%s attempt=%s", key, retries)
             save_json(LIVE_OUTBOX_FILE, outbox)
+        # Persist the original delivery/review state before sending any warning.
+        # A confirmed original receipt must never produce a false warning.
+        if delivery_error is not None and status != "sent":
+            warn_failure("치지직 " + str(live.get("channel_id", "")), 1, delivery_error)
     except Exception:
         logging.exception("CHZZK_OUTBOX_DELIVERY_WORKER_FAILURE key=%s", key)
     finally:
@@ -299,7 +305,8 @@ def run_worker(name, checker, interval, initial_delay=0):
                 except Exception:
                     logging.exception("카페 수집 장애 기록 실패")
             logging.warning('WORKER_FAILURE_CLASS name=%s category=%s',name,classify_failure(exc))
-            warn_failure(name, failures, exc)
+            if not isinstance(exc, CafeBoardCheckError):
+                warn_failure(name, failures, exc)
         finally:
             worker_event(name, 'finish')
         time.sleep(max(1, interval - (time.monotonic() - started)))
@@ -408,3 +415,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

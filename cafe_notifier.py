@@ -44,6 +44,12 @@ session.headers.update({
 })
 
 last_check = 0.0
+_board_failures = {}
+
+
+class CafeBoardCheckError(RuntimeError):
+    """Board-specific warnings already handled by the board poller."""
+
 _local_session = threading.local()
 
 
@@ -362,15 +368,18 @@ def check_cafe():
         for future in as_completed(pending):
             try:
                 future.result()
+                _board_failures[pending[future]["menu_id"]] = 0
             except Exception as exc:
                 menu_id = pending[future]["menu_id"]
                 logging.warning("CAFE_BOARD_FAILURE menu=%s error=%s", menu_id,
                                 type(exc).__name__)
                 errors.append((menu_id, exc))
+                _board_failures[menu_id] = _board_failures.get(menu_id, 0) + 1
+                warn_failure("네이버 카페 " + str(menu_id), _board_failures[menu_id], exc)
     last_check = time.monotonic()
     if errors:
         # Both boards have been attempted, including when one failed.
-        raise RuntimeError("Cafe board check failed: " + ",".join(
+        raise CafeBoardCheckError("Cafe board check failed: " + ",".join(
             str(menu_id) for menu_id, _ in errors)) from errors[0][1]
     try:
         from notice_intelligence import report_source
