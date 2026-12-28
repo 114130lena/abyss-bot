@@ -1,0 +1,67 @@
+name: "진단 · 치지직 다시보기 최근 오류"
+on:
+  push:
+    branches: [test/compact-alert-design-20261228]
+    paths: ['.github/workflows/replay-error-audit-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Inspect redacted replay failures and current API response
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/audit_key
+          chmod 600 ~/.ssh/audit_key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+          else
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          ssh -i ~/.ssh/audit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          PY=.venv/bin/python
+          [ -x "$PY" ] || PY=.venv-test/bin/python
+          "$PY" - <<'PY'
+          import subprocess, re, json, collections
+          from pathlib import Path
+          from dotenv import load_dotenv
+          load_dotenv('.env')
+          result=subprocess.run(['journalctl','-u','chzzk-bot','--since','24 hours ago','--no-pager','-o','cat'],capture_output=True,text=True,timeout=30)
+          if result.returncode or not result.stdout.strip():
+              result=subprocess.run(['sudo','-n','journalctl','-u','chzzk-bot','--since','24 hours ago','--no-pager','-o','cat'],capture_output=True,text=True,timeout=30)
+          rows=[]
+          for line in result.stdout.splitlines():
+              if 'CHZZK replay failure #' in line or '치지직 다시보기 failure #' in line:
+                  safe=re.sub(r'https?://[^\s]+','[URL]',line)
+                  safe=re.sub(r'(?i)(token|Authorization|cookie|password|secret)[=: ]+[^\s]+',r'\1=[REDACTED]',safe)
+                  rows.append(safe[:350])
+          print('REPLAY_FAILURE_COUNT',len(rows))
+          for line in rows[-20:]: print('REPLAY_FAILURE',line)
+          import chzzk_replay_notifier as replay
+          channels=replay._channel_ids()
+          print('REPLAY_CHANNEL_COUNT',len(channels))
+          try:
+              state=replay.load_json(replay.STATE_FILE,{})
+              print('REPLAY_STATE_TYPE',type(state).__name__)
+              for cid in channels:
+                  videos=replay.fetch_replays(cid)
+                  print('REPLAY_FETCH_OK', 'videos',len(videos),'unseen',sum(v['id'] not in state.get(cid,[]) for v in videos))
+          except Exception as exc:
+              print('REPLAY_FETCH_ERROR',type(exc).__name__,str(exc).split('https://')[0][:200])
+          try:
+              replay.thread_webhook_url()
+              print('REPLAY_ROUTE_OK')
+          except Exception as exc:
+              print('REPLAY_ROUTE_ERROR',type(exc).__name__,str(exc).split('https://')[0][:200])
+          PY
+          REMOTE
