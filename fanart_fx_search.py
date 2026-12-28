@@ -243,6 +243,7 @@ def discover_bluebird(path=None, now=None):
             if artist not in known:
                 known.add(artist)
                 groups[group]["new_artists"] += 1
+                item["new_artist_at_import"] = True
             item["source"] = "bluebird_hashtag_search"
             queue[key] = item
             groups[group]["added"] += 1

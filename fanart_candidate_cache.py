@@ -69,6 +69,54 @@ def run(session=None):
         except (OSError,ValueError,sqlite3.Error): return {'cached':0,'failed':0,'publicly_approved':0,'status':'retirement_unverified'}
         return _run_locked(session,retired_paths,retired_posts)
 
+def _verified_cache_path(relative, group):
+    if not isinstance(relative,str):
+        return False
+    try:
+        rel=Path(relative)
+        if len(rel.parts)!=3 or rel.parts[:2]!=("fanart_candidates",group):
+            return False
+        path=BASE/rel
+        root=(BASE/"fanart_candidates"/group).resolve()
+        if BASE.resolve() not in root.parents or path.is_symlink() or path.resolve().parent!=root or not 0<path.stat().st_size<=MAX_BYTES:
+            return False
+        return path.is_file()
+    except (OSError,ValueError,TypeError):
+        return False
+
+
+def _cache_evidence(item, mapping):
+    """Check each source-image identity, not just whether one cached file exists."""
+    urls=list(dict.fromkeys(u for u in item.get("image_urls",[])[:4] if isinstance(u,str)))
+    confirmed=sum(_verified_cache_path(mapping.get(url),item["group"]) for url in urls)
+    return {"expected":len(urls),"verified":confirmed}
+
+
+def _new_artist_evidence(item,mapping):
+    evidence=_cache_evidence(item,mapping)
+    prior=item.get("cache_evidence") or {}
+    if evidence["expected"] and evidence["verified"]==evidence["expected"]:
+        if prior.get("content_verified") is True and all(prior.get(k)==v for k,v in evidence.items()):
+            evidence["content_verified"]=True
+            return evidence
+        try:
+            for url in dict.fromkeys(item.get("image_urls",[])[:4]):
+                path=BASE/mapping[url]
+                with path.open("rb") as stream:
+                    hash_value=hashlib.sha256()
+                    for chunk in iter(lambda:stream.read(65536),b""):
+                        hash_value.update(chunk)
+                    digest=hash_value.hexdigest()
+                if digest!=path.stem:
+                    raise ValueError("cache digest mismatch")
+            evidence["content_verified"]=True
+        except (OSError,ValueError,KeyError,TypeError):
+            evidence["content_verified"]=False
+    else:
+        evidence["content_verified"]=False
+    return evidence
+
+
 def _run_locked(session,retired_paths,retired_posts):
     from fanart_weekly_cleanup import disk_percent, PRESSURE_PERCENT
     from archive_gallery import post_key
@@ -79,13 +127,26 @@ def _run_locked(session,retired_paths,retired_posts):
         if not isinstance(item,dict) or item.get("review_status")=="blocked" or item.get("cache_retired"):continue
         if item.get("group") not in ("hanayo","sakihane"):continue
         if post_key(str(item.get("post_url") or "")) in retired_posts: continue
+        trace_artist = item.get("new_artist_at_import") or item.get("source")=="bluebird_hashtag_search"
         existing=item.get("cached_files",[])
-        if existing and all((BASE/p).is_file() for p in existing if isinstance(p,str)):
-            continue
-        files=[p for p in existing if isinstance(p,str) and (BASE/p).is_file()]
+        files=[p for p in existing if _verified_cache_path(p,item["group"])]
         old_mapping=item.get("cached_media")
         mapping={u:p for u,p in old_mapping.items() if p in files} if isinstance(old_mapping,dict) else {}
+        evidence=_cache_evidence(item,mapping)
+        # Old caches without per-URL mapping are retained; don't redownload the
+        # entire historical archive just to manufacture evidence.
+        if files and not old_mapping and not trace_artist and len(files)==len(existing):
+            continue
+        if evidence["expected"] and evidence["verified"]==evidence["expected"]:
+            if trace_artist:
+                evidence=_new_artist_evidence(item,mapping)
+                if item.get("cache_evidence")!=evidence:
+                    item["cache_evidence"]=evidence
+                    changed=True
+            continue
         for url in item.get("image_urls",[])[:4]:
+            if url in mapping:
+                continue
             try:
                 if stored>=MAX_PER_RUN or shutil.disk_usage(BASE).free<MIN_FREE_BYTES or disk_percent(BASE)>=PRESSURE_PERCENT: break
                 data,digest=retrieve(session,url)
@@ -104,6 +165,11 @@ def _run_locked(session,retired_paths,retired_posts):
             except (ValueError,OSError,requests.RequestException) as exc:
                 failed+=1
                 logging.warning("Fanart image download failed for %s: %s",key,type(exc).__name__)
+        if trace_artist:
+            evidence=_new_artist_evidence(item,mapping)
+            if item.get("cache_evidence")!=evidence:
+                item["cache_evidence"]=evidence
+                changed=True
         if files:
             item["cached_files"]=files
             if mapping: item["cached_media"]=mapping

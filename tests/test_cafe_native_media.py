@@ -2,6 +2,8 @@
 import io
 import json
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import patch, Mock
 from PIL import Image
 import cafe_notifier
@@ -39,6 +41,13 @@ def galleries(payload):
 
 
 class CafeNativeMediaTests(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cache=patch.object(resilience,"BASE_DIR",Path(temp.name))
+        cache.start()
+        self.addCleanup(cache.stop)
+
     def test_parse_original_gif_video_and_lazy_fallback(self):
         parser = cafe_notifier._CafeHtmlParser()
         parser.feed('<img src="https://example.com/thumb.jpg" data-original="'+IMAGE+'">'
@@ -132,6 +141,24 @@ class CafeNativeMediaTests(unittest.TestCase):
             result=resilience._send_webhook_transport("https://discord.com/api/webhooks/1/test",payload)
         self.assertEqual(result["id"],"1")
         self.assertEqual(len(posted),1)
+
+    def test_deleted_cafe_image_is_recovered_from_exact_cache(self):
+        data=gif()
+        with patch.object(resilience.requests,"get",return_value=response(data)):
+            self.assertEqual(len(resilience._collect_cafe_media_attachments(card([IMAGE]))),1)
+        with patch.object(resilience.requests,"get",return_value=response(b"",status=404)):
+            restored=resilience._collect_cafe_media_attachments(card([IMAGE]))
+            unrelated=resilience._collect_cafe_media_attachments(card([IMAGE+"?different=1"]))
+        self.assertEqual(restored[0][1],data)
+        self.assertEqual(unrelated,[])
+
+    def test_schedule_and_body_have_visible_gap(self):
+        events=[{"kind":"🌙 휴방 안내","date":"2026-12-28","status":"break"},
+                {"kind":"🌙 휴방 안내","date":"2026-12-29","status":"scheduled","time_note":"시간 미정"}]
+        payload=discord_v2.alert("cafe","creator",title="공지",body="하요링!!",schedule_events=events)
+        body=next(p["content"] for p in payload["components"][-1]["components"]
+                  if p.get("type")==10 and "하요링!!" in p.get("content",""))
+        self.assertIn("12/29 · 시간 미정 · 방송 예정\n\n\u200b\n\n하요링!!",body)
 
     def test_oversize_and_retry(self):
         payload=card([IMAGE])

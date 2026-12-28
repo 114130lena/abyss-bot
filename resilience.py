@@ -239,12 +239,18 @@ def _collect_x_video_attachments(prepared):
                                 raise ValueError("video size exceeds Discord small-clip limit")
                     if not raw:
                         continue
+                    _preserve_original_media(source, bytes(raw), "video/mp4")
                     name = "abyss_x_video.mp4"
                     media["url"] = "attachment://" + name
                     logging.info("X_VIDEO_ATTACHMENT_READY bytes=%d elapsed_seconds=%.2f",
                                  len(raw), time.monotonic() - started)
                     return [(name, bytes(raw), "video/mp4")]
                 except (requests.RequestException, OSError, ValueError, TypeError) as exc:
+                    cached = _read_preserved_media(source, maximum, video_only=True)
+                    if cached:
+                        media["url"] = "attachment://abyss_x_video.mp4"
+                        logging.info("X_VIDEO_ATTACHMENT_CACHE_RECOVERED")
+                        return [("abyss_x_video.mp4", cached[0], "video/mp4")]
                     logging.info("X_VIDEO_ATTACHMENT_FALLBACK reason=%s", type(exc).__name__)
     return []
 
@@ -271,6 +277,68 @@ def _cafe_media_kind(raw, content_type=""):
     if fmt not in kinds:
         raise ValueError("unsupported Cafe media")
     return kinds[fmt]
+
+
+
+def _preserved_media_path(source):
+    import hashlib
+    return BASE_DIR / "notification_original_media" / (hashlib.sha256(source.encode()).hexdigest() + ".bin")
+
+
+def _read_preserved_media(source, maximum, video_only=False):
+    path = _preserved_media_path(source)
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not 0 < path.stat().st_size <= maximum:
+            return None
+        raw = path.read_bytes()
+        kind = _cafe_media_kind(raw, "video/mp4" if video_only or raw[4:8] == b"ftyp" else "")
+        return raw, kind
+    except (OSError, ValueError, TypeError, SyntaxError):
+        return None
+
+
+def _preserve_original_media(source, raw, mime):
+    """Bounded best-effort cache: never delete existing originals or delay text delivery."""
+    import fcntl
+    import shutil
+    import tempfile
+    path = _preserved_media_path(source)
+    temporary = None
+    try:
+        _cafe_media_kind(raw, mime)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.parent.is_symlink() or path.is_symlink():
+            return
+        with os.fdopen(os.open(path.parent/".lock", os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW, 0o600), "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            if path.is_file() and _read_preserved_media(source, 7_500_000):
+                return
+            usage = shutil.disk_usage(path.parent)
+            if usage.free-len(raw) < 1024**3 or (usage.used+len(raw))/usage.total >= .95:
+                return
+            total = 0
+            for index, item in enumerate(path.parent.glob("*.bin")):
+                if index >= 512 or total > 256*1024**2:
+                    return
+                if item.is_file() and not item.is_symlink():
+                    total += item.stat().st_size
+            if total+len(raw) > 256*1024**2:
+                return
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(raw)
+            temporary.replace(path)
+    except (OSError, ValueError, TypeError, SyntaxError) as exc:
+        logging.info("ORIGINAL_MEDIA_CACHE_DEFERRED reason=%s",type(exc).__name__)
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _cafe_cdn_url(source):
@@ -353,7 +421,15 @@ def _collect_cafe_media_attachments(prepared):
                 try:
                     if remaining <= 0:
                         raise ValueError("Cafe total size budget")
-                    raw, (extension, mime) = _download_cafe_media(source, remaining, deadline)
+                    try:
+                        raw, (extension, mime) = _download_cafe_media(source, remaining, deadline)
+                        _preserve_original_media(source, raw, mime)
+                    except (requests.RequestException, OSError, ValueError, TypeError, SyntaxError):
+                        cached = _read_preserved_media(source, remaining)
+                        if not cached:
+                            raise
+                        raw, (extension, mime) = cached
+                        logging.info("CAFE_MEDIA_CACHE_RECOVERED")
                     name = "abyss_cafe_original_" + str(len(attachments)) + extension
                     media["url"] = "attachment://" + name
                     attachments.append((name, raw, mime))

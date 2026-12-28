@@ -13,26 +13,26 @@ WORKFLOW = (Path(__file__).resolve().parents[1] /
 class DeployWorkflowTests(unittest.TestCase):
     def test_every_uploaded_runtime_module_is_compiled_and_activated_from_staging(self):
         source = WORKFLOW.read_text(encoding="utf-8")
-        lines = source.splitlines()
-        uploaded = next(line.strip() for line in lines
-                        if line.strip().startswith("main.py chzzk_replay_notifier.py "))
-        remote_check = next(line.strip() for line in lines
-                            if line.strip().startswith('"$BOT_PY" -m py_compile .deploy-staging/main.py'))
-        copied = next(line.strip() for line in lines
-                      if line.strip().startswith("cp .deploy-staging/main.py"))
-        modules = [Path(item).name for item in uploaded.split()
-                   if item.endswith(".py")]
-        self.assertGreater(len(modules), 20)
-        for module in modules:
-            with self.subTest(module=module):
-                self.assertIn(".deploy-staging/" + module, remote_check.split())
-                self.assertIn(".deploy-staging/" + module, copied.split())
-        # A command referencing unprefixed *.py runs against the previous live
-        # version, which can fail when that module is new.
-        self.assertFalse([x for x in remote_check.split()
-                          if x.endswith(".py") and not x.startswith(".deploy-staging/")])
-        self.assertFalse([x for x in copied.split()
-                          if x.endswith(".py") and not x.startswith(".deploy-staging/")])
+        root = WORKFLOW.parents[2]
+        manifest = (root / "runtime_files.txt").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(len(manifest), 20)
+        self.assertEqual(len(manifest), len(set(Path(item).name for item in manifest)))
+        for item in manifest:
+            self.assertRegex(item, r"^(scripts/)?[a-zA-Z0-9_]+\.(py|txt)$")
+            self.assertTrue((root / item).is_file(), item)
+        for required in ("main.py","cafe_notifier.py","twitter_notifier.py","requirements.txt",
+                         "scripts/creator_public_metrics.py","scripts/creator_home_summary.py"):
+            self.assertIn(required, manifest)
+        self.assertIn('mapfile -t runtime_sources < runtime_files.txt', source)
+        self.assertIn('"${runtime_sources[@]}" runtime_files.txt', source)
+        self.assertIn('mapfile -t runtime_sources < .deploy-staging/runtime_files.txt', source)
+        self.assertIn('staged_python+=(".deploy-staging/$module")', source)
+        self.assertIn('"$BOT_PY" -m py_compile "${staged_python[@]}"', source)
+        self.assertIn('cp ".deploy-staging/$module" .', source)
+        self.assertIn('"${runtime_files[@]}" > "$backup_dir/runtime-manifest.txt"', source)
+        self.assertIn('mapfile -t runtime_files < "$backup_dir/runtime-manifest.txt"', source)
+        self.assertIn('cp "$backup_dir/$module" .; else rm -f "$module"', source)
+        self.assertNotIn('cp .deploy-staging/main.py', source)
 
     def test_shell_run_blocks_never_escape_yaml_indentation(self):
         source = WORKFLOW.read_text(encoding="utf-8")
