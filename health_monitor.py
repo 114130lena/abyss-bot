@@ -300,8 +300,8 @@ def run():
                     failures[name] = 0
                     continue
                 failures[name] = failures.get(name, 0) + 1
-                # Alerts are opt-in via ADMIN_DISCORD_WEBHOOK_URL, throttled in
-                # warn_failure; never send them to public notification threads.
+                # Error notices use the existing live notification route,
+                # with safe public text and per-service throttling.
                 if failures[name] >= 3 or name == "clip_collection":
                     from resilience import warn_failure
                     warn_failure(name, failures[name], RuntimeError(warnings[name]))

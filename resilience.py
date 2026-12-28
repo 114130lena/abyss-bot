@@ -3,13 +3,15 @@ import json
 import logging
 import os
 import random
+import threading
 import time
 from pathlib import Path
 import requests
 
 BASE_DIR = Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot"))
-ADMIN_WEBHOOK = os.getenv("ADMIN_DISCORD_WEBHOOK_URL", "").strip()
+BROADCAST_WEBHOOK = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 _last_alert = {}
+_alert_lock = threading.Lock()
 
 def save_json(path, value):
     path = Path(path)
@@ -798,31 +800,61 @@ def _error_creator(service):
     return None
 
 
-def _send_error_photo(url, payload, group):
-    """Attach a fixed deployed image; no random art, mentions or public writes."""
-    import copy
-    creator, filename, mime = _ERROR_IMAGES[group]
-    prepared = copy.deepcopy(payload)
-    prepared["embeds"][0]["title"] = creator + " · " + prepared["embeds"][0]["title"]
-    try:
-        raw = Path(__file__).with_name(filename).read_bytes()
-        if not 0 < len(raw) <= 2_000_000:
-            raise ValueError("invalid error image size")
-        _, actual_mime = _image_kind(raw)
-        if actual_mime != mime:
-            raise ValueError("invalid error image format")
-    except (OSError, ValueError, SyntaxError):
-        logging.warning("ERROR_IMAGE_UNAVAILABLE group=%s", group)
-        return send_webhook(url, prepared, attempts=2)
-    prepared["embeds"][0]["image"] = {"url": "attachment://" + filename}
-    prepared["attachments"] = [{"id": 0, "filename": filename}]
-    if "wait=" not in url:
-        url += ("&" if "?" in url else "?") + "wait=true"
-    # Only a definite rate-limit rejection may be retried. A timeout or 5xx
-    # could already have created the warning, so never blindly resend it.
+def _error_platform(service):
+    """Public labels only; never publish identifiers or exception details."""
+    if service.startswith("네이버 카페"):
+        return "네이버 카페"
+    if service.startswith("YouTube") or service == "유튜브":
+        return "YouTube"
+    if service in ("X RSS", "후야 X RSS", "X 스페이스"):
+        return "X"
+    if service in ("CHZZK replay", "치지직 다시보기"):
+        return "치지직 다시보기"
+    if service.startswith("치지직"):
+        return "치지직"
+    if service == "clip_collection":
+        return "치지직 클립"
+    if service == "히요리 이미지 분석" or service.startswith("fanart"):
+        return "팬아트"
+    return "봇 운영"
+
+
+def _send_error_alert(url, service, group):
+    """Use exactly the live notification route, without pings or raw errors."""
+    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+    names = {"hanayo": "히요리", "sakihane": "후야"}
+    subject = names.get(group, "어비스봇")
+    payload = {
+        "content": f"{subject} 쪽에 오류가 났어요~!\n-# {_error_platform(service)} · 확인 중",
+        "allowed_mentions": {"parse": []},
+    }
+    uploaded = None
+    if group in _ERROR_IMAGES:
+        _, filename, mime = _ERROR_IMAGES[group]
+        try:
+            raw = Path(__file__).with_name(filename).read_bytes()
+            if not 0 < len(raw) <= 2_000_000:
+                raise ValueError("invalid error image size")
+            _, actual_mime = _image_kind(raw)
+            if actual_mime != mime:
+                raise ValueError("invalid error image format")
+            payload["attachments"] = [{"id": 0, "filename": filename}]
+            uploaded = {"files[0]": (filename, raw, mime)}
+        except (OSError, ValueError, SyntaxError):
+            logging.warning("ERROR_IMAGE_UNAVAILABLE group=%s", group)
+    parsed = urlsplit(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query["wait"] = "true"
+    # Keep the live route's thread_id unchanged.
+    target = urlunsplit(parsed._replace(query=urlencode(query)))
+    # Only retry a definite rate-limit rejection; never blindly retry ambiguous
+    # network timeouts or 5xx responses that may already have created a message.
     for attempt in range(2):
-        response = requests.post(url, data={"payload_json": json.dumps(prepared, ensure_ascii=False)},
-                                 files={"files[0]": (filename, raw, mime)}, timeout=15)
+        if uploaded:
+            response = requests.post(target, data={"payload_json": json.dumps(payload, ensure_ascii=False)},
+                                     files=uploaded, timeout=15)
+        else:
+            response = requests.post(target, json=payload, timeout=15)
         if response.status_code == 429 and attempt == 0:
             try:
                 delay = float(response.json().get("retry_after", 1))
@@ -831,33 +863,29 @@ def _send_error_photo(url, payload, group):
             time.sleep(min(max(delay, .5), 30))
             continue
         response.raise_for_status()
+        # The normal route can be a webhook channel or an explicit thread.
+        # Verify a Discord receipt when a thread is explicitly selected.
+        if query.get("thread_id"):
+            message = response.json()
+            if str(message.get("channel_id")) != query["thread_id"]:
+                raise ValueError("Error alert destination mismatch")
         return
 
 
 def warn_failure(service, failures, error, *, creator=None):
-    """Operator alerts are opt-in, not sent to public notification channels."""
+    """Send brief error notices to the same route as live notifications."""
     logging.warning("%s failure #%s: %s", service, failures, error)
     group = creator or _error_creator(service)
     minimum = 1 if group in _ERROR_IMAGES else 3
-    if failures < minimum or not ADMIN_WEBHOOK.startswith("https://"):
+    if failures < minimum or not BROADCAST_WEBHOOK.startswith("https://"):
         return
     now = time.monotonic()
-    if now - _last_alert.get(service, -100000) < 3600:
-        return
-    _last_alert[service] = now
+    with _alert_lock:
+        if now - _last_alert.get(service, -100000) < 3600:
+            return
+        _last_alert[service] = now
     try:
-        payload = {
-            "username": "어비스봇 상태 알림",
-            "content": "",
-            "embeds": [{"title": service + " 확인 오류", "description": str(error)[:1000], "color": 0xE67E22}],
-            "allowed_mentions": {"parse": []}
-        }
-        if group in _ERROR_IMAGES:
-            _send_error_photo(ADMIN_WEBHOOK, payload, group)
-        else:
-            send_webhook(ADMIN_WEBHOOK, payload, attempts=2)
+        _send_error_alert(BROADCAST_WEBHOOK, service, group)
     except Exception as exc:
         # Requests errors can include the private webhook URL.
-        logging.warning("관리자 경고 전송 실패: %s", type(exc).__name__)
-
-
+        logging.warning("오류 알림 전송 실패: %s", type(exc).__name__)
