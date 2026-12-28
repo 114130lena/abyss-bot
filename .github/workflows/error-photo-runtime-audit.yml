@@ -1,0 +1,72 @@
+name: "검증 · 오류 사진 운영 서버 설치 확인"
+on:
+  push:
+    branches: [test/compact-alert-design-20261228]
+    paths: ['.github/workflows/error-photo-runtime-audit.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Verify deployed files and prepare payload without sending any messages
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/audit_key
+          chmod 600 ~/.ssh/audit_key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+          else
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          ssh -i ~/.ssh/audit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          PY=.venv/bin/python
+          [ -x "$PY" ] || PY=.venv-test/bin/python
+          "$PY" - <<'PY'
+          from dotenv import load_dotenv
+          from pathlib import Path
+          import json, time, hashlib
+          from unittest.mock import Mock, patch
+          from urllib.parse import urlsplit, parse_qs
+          expected='8a88c4de8e34513d55ea253bbed5368dd7628cd1'
+          for i in range(60):
+              f=Path('.deployed_revision')
+              if f.is_file() and f.read_text().strip()==expected:
+                  break
+              time.sleep(5)
+          else:
+              raise SystemExit('Expected production revision is not active')
+          hashes={
+              'error_hanayo.png':'5f6ca424b745586b2c67bda321fc2b8d337f24973f3ea7ca3836623fe1ea670c',
+              'error_sakihane.webp':'88fe612709bdd864b27641003f7c86c422693155a102a2ab06945d107db2e6b6',
+          }
+          for fn,digest in hashes.items():
+              assert hashlib.sha256(Path(fn).read_bytes()).hexdigest()==digest, 'Image mismatch: '+fn
+          load_dotenv('.env')
+          import resilience
+          p=urlsplit(resilience.BROADCAST_WEBHOOK)
+          thread=parse_qs(p.query).get('thread_id',['1563496568462770208'])[0]
+          assert thread=='1563496568462770208', 'Unexpected configured thread'
+          with patch.object(resilience.requests,'post',return_value=Mock(status_code=200,json=Mock(return_value={'channel_id':thread}))) as post:
+              for name,fn in [('X RSS','error_hanayo.png'),('후야 X RSS','error_sakihane.webp')]:
+                  resilience.warn_failure(name,1,RuntimeError('synthetic verification only'))
+                  kw=post.call_args.kwargs
+                  body=json.loads(kw['data']['payload_json'])
+                  assert body['allowed_mentions']=={'parse':[]}
+                  assert '오류가 났어요~!' in body['content']
+                  assert 'synthetic' not in body['content']
+                  assert kw['files']['files[0]'][0]==fn
+                  assert hashlib.sha256(kw['files']['files[0]'][1]).hexdigest()==hashes[fn]
+              assert post.call_count==2
+          print('PRODUCTION_ERROR_PHOTOS_VERIFIED=2; NETWORK_POSTS=0')
+          PY
+          REMOTE
