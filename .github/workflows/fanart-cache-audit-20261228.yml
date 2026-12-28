@@ -1,0 +1,79 @@
+name: "검증 · Bluebird 신규 작가 원본 캐시 대조"
+on:
+  push:
+    branches: [test/compact-alert-design-20261228]
+    paths: ['.github/workflows/fanart-cache-audit-20261228.yml']
+permissions:
+  contents: read
+  issues: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read-only exact queue to cache audit, publish counts only
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/audit_key
+          chmod 600 ~/.ssh/audit_key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+          else
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          result=$(ssh -i ~/.ssh/audit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          PY=.venv/bin/python
+          [ -x "$PY" ] || PY=.venv-test/bin/python
+          "$PY" - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          root=Path('creator_media').resolve()
+          queue=json.loads((root/'fanart_discovery.json').read_text())
+          def valid(item):
+              return isinstance(item,dict) and item.get('group') in ('hanayo','sakihane') and isinstance(item.get('artist'),str) and isinstance(item.get('discovered_at'),str)
+          first={}
+          for key,value in sorted(((k,v) for k,v in queue.items() if valid(v)),key=lambda entry:entry[1]['discovered_at']):
+              first.setdefault((value['group'],value['artist'].casefold()),value)
+          results={}
+          for group in ('hanayo','sakihane'):
+              candidates=[v for (g,_),v in first.items() if g==group and v.get('source')=='bluebird_hashtag_search' and v.get('review_status')!='blocked' and not v.get('cache_retired')]
+              candidates=sorted(candidates,key=lambda v:v['discovered_at'],reverse=True)[:20]
+              check={'sampled':len(candidates),'all_images_verified':0,'partial_or_missing':0,'images_verified':0,'images_expected':0}
+              for item in candidates:
+                  mapping=item.get('cached_media') or {}
+                  urls=list(dict.fromkeys(u for u in item.get('image_urls',[])[:4] if isinstance(u,str)))
+                  count=0
+                  for url in urls:
+                      rel=mapping.get(url) if isinstance(mapping,dict) else None
+                      if not isinstance(rel,str): continue
+                      relative=Path(rel)
+                      if relative.parts[:2]!=('fanart_candidates',group) or len(relative.parts)!=3:continue
+                      path=root/relative
+                      try:
+                          if path.is_symlink() or path.resolve().parent!=(root/'fanart_candidates'/group).resolve() or not 0<path.stat().st_size<=12*1024*1024:continue
+                          digest=hashlib.sha256()
+                          with path.open('rb') as stream:
+                              for chunk in iter(lambda:stream.read(65536),b''):digest.update(chunk)
+                          if digest.hexdigest()==path.stem:count+=1
+                      except OSError:continue
+                  check['images_expected']+=len(urls)
+                  check['images_verified']+=count
+                  if urls and count==len(urls):check['all_images_verified']+=1
+                  else:check['partial_or_missing']+=1
+              results[group]=check
+          print(json.dumps(results,separators=(',',':')))
+          PY
+          REMOTE
+          )
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert set(d)=={"hanayo","sakihane"}; assert all(type(v)==int and v>=0 for row in d.values() for v in row.values())' "$result"
+          printf 'Bluebird 캐시 읽기 전용 검증 (현재 큐에 남아 있는 작가별 최초 발견 기록, 그룹당 최신 최대 20건):\n\n`%s`\n\n원본 URL별 캐시 매핑과 파일 SHA-256 직접 비교. 전체 X 누락률·삭제된 과거 작가 이력은 미검증. 데이터 수정 및 알림 전송 없음.\nhttps://github.com/%s/actions/runs/%s\n' "$result" "$GH_REPO" "$GITHUB_RUN_ID" | gh issue comment 231 --body-file -
