@@ -1,0 +1,53 @@
+name: "검증 · 방송 알림 오류 경로"
+on:
+  push:
+    branches: [test/compact-alert-design-20261228]
+    paths: ['.github/workflows/live-error-route-audit.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify existing live route without sending or printing credentials
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/audit_key
+          chmod 600 ~/.ssh/audit_key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+          else
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          ssh -i ~/.ssh/audit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          PY=.venv/bin/python
+          [ -x "$PY" ] || PY=.venv-test/bin/python
+          "$PY" - <<'PY'
+          from dotenv import load_dotenv
+          import os, requests
+          from urllib.parse import urlsplit, parse_qs, urlunsplit
+          load_dotenv('.env')
+          p=urlsplit(os.getenv('DISCORD_WEBHOOK_URL','').strip())
+          assert p.scheme=='https' and p.hostname in ('discord.com','canary.discord.com','discordapp.com') and '/webhooks/' in p.path, 'Live webhook missing'
+          thread=parse_qs(p.query).get('thread_id',[''])[0]
+          try:
+              response=requests.get(urlunsplit((p.scheme,p.netloc,p.path,'','')),timeout=15)
+          except requests.RequestException as exc:
+              raise SystemExit('Live webhook lookup failed: '+type(exc).__name__) from None
+          assert response.status_code==200, 'Live webhook metadata HTTP '+str(response.status_code)
+          channel=str(response.json().get('channel_id',''))
+          assert channel.isdigit()
+          target=thread or channel
+          assert target.isdigit() and target!='1566335914500816988', 'Unexpected test destination'
+          print('LIVE_ERROR_ROUTE_VERIFIED='+target)
+          PY
+          REMOTE
