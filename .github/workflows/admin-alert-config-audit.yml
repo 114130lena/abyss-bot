@@ -1,0 +1,44 @@
+name: "검증 · 관리자 오류 경고 연결 상태"
+on:
+  push:
+    branches: [test/compact-alert-design-20261228]
+    paths: ['.github/workflows/admin-alert-config-audit.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify existing admin route without sending or printing credentials
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/audit_key
+          chmod 600 ~/.ssh/audit_key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+          else
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          ssh -i ~/.ssh/audit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          PY=.venv/bin/python
+          [ -x "$PY" ] || PY=.venv-test/bin/python
+          "$PY" - <<'PY'
+          from dotenv import load_dotenv
+          import os
+          from urllib.parse import urlsplit
+          load_dotenv('.env')
+          url=urlsplit(os.getenv('ADMIN_DISCORD_WEBHOOK_URL','').strip())
+          configured=url.scheme=='https' and url.hostname in ('discord.com','canary.discord.com','discordapp.com') and '/webhooks/' in url.path
+          print('ADMIN_ALERT_CONFIGURED='+str(configured).lower())
+          assert configured, 'No configured Discord administrator webhook in current runtime configuration'
+          PY
+          REMOTE
