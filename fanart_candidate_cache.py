@@ -127,6 +127,7 @@ def _run_locked(session,retired_paths,retired_posts):
         if not isinstance(item,dict) or item.get("review_status")=="blocked" or item.get("cache_retired"):continue
         if item.get("group") not in ("hanayo","sakihane"):continue
         if post_key(str(item.get("post_url") or "")) in retired_posts: continue
+        trace_artist = item.get("new_artist_at_import") or item.get("source")=="bluebird_hashtag_search"
         existing=item.get("cached_files",[])
         files=[p for p in existing if _verified_cache_path(p,item["group"])]
         old_mapping=item.get("cached_media")
@@ -134,10 +135,10 @@ def _run_locked(session,retired_paths,retired_posts):
         evidence=_cache_evidence(item,mapping)
         # Old caches without per-URL mapping are retained; don't redownload the
         # entire historical archive just to manufacture evidence.
-        if files and not old_mapping and not item.get("new_artist_at_import") and len(files)==len(existing):
+        if files and not old_mapping and not trace_artist and len(files)==len(existing):
             continue
         if evidence["expected"] and evidence["verified"]==evidence["expected"]:
-            if item.get("new_artist_at_import"):
+            if trace_artist:
                 evidence=_new_artist_evidence(item,mapping)
                 if item.get("cache_evidence")!=evidence:
                     item["cache_evidence"]=evidence
@@ -164,7 +165,7 @@ def _run_locked(session,retired_paths,retired_posts):
             except (ValueError,OSError,requests.RequestException) as exc:
                 failed+=1
                 logging.warning("Fanart image download failed for %s: %s",key,type(exc).__name__)
-        if item.get("new_artist_at_import"):
+        if trace_artist:
             evidence=_new_artist_evidence(item,mapping)
             if item.get("cache_evidence")!=evidence:
                 item["cache_evidence"]=evidence
