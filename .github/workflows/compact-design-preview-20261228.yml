@@ -1,0 +1,87 @@
+name: "테스트 · 알림 디자인 미리보기 20261228"
+on:
+  push:
+    branches: [test/compact-alert-design-20261228]
+    paths: ['.github/workflows/compact-design-preview-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: abyss-design-preview-20261228
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send isolated no-mention previews, no runtime changes
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/preview_key
+          chmod 600 ~/.ssh/preview_key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts >/dev/null
+          else
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          ssh -i ~/.ssh/preview_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          cd /home/ubuntu/chzzk-bot
+          PY=.venv/bin/python
+          [ -x "$PY" ] || PY=.venv-test/bin/python
+          "$PY" - <<'PY'
+          import os, requests
+          from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+          from dotenv import load_dotenv
+          load_dotenv('.env')
+          from discord_v2 import alert
+          from creator_profiles import avatar, handle
+          from banner_manager import get_banner
+          THREAD = '1566335914500816988'
+          base = os.getenv('TEST_DISCORD_WEBHOOK_URL') or os.getenv('DISCORD_WEBHOOK_URL','')
+          p = urlsplit(base)
+          assert p.scheme == 'https' and p.hostname in ('discord.com','canary.discord.com','discordapp.com')
+          q = dict(parse_qsl(p.query))
+          q.update(thread_id=THREAD,wait='true',with_components='true')
+          target = urlunsplit((p.scheme,p.netloc,p.path,urlencode(q),''))
+          date = '2026-12-28T17:00:00+09:00'
+          def preview(platform,group,title,body,url,**kwargs):
+              name = '하나요 히요리' if group == 'hanayo' else '사키하네 후야'
+              return alert(platform,name,get_banner(group),role_id='',title=title,body=body,url=url,
+                  date=date,avatar=avatar(group),handle=handle(group),ping=False,source_button_label='원문 보기',**kwargs)
+          cafe = preview('cafe','hanayo','[디자인 테스트] 오늘 방송 일정 안내',
+              '**방송 일정**\n-# 12/28 · 오후 8:00 · 방송 예정\n-# 12/29 · 휴방\n\n오늘 방송은 오후 8시에 시작합니다!\n-# 가상 일정 · 실제 공지 아님',
+              'https://cafe.naver.com/f-e/cafes/29424353',schedule_events=[])
+          x = preview('x','hanayo','[디자인 테스트] 🔁 X 리트윗 · @Goth_lukuru',
+              '#hiyoriart_\n웨딩덕삼 ~ /하핫모드\n-# 예시 본문 · 테스트 전용',
+              'https://x.com/Goth_lukuru/status/2137114009681662060')
+          live = preview('chzzk','sakihane','[디자인 테스트] 방송 시작 알림',
+              '-# 가상 방송 · 실제 방송 상태 아님','https://chzzk.naver.com/',category='Just Chatting',media_url=get_banner('sakihane'))
+          status = {'flags':32768,'components':[{'type':17,'accent_color':0x22c55e,'components':[
+              {'type':10,'content':'## [디자인 테스트] ABYSS 운영센터\n-# 가상 데이터 · 실제 운영 상태 아님'},
+              {'type':14,'divider':True,'spacing':1},
+              {'type':10,'content':'**크리에이터 수집 상태**\n하나요 히요리 · 정상\n사키하네 후야 · 정상'},
+              {'type':10,'content':'**플랫폼 수집 상태**\n치지직 · 정상\n네이버 카페 · 정상\nX · Bluebird · 정상\nYouTube · 정상'},
+              {'type':14,'divider':True,'spacing':1},
+              {'type':10,'content':'**조치 필요**\n외부 백업 · 미검증\n-# 전송 미확정 0건 · 장애 0건'}
+          ]}]}
+          for label, payload in [('cafe',cafe),('x-repost',x),('live',live),('ops-mockup',status)]:
+              payload['allowed_mentions']={'parse':[],'roles':[],'users':[]}
+              # Direct POST bypasses send/repost ledgers and fanart usage tracking.
+              try:
+                  response=requests.post(target,json=payload,timeout=20)
+              except requests.RequestException as exc:
+                  raise SystemExit('Preview transport uncertain: '+type(exc).__name__) from None
+              if response.status_code not in (200,201):
+                  raise SystemExit('Preview HTTP '+str(response.status_code))
+              message=response.json()
+              if str(message.get('channel_id'))!=THREAD or not str(message.get('id','')).isdigit():
+                  raise SystemExit('Preview destination confirmation failed')
+              print('PREVIEW_SENT', label, message['id'], flush=True)
+          PY
+          REMOTE
