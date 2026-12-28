@@ -339,18 +339,19 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     if analysis_lines:
         pieces.append(text("\n\n".join(analysis_lines)))
     media = []
+    media_limit = 10 if platform == "cafe" else 4
     if _valid_url(media_url):
         media.append(media_url)
     for image_url in (images or []):
         if _valid_url(image_url) and image_url not in media:
             media.append(image_url)
-        if len(media) >= 4:
+        if len(media) >= media_limit:
             break
     if media:
         pieces.append({"type": 12, "items": [
             {"media": {"url": value}, "description":
              "첨부 이미지" if platform in ("x", "cafe") else "썸네일"}
-            for value in media[:4]
+            for value in media[:media_limit]
         ]})
     footer = []
     if category and platform != "chzzk":
