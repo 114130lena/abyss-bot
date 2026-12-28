@@ -252,7 +252,8 @@ def _link_button(url, platform, replay=False):
 def alert(platform, creator, banner="", role_id="", title="", body="",
           url="", media_url="", images=None, category="", date="",
           author="", board="", replay=False, ping=True, username="정덕삼",
-          handle="", avatar="", chzzk_channel_id="", schedule_events=None):
+          handle="", avatar="", chzzk_channel_id="", schedule_events=None,
+          source_button_label=""):
     """Unified V2 card: creator, platform, title/media, date, final banner."""
     creator = str(creator or "알 수 없음")
     tag = {
@@ -428,6 +429,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
                  ("X", twitter), ("YouTube", youtube)]
         buttons = [{"type": 2, "style": 5, "label": name, "url": address}
                    for name, address in links if _valid_url(address)]
+        if source_button_label and _valid_url(url):
+            buttons.insert(0, {"type": 2, "style": 5, "label": source_button_label[:80], "url": url})
         if buttons:
             pieces.append({"type": 1, "components": buttons})
     # Discord containers are limited to 10 direct components; avoid API rejection.
