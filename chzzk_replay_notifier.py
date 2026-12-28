@@ -63,8 +63,20 @@ def _claim_due(channel_id, now):
 
 def fetch_replays(channel_id):
     url = f"https://api.chzzk.naver.com/service/v1/channels/{channel_id}/videos"
-    response = _SESSION.get(url, params={"sortType": "LATEST", "pagingType": "PAGE",
-                                          "page": 0, "size": 30}, timeout=15)
+    # Safe read-only retry: a stale keep-alive or remote disconnect must not
+    # become an outage alert when the same GET succeeds a moment later.
+    # Never retry HTTP errors (including 429), malformed content or delivery.
+    for attempt in range(3):
+        try:
+            response = _SESSION.get(url, params={"sortType": "LATEST", "pagingType": "PAGE",
+                                                  "page": 0, "size": 30}, timeout=15)
+            break
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            if attempt == 2:
+                raise
+            logging.info("CHZZK_REPLAY_FETCH_RETRY attempt=%d reason=%s",
+                         attempt + 1, type(exc).__name__)
+            time.sleep(attempt + 1)
     response.raise_for_status()
     data = response.json()
     if data.get("code") != 200 or not isinstance(data.get("content"), dict):
