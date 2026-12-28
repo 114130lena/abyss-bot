@@ -820,13 +820,55 @@ def _error_platform(service):
     return "봇 운영"
 
 
-def _send_error_alert(url, service, group):
+def _error_operation(service):
+    """Describe the affected operation without exposing raw service identifiers."""
+    platform = _error_platform(service)
+    return {
+        "네이버 카페": "🟢 NAVER CAFE · 게시물 처리 실패",
+        "YouTube": "🔴 YOUTUBE · 영상 처리 실패",
+        "X": "𝕏 X · 게시물 처리 실패",
+        "치지직 다시보기": "🟢 CHZZK · 다시보기 처리 실패",
+        "치지직": "🟢 CHZZK · 방송 알림 처리 실패",
+        "치지직 클립": "🟢 CHZZK · 클립 처리 실패",
+        "팬아트": "팬아트 · 처리 실패",
+    }.get(platform, "봇 운영 · 처리 실패") if service != "X 스페이스" else "𝕏 X · 스페이스 처리 실패"
+
+
+def _error_reason(error):
+    """Only publish allowlisted error categories, never raw exception messages."""
+    if isinstance(error, (requests.Timeout, TimeoutError)):
+        return "응답 시간 초과"
+    if isinstance(error, requests.ConnectionError):
+        return "연결 오류"
+    response = getattr(error, "response", None)
+    status = getattr(response, "status_code", None)
+    if isinstance(error, requests.HTTPError) and type(status) is int:
+        if status == 401:
+            return "인증 실패 (HTTP 401)"
+        if status == 403:
+            return "접근 거부 (HTTP 403)"
+        if status == 429:
+            return "요청 제한 (HTTP 429)"
+        if 500 <= status <= 599:
+            return f"서버 응답 오류 (HTTP {status})"
+        if 400 <= status <= 499:
+            return f"HTTP 요청 오류 ({status})"
+    if isinstance(error, PermissionError):
+        return "파일 접근 권한 오류"
+    if isinstance(error, FileNotFoundError):
+        return "필요한 파일 없음"
+    if isinstance(error, (ValueError, TypeError)):
+        return "데이터 또는 설정 오류"
+    return "원인 확인 필요"
+
+
+def _send_error_alert(url, service, group, error):
     """Use exactly the live notification route, without pings or raw errors."""
     from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
-    names = {"hanayo": "히요리", "sakihane": "후야"}
-    subject = names.get(group, "어비스봇")
+    names = {"hanayo": "도리야! 오류가 났어요~", "sakihane": "바쿠야! 오류가 났어요~"}
+    subject = names.get(group, "어비스봇에 오류가 났어요~")
     payload = {
-        "content": f"{subject} 쪽에 오류가 났어요~!\n-# {_error_platform(service)} · 확인 중",
+        "content": f"{subject}\n-# {_error_operation(service)} ({_error_reason(error)})",
         "allowed_mentions": {"parse": []},
     }
     uploaded = None
@@ -886,7 +928,7 @@ def warn_failure(service, failures, error, *, creator=None):
             return
         _last_alert[service] = now
     try:
-        _send_error_alert(BROADCAST_WEBHOOK, service, group)
+        _send_error_alert(BROADCAST_WEBHOOK, service, group, error)
     except Exception as exc:
         # Requests errors can include the private webhook URL.
         logging.warning("오류 알림 전송 실패: %s", type(exc).__name__)

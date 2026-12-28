@@ -28,12 +28,33 @@ class ErrorPhotoTests(unittest.TestCase):
                 body = json.loads(kw["data"]["payload_json"])
                 self.assertEqual(args[0], "https://example.invalid/live?thread_id=123&wait=true")
                 self.assertEqual(body["attachments"][0]["filename"], filename)
-                self.assertIn("오류가 났어요~!", body["content"])
-                self.assertIn("히요리" if "hanayo" in filename else "후야", body["content"])
+                self.assertEqual(body["content"].splitlines()[0], ("도리야!" if "hanayo" in filename else "바쿠야!") + " 오류가 났어요~")
+                self.assertTrue(body["content"].splitlines()[1].startswith("-# "))
+                self.assertIn("원인 확인 필요", body["content"])
                 self.assertNotIn("test", body["content"])
                 self.assertEqual(body["allowed_mentions"], {"parse": []})
                 self.assertEqual(kw["files"]["files[0]"][1], Path(resilience.__file__).with_name(filename).read_bytes())
             self.assertEqual(post.call_count, len(cases))
+
+    def test_safe_platform_and_reason_labels(self):
+        cases = (
+            ("CHZZK replay", requests.ReadTimeout("secret"), "🟢 CHZZK · 다시보기 처리 실패 (응답 시간 초과)"),
+            ("후야 X RSS", requests.ConnectionError("secret"), "𝕏 X · 게시물 처리 실패 (연결 오류)"),
+            ("네이버 카페 382", ValueError("secret"), "🟢 NAVER CAFE · 게시물 처리 실패 (데이터 또는 설정 오류)"),
+        )
+        for service, error, label in cases:
+            with self.subTest(service=service):
+                with patch.object(resilience.requests, "post", return_value=Mock(status_code=200, json=Mock(return_value={"channel_id": "123"}))) as post:
+                    resilience.warn_failure(service, 1, error)
+                    body = json.loads(post.call_args.kwargs["data"]["payload_json"])
+                    self.assertEqual(body["content"].splitlines()[1], "-# " + label)
+                    self.assertNotIn("secret", body["content"])
+        for code, expected in ((401, "인증 실패"), (403, "접근 거부"), (429, "요청 제한"), (503, "서버 응답 오류")):
+            response = requests.Response()
+            response.status_code = code
+            error = requests.HTTPError("secret", response=response)
+            self.assertIn(expected, resilience._error_reason(error))
+            self.assertNotIn("secret", resilience._error_reason(error))
 
     def test_repeated_failure_does_not_spam(self):
         with patch.object(resilience.requests, "post", return_value=Mock(status_code=200, json=Mock(return_value={"channel_id": "123"}))) as post:
@@ -57,7 +78,7 @@ class ErrorPhotoTests(unittest.TestCase):
         with patch.object(resilience.Path, "read_bytes", side_effect=FileNotFoundError), patch.object(resilience.requests, "post", return_value=Mock(status_code=200, json=Mock(return_value={"channel_id": "123"}))) as post:
             resilience.warn_failure("X RSS", 1, RuntimeError("test"))
             post.assert_called_once()
-            self.assertIn("히요리", post.call_args.kwargs["json"]["content"])
+            self.assertIn("도리야! 오류가 났어요~", post.call_args.kwargs["json"]["content"])
             self.assertNotIn("files", post.call_args.kwargs)
 
     def test_uncertain_delivery_never_retried(self):
