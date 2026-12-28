@@ -110,6 +110,9 @@ def _dates(text, posted):
 
 
 def _needs_assistance(title, body, published, rule_events, diagnostics):
+    from notice_analyzer import retrospective_only, retrospective_broadcast_clause
+    if retrospective_only(title, body):
+        return False
     if not _enabled() or not isinstance(body, str) or not (8 <= len(body) <= 3500):
         return False
     if any((diagnostics or {}).get(key) for key in
@@ -132,6 +135,8 @@ def _needs_assistance(title, body, published, rule_events, diagnostics):
     # A separate explicitly dated future clause may be omitted even when
     # today's announcement was recognized. Do not assume personal plans are broadcasts.
     for line in body.splitlines():
+        if retrospective_broadcast_clause(line):
+            continue
         days = _dates(line, posted)
         if not days or not re.search(r"방송|생방|라이브|바요|봐요|보아요|휴방", line):
             continue
@@ -182,8 +187,11 @@ def _verified_event(row, title, body, published):
         return None
     if topic != ("x_space" if status == "space" else "unspecified"):
         return None
-    # Negated actions must never be accepted as positive events.
+    from notice_analyzer import retrospective_broadcast_clause
     from notice_normalizer import clauses
+    if any(snippet in line and retrospective_broadcast_clause(line) for line in clauses(source)):
+        return None
+    # Negated actions must never be accepted as positive events.
     if status in ("scheduled", "space") and (negative_schedule_action(snippet)
             or any(snippet in line and negative_schedule_action(line) for line in clauses(source))):
         return None
@@ -463,6 +471,9 @@ def _proposals(title, body, published):
 
 def _apply(group, title, body, published, url, rule_events, diagnostics, revision=None):
     global _PAUSED_UNTIL
+    from notice_analyzer import retrospective_only
+    if retrospective_only(title, body):
+        return
     if not _enabled() or time.monotonic() < _PAUSED_UNTIL:
         return
     from notice_intelligence import (_STATE_LOCK, _notice_revision, _current_revision,
