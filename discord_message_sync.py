@@ -271,27 +271,24 @@ def _discord_attachment_url(url):
 
 def _read_cafe_image(url, get):
     """Fetch only Discord-owned attachment URLs; fail before any PATCH on loss."""
-    import io
-    from PIL import Image
+    from resilience import _cafe_media_kind
     if not _discord_attachment_url(url):
         raise ValueError("unsupported attachment origin")
     with get(url, stream=True, timeout=12, allow_redirects=False) as response:
         if response.status_code != 200:
             raise ValueError("attachment download")
+        content_type = getattr(response, "headers", {}).get("Content-Type", "")
+        content_type = content_type.split(";", 1)[0].lower().strip() if isinstance(content_type, str) else ""
         data = bytearray()
         for chunk in response.iter_content(65536):
             data.extend(chunk)
             if len(data) > 8_000_000:
                 raise ValueError("attachment size")
     raw = bytes(data)
-    with Image.open(io.BytesIO(raw)) as image:
-        fmt = image.format
-        image.verify()
-    extensions = {"PNG":("png","image/png"), "JPEG":("jpg","image/jpeg"),
-                  "WEBP":("webp","image/webp"), "GIF":("gif","image/gif")}
-    if fmt not in extensions:
-        raise ValueError("unsupported attachment type")
-    return raw, extensions[fmt]
+    if urlsplit(url).path.lower().endswith(".mp4") and content_type in ("", "application/octet-stream"):
+        content_type = "video/mp4"
+    extension, mime = _cafe_media_kind(raw, content_type)
+    return raw, (extension.lstrip("."), mime)
 
 
 def _prepare_cafe_uploads(original_components, writable, attachments, get):
@@ -357,11 +354,11 @@ def _verify_cafe_uploaded_media(expected, actual, get):
             if not (_discord_attachment_url(observed)
                     and PurePosixPath(urlsplit(observed).path).name == name):
                 return False
-            if not (new.get("width") and new.get("height")):
-                return False
-            # The new upload must actually be retrievable and decode as an image.
+            # Confirm the new upload is retrievable before accepting the edit.
             try:
-                _read_cafe_image(observed, get)
+                _, (_, mime) = _read_cafe_image(observed, get)
+                if mime.startswith("image/") and not (new.get("width") and new.get("height")):
+                    return False
             except (requests.RequestException, OSError, ValueError):
                 return False
         elif observed != url:

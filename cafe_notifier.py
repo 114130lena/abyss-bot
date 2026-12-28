@@ -93,7 +93,7 @@ def get_articles(menu_id):
             "date": (item.get("writeDate") or item.get("createdAt") or
                      item.get("writeDateTimestamp") or item.get("createdDate") or
                      item.get("regDate") or ""),
-            "images": images[:4],
+            "images": images[:10],
             "url": (
                 f"https://cafe.naver.com/f-e/cafes/{CAFE_ID}"
                 f"/articles/{article_id}?menuid={menu_id}"
@@ -109,7 +109,40 @@ class _CafeHtmlParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.lines = []
         self.images = []
+        self.media = []
+        self.has_video = False
         self.skip = 0
+
+    def _add_media(self, value, video=False):
+        if not isinstance(value, str) or not value.strip():
+            return False
+        try:
+            url = urljoin("https://cafe.naver.com/", value.strip())
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                return False
+            if video and not parsed.path.lower().endswith(".mp4"):
+                return False
+        except ValueError:
+            return False
+        if url not in self.media:
+            self.media.append(url)
+        if not video and url not in self.images:
+            self.images.append(url)
+        return True
+
+    def _video_metadata(self, value, depth=0):
+        if depth > 6:
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if isinstance(item, (dict, list)):
+                    self._video_metadata(item, depth+1)
+                elif str(key).lower() in ("src", "url", "videourl", "playurl", "source", "sourceurl"):
+                    self._add_media(item, video=True)
+        elif isinstance(value, list):
+            for item in value[:30]:
+                self._video_metadata(item, depth+1)
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -120,14 +153,35 @@ class _CafeHtmlParser(HTMLParser):
         if tag in ("br", "p", "div", "li"):
             self.lines.append("\n")
         if tag == "img":
-            for key in ("data-src", "data-original", "src"):
-                value = attrs.get(key, "")
-                if value:
-                    url = urljoin("https://cafe.naver.com/", value)
-                    if urlsplit(url).scheme == "https" and urlsplit(url).hostname:
-                        if url not in self.images:
-                            self.images.append(url)
+            for key in ("data-original", "data-src", "data-lazy-src", "src"):
+                if self._add_media(attrs.get(key, "")):
                     break
+        classes = set(str(attrs.get("class") or "").lower().split())
+        video_marker = (tag == "video" or any(
+            cls.startswith(("se-module-video", "se-video", "se-component-video"))
+            for cls in classes))
+        if tag == "iframe":
+            try:
+                iframe = urlsplit(urljoin("https://cafe.naver.com/", attrs.get("src") or ""))
+                video_marker = video_marker or bool(iframe.hostname and (
+                    iframe.hostname in ("tv.naver.com", "serviceapi.nmv.naver.com", "player.naver.com")
+                    or "video" in iframe.path.lower()))
+            except ValueError:
+                pass
+        if tag in ("video", "source"):
+            for key in ("data-src", "src"):
+                if self._add_media(attrs.get(key, ""), video=True):
+                    video_marker = True
+        if video_marker:
+            self.has_video = True
+            for key in ("data-video-url", "data-mp4-url"):
+                self._add_media(attrs.get(key, ""), video=True)
+            metadata = attrs.get("data-module") or ""
+            if 0 < len(metadata) <= 50000:
+                try:
+                    self._video_metadata(json.loads(metadata))
+                except (ValueError, TypeError, RecursionError):
+                    pass
 
     def handle_endtag(self, tag):
         if tag in ("script", "style"):
@@ -164,7 +218,11 @@ def _article_html(data):
 def article_detail(article, require_full=False):
     """Try the public article detail API; fall back to the board preview on failure."""
     fallback_text = article.get("summary", "").strip()
-    fallback_images = list(article.get("images") or [])[:4]
+    fallback_images = list(article.get("images") or [])[:10]
+    article["_cafe_media_known"] = False
+    article["_cafe_has_video"] = False
+    article["_cafe_video_unresolved"] = False
+    article["_cafe_media_overflow"] = False
     try:
         url = f"https://apis.naver.com/cafe-web/cafe-articleapi/v3/cafes/{CAFE_ID}/articles/{article['id']}"
         response = _request_session().get(url, timeout=12)
@@ -176,7 +234,12 @@ def article_detail(article, require_full=False):
         parser.feed(html)
         full_text=parser.get_text()
         if require_full and not full_text.strip(): raise ValueError("Article body unavailable")
-        return full_text or fallback_text, (parser.images or fallback_images)[:4]
+        article["_cafe_media_known"] = True
+        article["_cafe_has_video"] = parser.has_video
+        article["_cafe_video_unresolved"] = parser.has_video and not any(
+            urlsplit(value).path.lower().endswith(".mp4") for value in parser.media)
+        article["_cafe_media_overflow"] = len(parser.media) > 10
+        return full_text or fallback_text, (parser.media or fallback_images)[:10]
     except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
         logging.info("카페 %s 상세 본문 접근 불가; 목록 미리보기 사용: %s",
                      article.get("id"), type(exc).__name__)
@@ -213,13 +276,20 @@ def notify(article, role_id, menu_id, group):
         logging.exception("카페 공지 분석 실패")
         schedule_events = []
         schedule_diagnostics={"analysis_exception":True}
+    display_summary = summary
+    if article.get("_cafe_video_unresolved") or article.get("_cafe_media_overflow"):
+        display_summary += "\n\n일부 미디어는 게시글 원문에서 확인해 주세요."
     payload = unified_alert(
         "cafe", creator, get_banner(group), role_id,
-        title=title, body=summary,
+        title=title, body=display_summary,
         url=article["url"], author=article.get("author", ""),
         board="방송 공지" if str(menu_id) in ("431", "382") else "카페 게시글",
         date=article.get("date", ""), images=images,
         handle=creator_handle(group), avatar=creator_avatar(group), schedule_events=schedule_events)
+    if article.get("_cafe_has_video"):
+        payload["_abyss_has_video"] = True
+    if not article.get("_cafe_media_known"):
+        payload["_abyss_photo_unknown"] = True
     article_id = str(article.get("id") or "").strip()
     if article_id.isdigit():
         payload["_abyss_event_key"] = "cafe:" + str(menu_id) + ":" + article_id

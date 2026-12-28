@@ -249,6 +249,134 @@ def _collect_x_video_attachments(prepared):
     return []
 
 
+
+def _cafe_media_kind(raw, content_type=""):
+    """Recognize image bytes without re-encoding animations, or an MP4 container."""
+    import io
+    from PIL import Image
+    if content_type == "video/mp4":
+        if len(raw) < 16 or raw[4:8] != b"ftyp":
+            raise ValueError("invalid MP4 header")
+        return ".mp4", "video/mp4"
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            fmt = image.format
+            if image.width * image.height > 24_000_000:
+                raise ValueError("oversized image dimensions")
+            image.verify()
+    except Image.DecompressionBombError as exc:
+        raise ValueError("oversized image dimensions") from exc
+    kinds = {"JPEG": (".jpg", "image/jpeg"), "PNG": (".png", "image/png"),
+             "WEBP": (".webp", "image/webp"), "GIF": (".gif", "image/gif")}
+    if fmt not in kinds:
+        raise ValueError("unsupported Cafe media")
+    return kinds[fmt]
+
+
+def _cafe_cdn_url(source):
+    """Only fetch public Naver CDN URLs; never follow arbitrary redirects."""
+    from urllib.parse import urlsplit
+    try:
+        p = urlsplit(str(source))
+        host = p.hostname or ""
+        return (p.scheme == "https" and not p.username and not p.password
+                and p.port in (None, 443)
+                and (host.endswith(".pstatic.net") or host.endswith(".vod.naver.com")))
+    except ValueError:
+        return False
+
+
+def _download_cafe_media(source, maximum, deadline):
+    from urllib.parse import urlsplit
+    media_type = ""
+    for attempt in range(2):
+        if time.monotonic() >= deadline:
+            raise ValueError("Cafe media time budget")
+        try:
+            with requests.get(source, stream=True, timeout=(2, 2), allow_redirects=False,
+                              headers={"Referer": "https://cafe.naver.com/",
+                                       "User-Agent": "Mozilla/5.0"}) as response:
+                if response.status_code != 200:
+                    if response.status_code in (408, 500, 502, 503, 504) and attempt == 0:
+                        continue
+                    raise ValueError("Cafe media HTTP status")
+                media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if not (media_type.startswith("image/") or media_type == "video/mp4"
+                        or media_type == "application/octet-stream"):
+                    raise ValueError("unexpected Cafe media content type")
+                size = response.headers.get("Content-Length", "")
+                if size.isdigit() and int(size) > maximum:
+                    raise ValueError("Cafe media size")
+                raw = bytearray()
+                for chunk in response.iter_content(65536):
+                    if time.monotonic() >= deadline:
+                        raise ValueError("Cafe media time budget")
+                    raw.extend(chunk)
+                    if len(raw) > maximum:
+                        raise ValueError("Cafe media size")
+            if not raw:
+                raise ValueError("empty Cafe media")
+            raw = bytes(raw)
+            if media_type == "application/octet-stream" and urlsplit(source).path.lower().endswith(".mp4"):
+                media_type = "video/mp4"
+            return raw, _cafe_media_kind(raw, media_type)
+        except requests.RequestException:
+            if attempt:
+                raise
+    raise ValueError("Cafe media unavailable")
+
+
+def _collect_cafe_media_attachments(prepared):
+    """Attach native Cafe galleries only; preserve banner/profile and text delivery."""
+    deadline = time.monotonic() + 9
+    remaining = 7_500_000
+    attachments = []
+    skipped = 0
+    for container in prepared.get("components", []):
+        if container.get("type") != 17:
+            continue
+        parts = container.get("components", [])
+        for block in list(parts):
+            if block.get("type") != 12:
+                continue
+            items = block.get("items", [])
+            if not items or not all(item.get("description") == "첨부 이미지" for item in items):
+                continue
+            keep = []
+            for item in items:
+                media = item.get("media") or {}
+                source = media.get("url", "")
+                if not _cafe_cdn_url(source):
+                    # Preserve the established behavior for other remote image hosts.
+                    keep.append(item)
+                    continue
+                try:
+                    if remaining <= 0:
+                        raise ValueError("Cafe total size budget")
+                    raw, (extension, mime) = _download_cafe_media(source, remaining, deadline)
+                    name = "abyss_cafe_original_" + str(len(attachments)) + extension
+                    media["url"] = "attachment://" + name
+                    attachments.append((name, raw, mime))
+                    remaining -= len(raw)
+                    keep.append(item)
+                except (requests.RequestException, OSError, ValueError, TypeError, SyntaxError) as exc:
+                    skipped += 1
+                    logging.info("CAFE_MEDIA_FALLBACK reason=%s", type(exc).__name__)
+            block["items"] = keep
+            if not keep:
+                parts.remove(block)
+    if skipped:
+        for container in prepared.get("components", []):
+            if container.get("type") == 17:
+                parts = container.get("components", [])
+                index = next((i for i, part in enumerate(parts)
+                              if part.get("type") == 10 and "공식 채널" in str(part.get("content", ""))), len(parts))
+                parts.insert(index, {"type": 10, "content": "-# 일부 첨부 미디어는 게시글 원문에서 확인해 주세요."})
+                break
+    logging.info("CAFE_MEDIA_ATTACHMENT_READY count=%d skipped=%d", len(attachments), skipped)
+    return attachments
+
+
 def _role_mention_expectations(payload):
     """Only roles explicitly allowed and rendered in Text Display can be pinged."""
     allowed = payload.get("allowed_mentions") or {}
@@ -425,7 +553,8 @@ def _send_webhook_transport(url, payload, attempts=3):
             x_photos = _collect_x_image_attachments(
                 prepared, (selected_urls or {}).get("cached_media"))
             x_videos = _collect_x_video_attachments(prepared)
-            if chosen or x_photos or x_videos or local_fanart:
+            cafe_media = _collect_cafe_media_attachments(prepared) if source_lag_platform == "cafe" else []
+            if chosen or x_photos or x_videos or cafe_media or local_fanart:
                 from contextlib import ExitStack
                 import io
                 with ExitStack() as stack:
@@ -444,12 +573,14 @@ def _send_webhook_transport(url, payload, attempts=3):
                         uploaded[f"files[{i+offset}]"] = (filename,io.BytesIO(data),mime)
                     for i,(filename,data,mime) in enumerate(x_videos):
                         uploaded[f"files[{i+offset+len(x_photos)}]"] = (filename,io.BytesIO(data),mime)
+                    for i,(filename,data,mime) in enumerate(cafe_media):
+                        uploaded[f"files[{i+offset+len(x_photos)+len(x_videos)}]"] = (filename,io.BytesIO(data),mime)
                     if local_fanart:
                         extension = local_fanart.suffix.lower()
                         mime = ("image/png" if extension == ".png" else
                                 "image/webp" if extension == ".webp" else "image/jpeg")
                         filename = "abyss_notification_fanart" + extension
-                        uploaded[f"files[{offset + len(x_photos) + len(x_videos)}]"] = (
+                        uploaded[f"files[{offset + len(x_photos) + len(x_videos) + len(cafe_media)}]"] = (
                             filename, stack.enter_context(local_fanart.open("rb")), mime)
                     http_started=time.time()
                     response = requests.post(url, data={"payload_json": json.dumps(prepared, ensure_ascii=False)},
@@ -510,7 +641,7 @@ def _send_webhook_transport(url, payload, attempts=3):
                     logging.warning("DISCORD_SOURCE_LAG_UNAVAILABLE reason=%s", type(exc).__name__)
                 logging.info("DISCORD_WEBHOOK_DELIVERED attempt=%d elapsed_seconds=%.2f files=%d",
                              attempt + 1, time.monotonic() - delivery_started,
-                             len(x_photos) + len(x_videos) + (2 if chosen else 0) + (1 if local_fanart else 0))
+                             len(x_photos) + len(x_videos) + len(cafe_media) + (2 if chosen else 0) + (1 if local_fanart else 0))
                 if time.monotonic() - delivery_started > 15:
                     logging.warning("DISCORD_DELIVERY_SLOW elapsed_seconds=%.2f x_photos=%d x_videos=%d",
                                     time.monotonic() - delivery_started, len(x_photos), len(x_videos))
@@ -518,7 +649,7 @@ def _send_webhook_transport(url, payload, attempts=3):
                 try:
                     from delivery_latency import record_transport
                     record_transport(time.monotonic() - delivery_started,
-                                     len(x_photos) + len(x_videos)
+                                     len(x_photos) + len(x_videos) + len(cafe_media)
                                      + (2 if chosen else 0) + (1 if local_fanart else 0))
                 except (ImportError, OSError, ValueError, TypeError) as exc:
                     logging.warning("DISCORD_LATENCY_METRICS_UNAVAILABLE reason=%s",

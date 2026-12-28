@@ -252,7 +252,8 @@ def _link_button(url, platform, replay=False):
 def alert(platform, creator, banner="", role_id="", title="", body="",
           url="", media_url="", images=None, category="", date="",
           author="", board="", replay=False, ping=True, username="정덕삼",
-          handle="", avatar="", chzzk_channel_id="", schedule_events=None):
+          handle="", avatar="", chzzk_channel_id="", schedule_events=None,
+          source_button_label=""):
     """Unified V2 card: creator, platform, title/media, date, final banner."""
     creator = str(creator or "알 수 없음")
     tag = {
@@ -339,18 +340,19 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     if analysis_lines:
         pieces.append(text("\n\n".join(analysis_lines)))
     media = []
+    media_limit = 10 if platform == "cafe" else 4
     if _valid_url(media_url):
         media.append(media_url)
     for image_url in (images or []):
         if _valid_url(image_url) and image_url not in media:
             media.append(image_url)
-        if len(media) >= 4:
+        if len(media) >= media_limit:
             break
     if media:
         pieces.append({"type": 12, "items": [
             {"media": {"url": value}, "description":
              "첨부 이미지" if platform in ("x", "cafe") else "썸네일"}
-            for value in media[:4]
+            for value in media[:media_limit]
         ]})
     footer = []
     if category and platform != "chzzk":
@@ -427,6 +429,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
                  ("X", twitter), ("YouTube", youtube)]
         buttons = [{"type": 2, "style": 5, "label": name, "url": address}
                    for name, address in links if _valid_url(address)]
+        if source_button_label and _valid_url(url):
+            buttons.insert(0, {"type": 2, "style": 5, "label": source_button_label[:80], "url": url})
         if buttons:
             pieces.append({"type": 1, "components": buttons})
     # Discord containers are limited to 10 direct components; avoid API rejection.

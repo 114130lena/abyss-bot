@@ -1,0 +1,149 @@
+"""Offline Cafe media regression: no network and no Discord writes."""
+import io
+import json
+import unittest
+from unittest.mock import patch, Mock
+from PIL import Image
+import cafe_notifier
+import discord_v2
+import discord_message_sync
+import resilience
+
+IMAGE = "https://cafefiles.pstatic.net/photo.gif"
+VIDEO = "https://video.pstatic.net/clip.mp4"
+BANNER = "https://cafefiles.pstatic.net/banner.jpg"
+
+
+def gif():
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(out, "GIF", save_all=True,
+        append_images=[Image.new("RGB", (4, 4), "blue")], duration=100, loop=0)
+    return out.getvalue()
+
+
+def response(raw, mime="image/gif", status=200):
+    res = Mock(status_code=status, headers={"Content-Type": mime, "Content-Length": str(len(raw))})
+    res.__enter__ = Mock(return_value=res)
+    res.__exit__ = Mock(return_value=False)
+    res.iter_content.return_value = [raw]
+    return res
+
+
+def card(urls):
+    return discord_v2.alert("cafe", "creator", BANNER, title="Test",
+            url="https://cafe.naver.com/test", images=urls, schedule_events=[])
+
+
+def galleries(payload):
+    return [p for box in payload["components"] for p in box.get("components",[]) if p.get("type")==12]
+
+
+class CafeNativeMediaTests(unittest.TestCase):
+    def test_parse_original_gif_video_and_lazy_fallback(self):
+        parser = cafe_notifier._CafeHtmlParser()
+        parser.feed('<img src="https://example.com/thumb.jpg" data-original="'+IMAGE+'">'
+                    '<img data-original="data:image/gif,invalid" data-src="https://example.com/2.png">'
+                    '<video><source src="'+VIDEO+'"></video>')
+        self.assertEqual(parser.media, [IMAGE,"https://example.com/2.png",VIDEO])
+        self.assertTrue(parser.has_video)
+        self.assertEqual(len(parser.images), 2)
+
+    def test_video_player_without_direct_source(self):
+        parser = cafe_notifier._CafeHtmlParser()
+        parser.feed('<div class="se-module-video"><iframe src="https://serviceapi.nmv.naver.com/player"></iframe></div>')
+        self.assertTrue(parser.has_video)
+        self.assertEqual(parser.media, [])
+
+    def test_detail_keeps_media_order_and_fallback(self):
+        res = Mock()
+        res.json.return_value = {"result":{"article":{"contentHtml":'<p>본문</p><video src="'+VIDEO+'"></video><img src="'+IMAGE+'">'}}}
+        article = {"id":"1", "summary":"preview", "images":[]}
+        with patch.object(cafe_notifier,"_request_session",return_value=Mock(get=Mock(return_value=res))):
+            body, media = cafe_notifier.article_detail(article)
+        self.assertEqual(body, "본문")
+        self.assertEqual(media, [VIDEO,IMAGE])
+        self.assertTrue(article["_cafe_has_video"])
+
+    def test_gallery_caps_cafe_and_x_independently(self):
+        urls = ["https://example.com/%d.jpg"%i for i in range(12)]
+        self.assertEqual(len(galleries(card(urls))[0]["items"]),10)
+        x = discord_v2.alert("x","creator",images=urls,title="test")
+        self.assertEqual(len(galleries(x)[0]["items"]),4)
+
+    def test_gif_bytes_are_preserved_and_banner_not_downloaded(self):
+        data = gif()
+        payload = card([IMAGE])
+        with patch.object(resilience.requests,"get",return_value=response(data)) as get:
+            files = resilience._collect_cafe_media_attachments(payload)
+        self.assertEqual(files,[("abyss_cafe_original_0.gif",data,"image/gif")])
+        self.assertEqual(Image.open(io.BytesIO(files[0][1])).n_frames,2)
+        self.assertEqual(get.call_count,1)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.assertEqual(galleries(payload)[0]["items"][0]["media"]["url"],"attachment://abyss_cafe_original_0.gif")
+        self.assertEqual(galleries(payload)[-1]["items"][0]["media"]["url"],BANNER)
+
+    def test_mp4_header_and_correction_preservation(self):
+        # Minimal container signature for the format guard, not a playable clip.
+        data = b"\x00\x00\x00\x18ftypisom" + b"\x00"*16
+        payload=card([VIDEO])
+        with patch.object(resilience.requests,"get",return_value=response(data,"video/mp4")):
+            files=resilience._collect_cafe_media_attachments(payload)
+        self.assertEqual(files,[("abyss_cafe_original_0.mp4",data,"video/mp4")])
+        cdn="https://cdn.discordapp.com/attachments/1/2/video.mp4"
+        actual=discord_message_sync._read_cafe_image(cdn,Mock(return_value=response(data,"video/mp4")))
+        self.assertEqual(actual,(data,("mp4","video/mp4")))
+        with self.assertRaises(ValueError):
+            resilience._cafe_media_kind(b"not a video","video/mp4")
+
+    def test_failed_download_keeps_notification_and_original_link(self):
+        payload=card([IMAGE])
+        with patch.object(resilience.requests,"get",return_value=response(b"bad",status=403)):
+            self.assertEqual(resilience._collect_cafe_media_attachments(payload),[])
+        self.assertEqual(len(galleries(payload)),1)
+        self.assertIn("게시글 원문에서 확인",str(payload))
+        self.assertIn("https://cafe.naver.com/test",str(payload))
+
+    def test_external_and_lookalike_hosts_are_never_downloaded(self):
+        payload=card(["https://pstatic.net.evil.example/photo.gif","https://127.0.0.1/a.jpg"])
+        with patch.object(resilience.requests,"get") as get:
+            self.assertEqual(resilience._collect_cafe_media_attachments(payload),[])
+        get.assert_not_called()
+
+    def test_transport_posts_original_gif_as_multipart(self):
+        raw=gif()
+        payload=card([IMAGE])
+        payload["_abyss_source_platform"]="cafe"
+        posted=[]
+        def post(url, **kwargs):
+            self.assertNotIn("json",kwargs)
+            data=json.loads(kwargs["data"]["payload_json"])
+            self.assertNotIn("_abyss_source_platform",data)
+            name, stream, mime=kwargs["files"]["files[0]"]
+            self.assertEqual((name,stream.read(),mime),("abyss_cafe_original_0.gif",raw,"image/gif"))
+            self.assertIn("attachment://"+name,str(data))
+            posted.append(data)
+            result=Mock(status_code=200)
+            result.json.return_value={"id":"1","channel_id":"2","webhook_id":"3"}
+            return result
+        with patch.object(resilience.requests,"get",return_value=response(raw)), \
+             patch.object(resilience.requests,"post",side_effect=post), \
+             patch.dict("os.environ",{"ABYSS_RANDOM_MEDIA":"0","ABYSS_NOTIFICATION_FANART":"0"}), \
+             patch("delivery_latency.record_stages"), patch("delivery_latency.record_transport"):
+            result=resilience._send_webhook_transport("https://discord.com/api/webhooks/1/test",payload)
+        self.assertEqual(result["id"],"1")
+        self.assertEqual(len(posted),1)
+
+    def test_oversize_and_retry(self):
+        payload=card([IMAGE])
+        oversized=response(gif())
+        oversized.headers["Content-Length"]="8000000"
+        with patch.object(resilience.requests,"get",return_value=oversized):
+            self.assertEqual(resilience._collect_cafe_media_attachments(payload),[])
+        payload=card([IMAGE])
+        with patch.object(resilience.requests,"get",side_effect=[response(b"",status=503),response(gif())]) as get:
+            self.assertEqual(len(resilience._collect_cafe_media_attachments(payload)),1)
+            self.assertEqual(get.call_count,2)
+
+
+if __name__ == "__main__":
+    unittest.main()
