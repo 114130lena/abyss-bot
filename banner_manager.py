@@ -120,8 +120,22 @@ def run_banner_refresh():
     refresh_all()
     for name in CHANNELS:
         refresh_one(name)
+    _refresh_official_archive()
     while True:
         time.sleep(INTERVAL)
         for name in CHANNELS:
             refresh_one(name, force=True)
         refresh_all()
+        _refresh_official_archive()
+
+
+def _refresh_official_archive():
+    # Archive refresh must not interrupt existing YouTube refresh or alerts.
+    try:
+        from creator_profiles import avatar
+        from official_media import refresh
+        refresh(BASE_DIR / "creator_media",
+                {name: avatar(name) for name in CHANNELS},
+                {name: get_banner(name) for name in CHANNELS})
+    except Exception as exc:
+        logging.warning("OFFICIAL_MEDIA_REFRESH_FAILED type=%s", type(exc).__name__)

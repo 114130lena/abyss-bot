@@ -9,6 +9,7 @@ health_monitor.py
 delivery_review.py
 delivery_latency.py
 banner_manager.py
+official_media.py
 creator_profiles.py
 creator_groups.py
 discord_v2.py

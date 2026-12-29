@@ -69,7 +69,7 @@ def choose(group, kind, default=""):
 def enabled():
     return os.getenv("ABYSS_RANDOM_MEDIA", "0").strip().lower() in ("1", "true", "yes")
 
-# Local collected-image randomizer. The 10 verified files are the only pool.
+# Local collected-image randomizer. Preserve the legacy index and grow the pool.
 MEDIA_ROOT = DATA_DIR / "creator_media"
 MEDIA_INDEX = MEDIA_ROOT / "index.json"
 MEDIA_LAST = MEDIA_ROOT / "last_used.json"
@@ -117,7 +117,13 @@ def _local_candidates(group, kind):
             if MEDIA_ROOT.resolve() not in path.parents or not path.is_file() or path.stat().st_size > 12*1024*1024:
                 continue
             found.append((path, item.get("sha256", path.name)))
-    return found
+    from official_media import archive_candidates
+    found.extend(archive_candidates(MEDIA_ROOT, group, kind))
+    # Keep one candidate per content hash, even across legacy and new sources.
+    unique = {}
+    for path, sha in found:
+        unique.setdefault(sha, (path, sha))
+    return list(unique.values())
 
 def choose_local(group, kind):
     """Banner images exhaust the fresh pool before reusing an old image.
@@ -126,7 +132,10 @@ def choose_local(group, kind):
     restarts; recycling after exhaustion prefers the least recently delivered
     candidate rather than repeatedly showing the latest banner.
     """
-    pool = _local_candidates(group, kind)
+    return _choose_pool(group, kind, _local_candidates(group, kind))
+
+
+def _choose_pool(group, kind, pool):
     if not pool:
         return None
     values = _load(MEDIA_LAST).get(group, {})
@@ -148,6 +157,69 @@ def choose_local(group, kind):
         return random.SystemRandom().choice(different or choices)
     other = [item for item in pool if item[1] != previous]
     return random.SystemRandom().choice(other or pool)
+
+
+def prepare_official_payload(payload, allow_banner=True, max_bytes=1_500_000):
+    """Use the cumulative official pool without adding fanart to native posts.
+
+    The existing text-only randomizer still owns its original candidate set.
+    Only replace slots for which a new official archive actually exists.
+    """
+    import copy
+    from official_media import archive_candidates
+    output = copy.deepcopy(payload)
+    containers = [c for c in output.get("components", []) if c.get("type") == 17]
+    if not containers:
+        return payload, None
+    parts = containers[-1].get("components", [])
+    section = next((p for p in parts if p.get("type") == 9
+                    and p.get("accessory", {}).get("type") == 11), None)
+    if not section:
+        return payload, None
+    key = " ".join(c.get("content", "") for c in section.get("components", [])).casefold()
+    group = ("hanayo" if "히요리" in key or "hanayo" in key else
+             "sakihane" if "후야" in key or "sakihane" in key else "")
+    if not group:
+        return payload, None
+    selected = {}
+    for kind in ("profile", "banner"):
+        if kind == "banner" and not allow_banner:
+            continue
+        archive = archive_candidates(MEDIA_ROOT, group, kind)
+        if not archive:
+            continue
+        # Retain legacy profiles; for official-only footer slots, legacy
+        # entries must have an explicit official source and remain eligible.
+        pool = _local_candidates(group, kind)
+        if kind == "banner":
+            index = _load(MEDIA_INDEX)
+            entries = index.get(group, {}).get(kind, [])
+            official = {item.get("sha256") for item in entries
+                        if isinstance(item, dict) and
+                        str(item.get("source", "")).casefold() in
+                        ("youtube", "x", "twitter", "chzzk", "cafe", "official")
+                        and "fanart" not in str(item.get("path", "")).casefold()}
+            official.update(sha for _, sha in archive)
+            pool = [(path, sha) for path, sha in pool if sha in official]
+        pool = [(path, sha) for path, sha in pool if path.stat().st_size <= max_bytes]
+        picked = _choose_pool(group, kind, pool)
+        if not picked:
+            continue
+        path, _ = picked
+        max_bytes -= path.stat().st_size
+        if kind == "profile":
+            section["accessory"]["media"]["url"] = "attachment://abyss_profile" + path.suffix
+            selected[kind] = picked
+        else:
+            for i, part in enumerate(parts[:-1]):
+                if (part.get("type") == 10 and "공식 채널" in part.get("content", "")
+                        and parts[i+1].get("type") == 12):
+                    parts[i+1]["items"] = [{
+                        "media": {"url": "attachment://abyss_banner" + path.suffix},
+                        "description": "수집된 공식 채널 배너"}]
+                    selected[kind] = picked
+                    break
+    return (output, (group, selected)) if selected else (payload, None)
 
 
 def mark_delivered(group, selected):
