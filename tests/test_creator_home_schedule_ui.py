@@ -53,6 +53,38 @@ assert.equal(scheduleLink({...entry,time:null},true).children[1].text,'시간 �
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
+    def test_chart_keeps_missing_days_and_period_details(self):
+        source = SITE.read_text(encoding="utf-8")
+        for target in ("creatorCards", "homeSchedules", "homeTrends", "homeRecent"):
+            self.assertEqual(source.count(f'id="{target}"'), 1)
+        chart = source[source.index("function history("):source.index("const scheduleLabels=")]
+        script = """
+const assert=require('node:assert/strict');
+const periodChoice={};
+const age=()=>0;
+const fmt=v=>Number.isInteger(v)?String(v):"—";
+const exactDate=t=>new Date(t*1000).toISOString().slice(0,10);
+const validDay=d=>/^\\d{4}-\\d{2}-\\d{2}$/.test(d);
+const el=(tag,cls="",text="")=>({tag,cls,text,children:[],dataset:{},attrs:{},append(...v){this.children.push(...v)},replaceChildren(){this.children=[]},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,v){this[k]=v},get firstElementChild(){return this.children[0]}});
+const document={createElementNS:(ns,tag)=>Object.assign(el(tag),{namespaceURI:ns})};
+const link=(href,text)=>Object.assign(el("a","",text),{href});
+""" + chart + """
+const c={key:'hanayo',ch:'test'}, now=Math.floor(Date.now()/1000);
+const days={};
+for (const [offset,value] of [[-5,100],[-4,120],[-2,200]]) days[exactDate(now+offset*86400)]={average_7d:value};
+const stats={periods:{'7d':{creators:{hanayo:{rank:5,average_estimate:120}}}},status:{'7d':'ok'}};
+const [graph,detail]=history(c,{},stats,days);
+assert.equal(graph.tag,'div');
+assert.equal(detail.tag,'details');
+assert.equal(detail.open,false);
+const svg=graph.children.find(v=>v.tag==='svg');
+assert.equal(svg.children.filter(v=>v.tag==='circle').length,3);
+assert.equal(svg.children.filter(v=>v.tag==='line'&&v.attrs.stroke==='var(--creator-color)').length,1);
+assert.equal(history(c,{},stats,{})[0].children.some(v=>v.tag==='svg'),false);
+assert.equal(detail.children[2].children[0].children[0].children[1].text,'5위');
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
 
 if __name__ == "__main__":
     unittest.main()
