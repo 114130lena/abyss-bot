@@ -325,7 +325,9 @@ class RoutingTests(unittest.TestCase):
                 if platform in ("cafe", "x"):
                     self.assertIn("<t:1793275200:f>에 작성됨", str(parts))
                 elif platform == "youtube":
-                    self.assertIn("2026.10.29 21:00", str(parts))
+                    self.assertIn("<t:1793275200:f>에 업로드됨", str(parts))
+                elif platform == "chzzk":
+                    self.assertIn("<t:1793275200:f>에 방송 시작", str(parts))
                 self.assertEqual(payload["allowed_mentions"]["roles"], [])
 
     def test_unified_youtube_manual_preview(self):
