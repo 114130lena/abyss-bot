@@ -897,6 +897,19 @@ button:hover:not(:disabled){border-color:var(--accent)}
 /* Keep dashboard figures aligned and use the shared Korean typeface in native controls. */
 button,input,select,textarea{font-family:inherit}
 #creatorHome .creator-value,#creatorHome .creator-table td,.ops-summary strong{font-variant-numeric:tabular-nums}
+/* Distinct incident-analysis groups, with consistent row separators in both themes. */
+#incidentHistory .diagnosis-group{margin:0;padding:16px 0;border-top:1px solid var(--line);min-width:0}
+#incidentHistory .diagnosis-group:first-child{border-top:0;padding-top:5px}
+#incidentHistory .diagnosis-group:last-child{padding-bottom:0}
+#incidentHistory .diagnosis-group>h3{font-size:16px;line-height:1.4;font-weight:700;color:var(--ink);margin:0 0 10px;letter-spacing:-.15px}
+#incidentHistory .diagnosis-body{display:grid;gap:6px;min-width:0}
+#incidentHistory .diagnosis-body>p{margin:0;line-height:1.55}
+#incidentHistory .diagnosis-body>small{display:block;margin:0;line-height:1.55;color:var(--muted)}
+#incidentHistory .diagnosis-body>.worker-line{display:flex;justify-content:space-between;align-items:baseline;gap:5px 14px;padding:8px 0;margin:0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#incidentHistory .diagnosis-body>.worker-line:last-child{border-bottom:0}
+#incidentHistory .diagnosis-body>.recovery-box{padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface2);margin:0}
+#incidentHistory .diagnosis-body>.recovery-box>p{margin:4px 0;line-height:1.5}
+@media(max-width:760px){#incidentHistory .diagnosis-group{padding:13px 0}#incidentHistory .diagnosis-group>h3{font-size:15px}#incidentHistory .diagnosis-body>.worker-line{padding:8px 0;gap:4px 8px}}
 </style></head><body><main><header><button id="opsMenu" type="button" aria-label="운영센터 메뉴 열기" aria-controls="opsSidebar" aria-expanded="false">☰</button><div><h1>어비스 운영센터 <small id="releaseHeader" class="muted" style="font-size:.55em"></small></h1><span id="fresh" class="muted">GitHub 데이터 확인 중</span></div><div class="header-actions"><button type="button" id="themeToggle" aria-label="화면 색상 전환">라이트 모드</button><button id="refresh">새로고침</button></div></header><nav id="opsSidebar" aria-label="운영센터 메뉴"><button id="opsDrawerClose" type="button" aria-label="메뉴 닫기">×</button><div class="brand">ABYSS<small>운영센터</small></div><div class="nav-group">모니터링</div><a href="#home" data-route="home"><span class="nav-icon" aria-hidden="true">⌂</span>메인 · 방송 현황</a><a href="#overview" data-route="overview"><span class="nav-icon" aria-hidden="true">▦</span>종합 관제</a><a href="#platforms" data-route="platforms"><span class="nav-icon" aria-hidden="true">◉</span>플랫폼 · 알림 품질</a><a href="#diagnosis" data-route="diagnosis"><span class="nav-icon" aria-hidden="true">◎</span>장애 분석</a><a href="#deployment" data-route="deployment"><span class="nav-icon" aria-hidden="true">⇄</span>배포 · 버전</a><a href="#features" data-route="features"><span class="nav-icon" aria-hidden="true">✓</span>기능 검증</a><a href="#server" data-route="server"><span class="nav-icon" aria-hidden="true">▤</span>시스템 · 복구</a><div class="nav-group">서비스</div><a href="#broadcasts" data-route="broadcasts"><span class="nav-icon" aria-hidden="true">▣</span>아카이브</a><a href="#logpower" data-route="logpower"><span class="nav-icon" aria-hidden="true">◇</span>통나무 파워</a><div class="nav-group">관리</div><a href="#runs" data-route="runs"><span class="nav-icon" aria-hidden="true">≡</span>운영 기록</a><a href="#about" data-route="about"><span class="nav-icon" aria-hidden="true">ⓘ</span>사이트 정보</a></nav><button id="opsDrawerBackdrop" type="button" tabindex="-1" aria-label="메뉴 닫기" hidden></button><select id="mobileRoute" aria-label="운영센터 메뉴"><option value="home">메인 · 방송 현황</option><option value="overview">종합 관제</option><option value="platforms">플랫폼 · 알림 품질</option><option value="diagnosis">장애 분석</option><option value="deployment">배포 · 버전</option><option value="features">기능 검증</option><option value="server">시스템 · 복구</option><option value="broadcasts">아카이브</option><option value="logpower">통나무 파워</option><option value="runs">운영 기록</option><option value="about">사이트 정보</option></select><div class="page-heading"><h2 id="pageTitle">방송 현황</h2><p id="pageDescription">히요리 · 후야 채널 및 시청 지표</p></div><section id="creatorHome" aria-labelledby="pageTitle"><div class="creator-toolbar"><p id="creatorUpdated" role="status">공개 집계 확인 중</p><span id="homeLiveCount" role="status">확인 중</span></div><div id="homeLiveQuick" aria-label="두 크리에이터 방송 상태"></div><div id="creatorAlert" class="creator-alert" hidden role="status"></div><section class="home-section home-overview-section" aria-label="크리에이터 방송 현황"><div id="creatorCards" class="creator-cards"></div></section>
 <section class="home-section" aria-labelledby="homeScheduleHeading"><div class="home-section-heading"><h2 id="homeScheduleHeading">방송 일정</h2></div><div class="home-pair" id="homeSchedules"></div></section>
 <section class="home-section" aria-labelledby="homeHealthHeading"><div class="home-section-heading"><h2 id="homeHealthHeading">플랫폼 수집 상태</h2><a href="#platforms">상세 확인 →</a></div><p id="homeHealthSummary" role="status">최신 수집 상태 확인 중</p><div id="homeHealthRows"></div></section>
@@ -1133,93 +1146,97 @@ function renderResourceControl(d,stale){
 }
 function renderIncidentTimeline(d,stale){
  const root=$('incidentTimeline');root.replaceChildren();
+ const group=title=>{const section=node('section','',root);section.className='diagnosis-group';node('h3',title,section);const body=node('div','',section);body.className='diagnosis-body';return body;};
  const hist=d.incident_history,labels={cafe:'네이버 카페',x_hanayo:'히요리 X',x_huya:'후야 X',archive:'다시보기',hub:'정보 패널',backup:'백업',chzzk:'치지직',youtube:'YouTube',bridge:'Bluebird 원본',disk:'디스크',memory:'메모리',cpu:'CPU',inode:'파일 수용량'};
  if(stale||!hist){node('p','최신 장애 이력 미확인',root);return}
- node('h3','핵심 운영 지표 · 최근 7일',root);
+ const active=Object.entries(hist.active||{});let area=group('아직 정상화 확인되지 않은 장애 '+active.length+'건');
+ if(!active.length)node('p','미복구로 기록된 항목 없음',area);
+ for(const [k,v] of active)node('p',(labels[k]||k)+' · 최초 관측 '+date(v.since*1000),area);
+ const current=(d.diagnosis?.incidents||[]).filter(i=>i.confirmed);
+ const shared=current.some(i=>i.key==='bridge');
+ for(const row of current){const box=node('div','',area);box.className='recovery-box';node('strong',row.label+' · '+row.cause,box);node('p',row.evidence,box);node('p',row.action,box);if(shared&&['x_hanayo','x_huya'].includes(row.key))node('small','Bluebird 원본 장애 영향 가능 · 알림 경로와 별도 확인',box);}
+ area=group('핵심 운영 지표 · 최근 7일');
  const kpi=d.operational_indicators?.incidents;
  if(kpi){
   for(const [key,label] of [['service','서비스 장애'],['resource','자원 보호 발생']]){
    const v=kpi[key];if(!v)continue;
-   const line=node('div','',root);line.className='worker-line';
+   const line=node('div','',area);line.className='worker-line';
    node('strong',label,line);
    node('span','감지 '+v.detected+'건 · 복구 확인 '+v.recovered+'건 · 미복구 '+v.active+'건',line);
    node('small','평균 관측 복구 시간 '+(Number.isFinite(v.mean_observed_recovery_seconds)?durationText(v.mean_observed_recovery_seconds):'미확인'),line);
   }
-  node('small','공개 관측의 최초 장애 확인부터 정상 확인까지의 시간입니다. 실제 장애 시작·종료 시각과 다를 수 있습니다.',root);
- }else node('p','장애 빈도 및 복구 시간 집계 미확인',root);
+  node('small','공개 관측의 최초 장애 확인부터 정상 확인까지의 시간입니다. 실제 장애 시작·종료 시각과 다를 수 있습니다.',area);
+ }else node('p','장애 빈도 및 복구 시간 집계 미확인',area);
+ area=group('알림 전송 및 누락 관측');
  const receipt=d.delivery_evidence;
  if(receipt?.status==='observed'){
   const r=receipt.receipts;
-  node('p','전송 승인 '+r.sent+'건 · 승인 대기 '+r.pending+'건 · 결과 불확실 '+r.uncertain+'건 · 기타 미확인 '+r.unknown+'건',root);
-  node('p','15분 이상 미해결 전송 기록 '+receipt.outstanding_over_15min+'건 (전체 보존 기록)',root);
- }else node('p','전송 승인 기록 미확인',root);
+  node('p','전송 승인 '+r.sent+'건 · 승인 대기 '+r.pending+'건 · 결과 불확실 '+r.uncertain+'건 · 기타 미확인 '+r.unknown+'건',area);
+  node('p','15분 이상 미해결 전송 기록 '+receipt.outstanding_over_15min+'건 (전체 보존 기록)',area);
+ }else node('p','전송 승인 기록 미확인',area);
  const cafe=receipt?.cafe_observed;
  if(cafe?.status==='observed'){
-  node('p','신규 카페 글 관측 '+cafe.discovered+'건 · 15분 경과 '+cafe.matured+'건 · 승인 미확인 '+cafe.unconfirmed+'건',root);
-  node('small','관측된 신규 글의 전송 승인 미확인 비율 '+(Number.isFinite(cafe.unconfirmed_percent)?cafe.unconfirmed_percent+'%':'표본 부족')+' · 실제 누락률과 다릅니다.',root);
- }else node('p','신규 카페 글 독립 관측 표본 부족 또는 미확인',root);
- node('small','전체 플랫폼 원본 대비 실제 알림 누락률은 아직 미검증입니다. 불확실한 전송은 실패나 성공으로 계산하지 않습니다.',root);
+  node('p','신규 카페 글 관측 '+cafe.discovered+'건 · 15분 경과 '+cafe.matured+'건 · 승인 미확인 '+cafe.unconfirmed+'건',area);
+  node('small','관측된 신규 글의 전송 승인 미확인 비율 '+(Number.isFinite(cafe.unconfirmed_percent)?cafe.unconfirmed_percent+'%':'표본 부족')+' · 실제 누락률과 다릅니다.',area);
+ }else node('p','신규 카페 글 독립 관측 표본 부족 또는 미확인',area);
+ node('small','전체 플랫폼 원본 대비 실제 알림 누락률은 아직 미검증입니다. 불확실한 전송은 실패나 성공으로 계산하지 않습니다.',area);
+ area=group('백업 및 복원 확인');
  const bk=d.backup_evidence;
  if(bk){
-  node('p','DB 백업 파일 · 최신 '+bk.latest_present+'/'+bk.expected_databases+' · 이전 '+bk.previous_present+'/'+bk.expected_databases,root);
-  node('small','마지막 무결성 검사 통과 백업 '+(bk.last_verified_backup_at?date(bk.last_verified_backup_at*1000):'미확인')+' · 외부 백업 '+(bk.offsite_verified?'검증 완료':'미확인')+' · 독립 임시 디렉터리 복원 '+(bk.restore_verified?'검증 완료':'미확인'),root);
-  if(Number.isInteger(bk.notice_files_present))node('small','공지 상태·학습 백업 '+bk.notice_files_present+'개',root);
- }else node('p','백업 세대 보존 상태 미확인',root);
+  node('p','DB 백업 파일 · 최신 '+bk.latest_present+'/'+bk.expected_databases+' · 이전 '+bk.previous_present+'/'+bk.expected_databases,area);
+  node('small','마지막 무결성 검사 통과 백업 '+(bk.last_verified_backup_at?date(bk.last_verified_backup_at*1000):'미확인')+' · 외부 백업 '+(bk.offsite_verified?'검증 완료':'미확인')+' · 독립 임시 디렉터리 복원 '+(bk.restore_verified?'검증 완료':'미확인'),area);
+  if(Number.isInteger(bk.notice_files_present))node('small','공지 상태·학습 백업 '+bk.notice_files_present+'개',area);
+ }else node('p','백업 세대 보존 상태 미확인',area);
+ area=group('최근 7일 관측 안정성');
  const week=d.reliability?.week;
  if(week&&Number.isInteger(week.observed)&&week.observed>0){
-  node('h3','최근 7일 관측 안정성',root);
-  node('p','관측 '+week.observed+' / '+week.expected+'회 · 누락 '+week.missing+'회',root);
+  node('p','관측 '+week.observed+' / '+week.expected+'회 · 누락 '+week.missing+'회',area);
   const local=d.reliability?.source==='server_local';
-  node('small',(local?'서버 자체 관측':'공개 집계 시점 관측')+' · 15분 단위 · 연속 가동률이나 전송 성공률이 아닙니다. 미확인 기록은 정상으로 계산하지 않습니다.',root);
-  if(local&&d.reliability.last_observed_at)node('p','서버 마지막 관측 '+date(d.reliability.last_observed_at*1000),root);
-  if(local&&d.reliability_before_local){const old=d.reliability_before_local;node('small','전환 전 공개 집계 기록 '+old.observed+' / '+old.expected+'회 · 누락 '+old.missing+'회 (서버 관측과 별도 보존)',root);}
+  node('small',(local?'서버 자체 관측':'공개 집계 시점 관측')+' · 15분 단위 · 연속 가동률이나 전송 성공률이 아닙니다. 미확인 기록은 정상으로 계산하지 않습니다.',area);
+  if(local&&d.reliability.last_observed_at)node('p','서버 마지막 관측 '+date(d.reliability.last_observed_at*1000),area);
+  if(local&&d.reliability_before_local){const old=d.reliability_before_local;node('small','전환 전 공개 집계 기록 '+old.observed+' / '+old.expected+'회 · 누락 '+old.missing+'회 (서버 관측과 별도 보존)',area);}
 
   for(const [key,counts] of Object.entries(week.services||{})){
-   const row=node('div','',root);row.className='worker-line';
+   const row=node('div','',area);row.className='worker-line';
    node('strong',labels[key]||key,row);
    node('span','정상 '+counts.normal+' · 실패 '+counts.failed+' · 미확인 '+counts.unknown,row);
   }
- }else node('p','장기 관측 기록 수집 중',root);
+ }else node('p','장기 관측 기록 수집 중',area);
  const q=d.schedule_quality;
- node('h3','방송 일정 분석 품질 · 최근 7일',root);
+ area=group('방송 일정 분석 품질 · 최근 7일');
  if(q?.status==='observed'&&Number.isInteger(q.notices)){
-  node('p','공지 분석 '+q.notices+'건 · 일정 추출 '+q.with_events+'건 · 추출 없음 '+q.without_events+'건',root);
+  node('p','공지 분석 '+q.notices+'건 · 일정 추출 '+q.with_events+'건 · 추출 없음 '+q.without_events+'건',area);
   const c=q.comparison||{};
-  node('p','규칙·문맥 결과 일부 일치 '+(c.agreement||0)+'건 · 시간 충돌 '+(c.conflict||0)+'건 · 문맥만 추출 '+(c.frame_only||0)+'건',root);
-  node('p','검토된 사례 '+q.reviewed+'건 · 변경 기록 '+q.changes+'건',root);
-  node('small','추출 없음이나 분석기 차이는 실제 오류로 단정하지 않습니다. 원문 및 검토 자료는 비공개 보관하며 자동 학습하지 않습니다.',root);
+  node('p','규칙·문맥 결과 일부 일치 '+(c.agreement||0)+'건 · 시간 충돌 '+(c.conflict||0)+'건 · 문맥만 추출 '+(c.frame_only||0)+'건',area);
+  node('p','검토된 사례 '+q.reviewed+'건 · 변경 기록 '+q.changes+'건',area);
+  node('small','추출 없음이나 분석기 차이는 실제 오류로 단정하지 않습니다. 원문 및 검토 자료는 비공개 보관하며 자동 학습하지 않습니다.',area);
   const a=q.actual_comparison||{};
-  node('p','실제 시작 시간 비교 '+(a.samples||0)+'건 · 5분 이내 '+(a.within_5min||0)+'건 · 일찍 시작 '+(a.early||0)+'건 · 늦게 시작 '+(a.late||0)+'건',root);
-  node('small','정확한 공지 시간과 치지직 API 시작 시간이 있는 종료 방송만 비교. 실제 시작 차이는 분석 오류의 증거가 아닙니다.',root);
- }else node('p','일정 분석 관측 자료 없음 또는 집계 미확인',root);
+  node('p','실제 시작 시간 비교 '+(a.samples||0)+'건 · 5분 이내 '+(a.within_5min||0)+'건 · 일찍 시작 '+(a.early||0)+'건 · 늦게 시작 '+(a.late||0)+'건',area);
+  node('small','정확한 공지 시간과 치지직 API 시작 시간이 있는 종료 방송만 비교. 실제 시작 차이는 분석 오류의 증거가 아닙니다.',area);
+ }else node('p','일정 분석 관측 자료 없음 또는 집계 미확인',area);
  const localEngine=q?.local_engine;
  if(localEngine?.configured_mode==='local'||localEngine?.configured_mode==='hybrid'){
-  node('h3','자체 공지 분석 엔진',root);
-  node('p',localEngine.configured_mode==='local'?'서버 자체 분석 · 외부 공지 AI 비활성':'서버 자체 분석 우선 · 외부 AI 보조 허용',root);
+  area=group('자체 공지 분석 엔진');
+  node('p',localEngine.configured_mode==='local'?'서버 자체 분석 · 외부 공지 AI 비활성':'서버 자체 분석 우선 · 외부 AI 보조 허용',area);
   const replay=localEngine.replay;
   if(replay?.status==='observed'){
-   node('p','재검증 '+replay.sampled+'건 · 기록 일치 '+replay.matched+'건 · 문맥 보정 재현 '+(replay.contextual||0)+'건 · 차이 '+replay.different+'건 · 판단 보류 '+replay.review_required+'건 · 오류 '+replay.errors+'건',root);
-   node('p','검토 확정 사례 일치 '+replay.verified_matched+' / '+replay.verified_sampled+'건',root);
-   node('small','최대 24개 보존 공지의 기존 기록과 비교한 수치이며, 실제 분석 정확도는 아닙니다. 문맥 보정은 당시 달력 전체가 아닌 보존 근거의 재현입니다. 원문·일정은 변경하지 않습니다.',root);
-  }else node('p',replay?.status==='deferred'?'서버 자원 보호 또는 상태 미확인 · 재검증 보류':'재검증할 보존 기록 미확인',root);
+   node('p','재검증 '+replay.sampled+'건 · 기록 일치 '+replay.matched+'건 · 문맥 보정 재현 '+(replay.contextual||0)+'건 · 차이 '+replay.different+'건 · 판단 보류 '+replay.review_required+'건 · 오류 '+replay.errors+'건',area);
+   node('p','검토 확정 사례 일치 '+replay.verified_matched+' / '+replay.verified_sampled+'건',area);
+   node('small','최대 24개 보존 공지의 기존 기록과 비교한 수치이며, 실제 분석 정확도는 아닙니다. 문맥 보정은 당시 달력 전체가 아닌 보존 근거의 재현입니다. 원문·일정은 변경하지 않습니다.',area);
+  }else node('p',replay?.status==='deferred'?'서버 자원 보호 또는 상태 미확인 · 재검증 보류':'재검증할 보존 기록 미확인',area);
  }
  const fix=q?.correction;
- node('h3','기존 카페 알림 자동 정정 · 최근 7일',root);
+ area=group('기존 카페 알림 자동 정정 · 최근 7일');
  if(fix?.status==='observed'){
-  node('p','검사 '+fix.checked+'건 · 정정 '+fix.updated+'건 · 변경 없음 '+fix.unchanged+'건',root);
-  node('p','판단 보류 '+fix.review_required+'건 · 원본 확인 또는 수정 미완료 '+fix.unverified+'건',root);
-  node('small','기존 메시지만 수정합니다. 재전송 및 역할 재멘션 없음. 원문 접근 불가 시 기존 일정을 유지합니다.',root);
- }else node('p','정정 관측 기록 없음',root);
+  node('p','검사 '+fix.checked+'건 · 정정 '+fix.updated+'건 · 변경 없음 '+fix.unchanged+'건',area);
+  node('p','판단 보류 '+fix.review_required+'건 · 원본 확인 또는 수정 미완료 '+fix.unverified+'건',area);
+  node('small','기존 메시지만 수정합니다. 재전송 및 역할 재멘션 없음. 원문 접근 불가 시 기존 일정을 유지합니다.',area);
+ }else node('p','정정 관측 기록 없음',area);
 
- const active=Object.entries(hist.active||{});node('h3','아직 정상화 확인되지 않은 장애 '+active.length+'건',root);
- for(const [k,v] of active)node('p',(labels[k]||k)+' · 최초 관측 '+date(v.since*1000),root);
- const current=(d.diagnosis?.incidents||[]).filter(i=>i.confirmed);
- const shared=current.some(i=>i.key==='bridge');
- for(const row of current){const box=node('div','',root);box.className='recovery-box';node('strong',row.label+' · '+row.cause,box);node('p',row.evidence,box);node('p',row.action,box);if(shared&&['x_hanayo','x_huya'].includes(row.key))node('small','Bluebird 원본 장애 영향 가능 · 알림 경로와 별도 확인',box);}
- node('h3','최근 상태 변화',root);
+ area=group('최근 상태 변화');
  const events=(hist.events||[]).slice(-30).reverse();
- if(!events.length)node('p','기록된 상태 변화 없음',root);
- for(const e of events){const line=node('div','',root);line.className='worker-line';node('span',(labels[e.key]||e.key)+' · '+({detected:'장애 감지',changed:'원인 분류 변경',recovered:'정상화 확인'}[e.kind]||'상태 변경'),line);node('small',date(e.at*1000)+(e.kind==='recovered'?' · 관측상 '+durationText(e.duration):''),line);}
+ if(!events.length)node('p','기록된 상태 변화 없음',area);
+ for(const e of events){const line=node('div','',area);line.className='worker-line';node('span',(labels[e.key]||e.key)+' · '+({detected:'장애 감지',changed:'원인 분류 변경',recovered:'정상화 확인'}[e.kind]||'상태 변경'),line);node('small',date(e.at*1000)+(e.kind==='recovered'?' · 관측상 '+durationText(e.duration):''),line);}
 }
 let officialRelease=null;
 async function loadOfficialRelease(){
