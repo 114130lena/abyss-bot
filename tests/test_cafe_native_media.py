@@ -164,7 +164,7 @@ class CafeNativeMediaTests(unittest.TestCase):
         self.assertIn("12/28 · 휴방\n\n-# 12/29",body)
 
     def test_written_timestamp_uses_native_discord_format(self):
-        expected = "작성 · <t:1761897600:f> · <t:1761897600:R>"
+        expected = "<t:1761897600:f>에 작성됨"
         for platform in ("cafe", "x"):
             for source in (1761897600, 1761897600000, "2025-10-31T08:00:00Z", "2025-10-31T17:00:00+09:00", "Fri, 31 Oct 2025 08:00:00 GMT"):
                 payload = discord_v2.alert(platform, "creator", title="공지", date=source, schedule_events=[])
