@@ -662,6 +662,16 @@ def reconcile_recent_cafe_schedules(now=None):
                         logging.warning("COMMUNITY_CAFE_SCHEDULE_FULL_TEXT_UNAVAILABLE board=%s article=%s",
                                         board["menu_id"], article.get("id"))
                         continue
+                    # An archived copy is not a fresh source revision. Never let
+                    # it undo a newer accepted edit when the Cafe detail fails.
+                    with _STATE_LOCK:
+                        previous = _current_revision(board["group"], article.get("url", ""))
+                    if previous and previous.get("digest") != _notice_revision(
+                            board["group"], " ".join(str(article.get("title", "")).split())[:300],
+                            summary, article.get("date"), article.get("url", "")):
+                        logging.info("COMMUNITY_CAFE_STALE_SAVED_TEXT_SKIPPED board=%s article=%s",
+                                     board["menu_id"], article.get("id"))
+                        continue
                     logging.info("COMMUNITY_CAFE_SCHEDULE_SAVED_TEXT_REPLAY board=%s article=%s",
                                  board["menu_id"], article.get("id"))
                 title=" ".join(str(article.get("title","")).split())[:300]

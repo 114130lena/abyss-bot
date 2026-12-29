@@ -4,6 +4,7 @@ Bot-owned messages use the channel PATCH API. Webhook-owned messages require
 a matching webhook token; reject credentials for a different webhook.
 """
 import logging
+import re
 import os
 from urllib.parse import urlsplit
 import requests
@@ -175,6 +176,8 @@ def _cafe_body_index(parts,index):
     row=parts[index+1]
     if row.get("type")!=10: return None
     value=str(row.get("content",""))
+    if re.match(r"^<t:\d+:[a-zA-Z]>에 (?:작성됨|수정됨)(?:$| · )", value):
+        return None
     if value.startswith(("작성 · ","작성 시간 정보 없음","-# 공식 채널","-# 🎨 FAN ART","## ")):
         return None
     # Merged body/footer is not a known editable layout.

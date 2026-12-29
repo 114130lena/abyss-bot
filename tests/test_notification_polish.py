@@ -1,0 +1,112 @@
+"""Timestamp accuracy, optional media limits and safe notice editing."""
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from PIL import Image
+from discord_v2 import alert, _source_timestamp
+from discord_message_sync import _cafe_body_index
+from resilience import _fit_optional_media
+import random_media
+
+
+def urls(payload):
+    return [v for v in str(payload).split("'") if v.startswith(("https://", "attachment://"))]
+
+
+class NotificationPolishTests(unittest.TestCase):
+    def test_platform_timestamps(self):
+        for platform, replay, label, suffix in [
+            ("cafe", False, "", "작성됨"), ("x", False, "", "작성됨"),
+            ("x", False, "리트윗", "리트윗됨"),
+            ("x", False, "리트윗 감지", "리트윗 감지됨"),
+            ("youtube", False, "", "업로드됨"), ("chzzk", False, "", "방송 시작"),
+            ("chzzk", True, "", "등록됨"), ("cafe", False, "수정", "수정됨")]:
+            with self.subTest(platform=platform, replay=replay, label=label):
+                result = alert(platform, "하나요 히요리", date="2026-12-30T18:00:00+09:00",
+                               replay=replay, date_label=label, schedule_events=[])
+                self.assertIn(_source_timestamp("2026-12-30T18:00:00+09:00",
+                                  label or {"cafe":"작성","x":"작성","youtube":"업로드",
+                                            "chzzk":"등록" if replay else "방송 시작"}[platform]), str(result))
+                self.assertIn("에 " + suffix, str(result))
+        self.assertEqual(_source_timestamp("2026-12-30", "등록"), "등록 시간 정보 없음")
+        self.assertEqual(_source_timestamp("invalid"), "작성 시간 정보 없음")
+
+    def test_timestamp_is_not_an_editable_body(self):
+        parts = [{"type":10,"content":"## [notice](https://example.com)"},
+                 {"type":10,"content":"<t:1798606800:f>에 작성됨"}]
+        self.assertIsNone(_cafe_body_index(parts, 0))
+
+    def test_corrupt_candidate_is_skipped_without_deleting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad, good = Path(tmp)/"bad.png", Path(tmp)/"good.png"
+            bad.write_bytes(b"not an image")
+            Image.new("RGB", (20,20), "red").save(good)
+            with patch.object(random_media, "MEDIA_LAST", Path(tmp)/"last.json"), \
+                 patch.object(random_media.random.SystemRandom, "choice", side_effect=lambda v:v[0]):
+                result = random_media._choose_pool("hanayo","banner",[(bad,"bad"),(good,"good")])
+            self.assertEqual(result, (good,"good"))
+            self.assertTrue(bad.exists())
+
+    def test_native_files_have_priority_and_hidden_banner_not_uploaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"art.png"
+            Image.new("RGB",(20,20),"red").save(path)
+            original = alert("cafe","하나요 히요리","https://example.com/banner",
+                             avatar="https://example.com/avatar", title="제목",
+                             schedule_events=[])
+            selected = ("hanayo", {"profile":(path,"p"),"banner":(path,"b")})
+            def prepared():
+                import json
+                return json.loads(json.dumps(original).replace("https://example.com/avatar","attachment://abyss_profile.png").replace("https://example.com/banner","attachment://abyss_banner.png"))
+            for count in (0,1,8,9,10):
+                payload=prepared()
+                actual=_fit_optional_media(payload,original,selected,count,0)
+                self.assertEqual(len(actual[1]) if actual else 0,min(2,10-count))
+                if count==10:
+                    self.assertIn("https://example.com/avatar",urls(payload))
+                    self.assertIn("https://example.com/banner",urls(payload))
+            payload=prepared()
+            import json
+            payload=json.loads(json.dumps(payload).replace("attachment://abyss_banner.png","https://example.com/fanart"))
+            actual=_fit_optional_media(payload,original,selected,0,0)
+            self.assertEqual(list(actual[1]),["profile"])
+            self.assertIn("https://example.com/fanart",urls(payload))
+            payload=prepared()
+            self.assertIsNone(_fit_optional_media(payload,original,selected,0,7_500_000))
+
+    def test_dashboard_reference_delay_and_info_route(self):
+        html = (Path(__file__).resolve().parents[1]/"site"/"index.html").read_text(encoding="utf-8")
+        self.assertIn('id="about" class="panel" hidden', html)
+        self.assertIn("sections:['about']", html)
+        self.assertIn('data-route="about"', html)
+        self.assertIn("STELLIVE 공식 사이트가 아닙니다", html)
+        self.assertIn("팬아트의 저작권은 각 창작자", html)
+        self.assertIn("!reference(x.id)&&valid(x.q)&&x.q.samples>=10", html)
+        self.assertIn("stale||reference(id)||!has||!p95||q.samples<10?'neutral'", html)
+        self.assertIn("q.p95>120?'pending':'ok'", html)
+        self.assertIn("#quality .quality-reference[hidden]{display:none}", html)
+
+    def test_failed_detail_does_not_replay_an_older_cafe_revision(self):
+        import notice_intelligence as notice
+        import cafe_notifier as cafe
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        source = "https://cafe.naver.com/f-e/cafes/29424353/articles/999?menuid=431"
+        date = "2026-12-30T14:00:00+09:00"
+        article = {"id":"999","url":source,"title":"방송 공지","date":date}
+        with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(notice,"SCHEDULE_FILE",Path(tmp)/"schedule.json"), \
+            patch.object(cafe,"BOARDS",[{"group":"hanayo","menu_id":"431"}]), \
+            patch.object(cafe,"get_articles",return_value=[article]), \
+            patch.object(cafe,"article_detail",side_effect=ValueError("unavailable")), \
+            patch.object(notice,"_saved_cafe_notice_body",return_value="오늘 오후 6시 방송해요"), \
+            patch.object(notice,"reconcile_midnight_x_schedules",return_value=0), \
+            patch.object(notice,"reconcile_cafe_message") as update:
+            notice._remember_revision("hanayo", source,
+                notice._notice_revision("hanayo",article["title"],"오늘 오후 8시 방송해요",date,source), [])
+            with patch.object(notice,"record_schedule") as record:
+                notice.reconcile_recent_cafe_schedules(datetime(2026,12,30,19,tzinfo=ZoneInfo("Asia/Seoul")))
+            record.assert_not_called()
+            update.assert_not_called()

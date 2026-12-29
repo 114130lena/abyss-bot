@@ -232,17 +232,25 @@ def _parse_korean_datetime(value):
         return None
 
 
-def _written_timestamp(value):
+def _source_timestamp(value, label="작성"):
     """Render an actual source timestamp, never invent a clock for a date-only value."""
     import re
     raw = str(value or "").strip()
+    unknown = f"{label} 시간 정보 없음"
     if not ((raw.isdigit() and len(raw) in (10, 13)) or re.search(r"\d{1,2}:\d{2}", raw)):
-        return "작성 시간 정보 없음"
+        return unknown
     parsed = _parse_korean_datetime(raw)
     if parsed is None:
-        return "작성 시간 정보 없음"
+        return unknown
     epoch = int(parsed.timestamp())
-    return f"<t:{epoch}:f>에 작성됨"
+    suffix = {"작성": "작성됨", "업로드": "업로드됨", "등록": "등록됨",
+              "방송 시작": "방송 시작", "리트윗": "리트윗됨",
+              "리트윗 감지": "리트윗 감지됨", "수정": "수정됨"}.get(label, label)
+    return f"<t:{epoch}:f>에 {suffix}"
+
+
+def _written_timestamp(value):
+    return _source_timestamp(value)
 
 
 def _creator_theme(creator, handle):
@@ -332,6 +340,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
                 if event["status"] == "cancelled" and event.get("topic") == "x_space":
                     status = "X 스페이스 취소"
                 clock = event.get("time") or event.get("time_note")
+                if not clock and event["status"] in ("scheduled", "space"):
+                    clock = "시간 미정"
                 if event.get("time") and (event.get("time_note") or "").startswith("~"):
                     clock += event["time_note"]
                 if event.get("time") and event.get("time_note") == "전후":
@@ -371,13 +381,10 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     footer = []
     if category and platform != "chzzk":
         footer.append(str(category)[:100])
-    if date and platform != "chzzk":
-        label = date_label or ("방송 시작" if platform == "chzzk" and not replay else
-                 "등록" if replay else "업로드" if platform == "youtube" else "작성")
-        footer.append(_written_timestamp(date) if label == "작성" else
-                      label + " · " + _korean_datetime(date) + " KST")
-    if platform == "cafe" and not date:
-        footer.append("작성 시간 정보 없음")
+    label = date_label or ("방송 시작" if platform == "chzzk" and not replay else
+                           "등록" if replay else "업로드" if platform == "youtube" else "작성")
+    if date or platform == "cafe":
+        footer.append(_source_timestamp(date, label))
     if footer:
         pieces.append(separator())
         pieces.append(text(" · ".join(footer)))
@@ -392,7 +399,7 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
         if signature:
             label += " · " + signature
         pieces.append(text(label))
-        pieces.append(gallery(banner, "공식 유튜브 채널 배너"))
+        pieces.append(gallery(banner, "공식 채널 배너"))
     import os
     identity_key = (creator + " " + handle).casefold()
     group = ("hanayo" if "히요리" in identity_key or "hanayo" in identity_key

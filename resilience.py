@@ -545,6 +545,74 @@ def send_webhook(url, payload, attempts=3):
         raise
 
 
+def _fit_optional_media(prepared, original, chosen, native_count, native_bytes):
+    """Keep only referenced optional files within the native-first transport budget."""
+    if not chosen:
+        return None
+    group, selected = chosen
+    budget = max(0, min(1_500_000, 7_500_000 - native_bytes))
+    slots = max(0, 10 - native_count - len(prepared.get("attachments") or []))
+
+    def media_refs(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("url"), str):
+                yield obj
+            for value in obj.values():
+                yield from media_refs(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                yield from media_refs(value)
+
+    def fallback(kind):
+        for box in original.get("components", []):
+            parts = box.get("components", [])
+            for i, part in enumerate(parts):
+                if kind == "profile" and part.get("type") == 9:
+                    url = part.get("accessory", {}).get("media", {}).get("url")
+                    if url:
+                        return url
+                if (kind == "banner" and part.get("type") == 10
+                        and ("공식 채널" in part.get("content", "") or "OFFICIAL LINKS" in part.get("content", ""))
+                        and i + 1 < len(parts)):
+                    items = parts[i+1].get("items", [])
+                    if items:
+                        return items[0].get("media", {}).get("url")
+        return None
+
+    kept = {}
+    for kind in ("profile", "banner"):
+        if kind not in selected:
+            continue
+        path, _ = selected[kind]
+        name = "attachment://abyss_" + kind + path.suffix
+        refs = [ref for ref in media_refs(prepared.get("components", [])) if ref["url"] == name]
+        if not refs:
+            continue  # fanart replaced the optional banner
+        try:
+            size = path.stat().st_size
+            valid = slots > 0 and 0 < size <= budget
+            if valid:
+                _image_kind(path.read_bytes())
+        except (OSError, ValueError, SyntaxError):
+            valid = False
+        if valid:
+            kept[kind] = selected[kind]
+            budget -= size
+            slots -= 1
+            continue
+        url = fallback(kind)
+        if not url:
+            raise ValueError("Optional image has no original fallback")
+        for ref in refs:
+            ref["url"] = url
+        if kind == "banner":
+            for box in prepared.get("components", []):
+                for part in box.get("components", []):
+                    if part.get("type") == 10 and "공식 채널" in part.get("content", ""):
+                        part["content"] = part["content"].split("\n-# 🎨 FAN ART ·", 1)[0]
+    return (group, kept) if kept else None
+
+
 def _send_webhook_transport(url, payload, attempts=3):
     """Retry transient HTTP/network failures, respecting Discord retry_after."""
     if not url.startswith("https://"):
@@ -571,6 +639,7 @@ def _send_webhook_transport(url, payload, attempts=3):
             source_lag_platform = prepared.pop('_abyss_source_platform', None)
             source_lag_time = prepared.pop('_abyss_source_time', None)
             source_collector = prepared.pop('_abyss_source_collector', None)
+            original_prepared = prepared
             chosen = None
             selected_urls = None
             # X/Cafe posts with their own photos keep the original official banner.
@@ -592,7 +661,7 @@ def _send_webhook_transport(url, payload, attempts=3):
             if not native_post_photo and os.getenv("ABYSS_RANDOM_MEDIA", "0").lower() in ("1", "true", "yes"):
                 try:
                     from random_media import prepare_payload
-                    prepared, chosen = prepare_payload(payload)
+                    prepared, chosen = prepare_payload(prepared)
                 except Exception as exc:
                     logging.warning("랜덤 이미지 준비 실패, 기존 이미지 사용: %s", exc)
             if not native_post_photo and os.getenv("ABYSS_NOTIFICATION_FANART", "1").lower() not in ("0", "false", "no"):
@@ -622,11 +691,15 @@ def _send_webhook_transport(url, payload, attempts=3):
                 if (root in candidate.parents and candidate.is_file()
                         and candidate.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
                         and 0 < candidate.stat().st_size <= 8_000_000):
-                    local_fanart = candidate
-                else:
+                    try:
+                        _image_kind(candidate.read_bytes())
+                        local_fanart = candidate
+                    except (OSError, ValueError, SyntaxError):
+                        logging.warning("FANART_LOCAL_CORRUPT")
+                if local_fanart is None:
                     # Do not send an invalid dangling attachment reference.
                     logging.warning("FANART_LOCAL_INVALID; restoring original footer")
-                    prepared = dict(payload)
+                    prepared = copy.deepcopy(original_prepared)
                     selected_urls = None
                     chosen = None
             x_photos = _collect_x_image_attachments(
@@ -647,6 +720,10 @@ def _send_webhook_transport(url, payload, attempts=3):
                         max_bytes=min(1_500_000, 7_500_000 - original_bytes))
                 except Exception as exc:
                     logging.warning("공식 이미지 준비 실패, 기존 이미지 사용: %s", exc)
+            chosen = _fit_optional_media(
+                prepared, original_prepared, chosen,
+                len(x_photos) + len(x_videos) + len(cafe_media) + int(bool(local_fanart)),
+                original_bytes)
             if chosen or x_photos or x_videos or cafe_media or local_fanart:
                 from contextlib import ExitStack
                 import io

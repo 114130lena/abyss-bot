@@ -136,6 +136,26 @@ def choose_local(group, kind):
 
 
 def _choose_pool(group, kind, pool):
+    # Validate only selected candidates, not the whole growing archive on every
+    # notification. A corrupt image stays on disk for inspection but is not sent.
+    from PIL import Image
+    import logging
+    remaining = list(pool)
+    while remaining:
+        picked = _choose_pool_unchecked(group, kind, remaining)
+        try:
+            with Image.open(picked[0]) as image:
+                if image.format not in ("JPEG", "PNG", "WEBP") or image.width * image.height > 24_000_000:
+                    raise ValueError("unsupported image")
+                image.verify()
+            return picked
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            logging.warning("CREATOR_MEDIA_INVALID group=%s kind=%s", group, kind)
+            remaining.remove(picked)
+    return None
+
+
+def _choose_pool_unchecked(group, kind, pool):
     if not pool:
         return None
     values = _load(MEDIA_LAST).get(group, {})
@@ -201,7 +221,7 @@ def prepare_official_payload(payload, allow_banner=True, max_bytes=1_500_000):
                         and "fanart" not in str(item.get("path", "")).casefold()}
             official.update(sha for _, sha in archive)
             pool = [(path, sha) for path, sha in pool if sha in official]
-        pool = [(path, sha) for path, sha in pool if path.stat().st_size <= max_bytes]
+        pool = [(path, sha) for path, sha in pool if path.is_file() and path.stat().st_size <= max_bytes]
         picked = _choose_pool(group, kind, pool)
         if not picked:
             continue

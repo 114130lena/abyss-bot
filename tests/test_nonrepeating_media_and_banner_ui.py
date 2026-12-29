@@ -133,18 +133,20 @@ class NotificationRecycleTests(unittest.TestCase):
 
 class LocalBannerRecycleTests(unittest.TestCase):
     def test_local_banner_reuses_only_after_all_images_shown(self):
-        pool = [(Path("/tmp/fanart_a.jpg"), "shaA"),
-                (Path("/tmp/fanart_b.jpg"), "shaB")]
+        from PIL import Image
         with tempfile.TemporaryDirectory() as folder, \
-             patch.object(local, "MEDIA_LAST", Path(folder) / "last.json"), \
-             patch.object(local, "_local_candidates", return_value=pool):
-            first = local.choose_local("hanayo", "banner")
-            local.mark_delivered("hanayo", {"banner": first})
-            second = local.choose_local("hanayo", "banner")
-            self.assertNotEqual(first[1], second[1])
-            local.mark_delivered("hanayo", {"banner": second})
-            third = local.choose_local("hanayo", "banner")
-            self.assertEqual(third[1], first[1])
+             patch.object(local, "MEDIA_LAST", Path(folder) / "last.json"):
+            pool = [(Path(folder) / "a.jpg", "shaA"), (Path(folder) / "b.jpg", "shaB")]
+            for path, _ in pool:
+                Image.new("RGB", (32, 16), "blue").save(path)
+            with patch.object(local, "_local_candidates", return_value=pool):
+                first = local.choose_local("hanayo", "banner")
+                local.mark_delivered("hanayo", {"banner": first})
+                second = local.choose_local("hanayo", "banner")
+                self.assertNotEqual(first[1], second[1])
+                local.mark_delivered("hanayo", {"banner": second})
+                third = local.choose_local("hanayo", "banner")
+                self.assertEqual(third[1], first[1])
 
 
 class ClearDiscordCardTests(unittest.TestCase):
