@@ -158,7 +158,10 @@ class CafeNativeMediaTests(unittest.TestCase):
         payload=discord_v2.alert("cafe","creator",title="공지",body="하요링!!",schedule_events=events)
         body=next(p["content"] for p in payload["components"][-1]["components"]
                   if p.get("type")==10 and "하요링!!" in p.get("content",""))
-        self.assertIn("12/29 · 시간 미정 · 방송 예정\n\n\u200b\n\n하요링!!",body)
+        self.assertIn("12/29 · 시간 미정 · 방송 예정\n\n하요링!!",body)
+        self.assertNotIn("\u200b",body)
+        self.assertNotIn("\n\n\n",body)
+        self.assertIn("12/28 · 휴방\n\n-# 12/29",body)
 
     def test_oversize_and_retry(self):
         payload=card([IMAGE])

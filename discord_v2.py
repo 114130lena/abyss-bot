@@ -334,8 +334,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
             if platform == "cafe" and len(content) > 3000:
                 content = content[:2980].rstrip() + "\n\n… [전체 글 보기](" + url + ")" if _valid_url(url) else content[:3000]
             if analysis_lines:
-                gap = "\n\n\u200b\n\n" if platform == "cafe" and schedule_events else "\n\n"
-                content = "\n\n".join(analysis_lines) + gap + content
+                # One blank line separates the schedule summary from the original body.
+                content = "\n\n".join(analysis_lines) + "\n\n" + content
                 analysis_lines = []
             pieces.append(text(content[:3900] if platform == "cafe" else content[:2900]))
     if analysis_lines:
