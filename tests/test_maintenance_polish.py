@@ -65,9 +65,10 @@ class MaintenanceTests(unittest.TestCase):
     def test_repost_canonical_clock_only_for_bluebird(self):
         post={"id":"88","text":"RT @artist: 원문","source_link":"https://x.com/artist/status/123",
               "url":"https://x.com/HanayoHiyori/status/88","pub_date":"2026-12-27T03:00:00+09:00"}
-        for provider,label in (("bluebird-twscraper","리트윗 · 2026.12.27 03:00"),
-                               ("legacy","리트윗 감지 ·")):
-            with patch("x_post_media.resolve_media",return_value=([],"",False,True)), \
+        for provider,label in (("bluebird-twscraper","<t:1798308000:f>에 리트윗됨"),
+                               ("legacy","<t:1798311600:f>에 리트윗 감지됨")):
+            with patch.object(repost.time,"time",return_value=1798311600), \
+                 patch("x_post_media.resolve_media",return_value=([],"",False,True)), \
                  patch.object(repost,"send_webhook") as send, \
                  patch.object(repost,"get_banner",return_value=""), \
                  patch.object(repost,"avatar",return_value=""), \
@@ -79,7 +80,7 @@ class MaintenanceTests(unittest.TestCase):
             parts=payload["components"][-1]["components"]
             self.assertIn(label,str(parts))
             if provider=="legacy":
-                self.assertNotIn("2026.12.27 03:00",str(parts))
+                self.assertNotIn("<t:1798308000:f>에 리트윗됨",str(parts))
 
 if __name__ == "__main__":
     unittest.main()
