@@ -242,7 +242,7 @@ def _written_timestamp(value):
     if parsed is None:
         return "작성 시간 정보 없음"
     epoch = int(parsed.timestamp())
-    return f"작성 · <t:{epoch}:f> · <t:{epoch}:R>"
+    return f"<t:{epoch}:f>에 작성됨"
 
 
 def _creator_theme(creator, handle):

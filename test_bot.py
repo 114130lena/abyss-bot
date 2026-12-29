@@ -323,7 +323,7 @@ class RoutingTests(unittest.TestCase):
                 self.assertNotIn("StelLive", str(parts))
                 self.assertTrue(any(p.get("type") == 14 for p in parts))
                 if platform in ("cafe", "x"):
-                    self.assertIn("작성 · <t:1793275200:f> · <t:1793275200:R>", str(parts))
+                    self.assertIn("<t:1793275200:f>에 작성됨", str(parts))
                 elif platform == "youtube":
                     self.assertIn("2026.10.29 21:00", str(parts))
                 self.assertEqual(payload["allowed_mentions"]["roles"], [])
@@ -412,7 +412,7 @@ class RoutingTests(unittest.TestCase):
                                banner="https://example.com/banner.jpg", ping=False)
         parts = result["components"][0]["components"]
         footer_index = next(i for i, part in enumerate(parts)
-                            if "작성 · " in part.get("content", ""))
+                            if "에 작성됨" in part.get("content", ""))
         self.assertEqual(parts[footer_index - 1]["type"], 14)
         self.assertEqual(parts[-1]["type"], 1)
         self.assertGreaterEqual(sum(p.get("type") == 10 for p in parts), 4)
@@ -516,7 +516,7 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("메리와 함께", str(parts))
         self.assertEqual(parts[-1]["type"], 1)
         footer_index = next(i for i, part in enumerate(parts)
-                            if "작성 · " in part.get("content", ""))
+                            if "에 작성됨" in part.get("content", ""))
         self.assertEqual(parts[footer_index - 1]["type"], 14)
         other = unified_alert("cafe", "사키하네 후야", handle="@Sakihanechannel", ping=False)
         self.assertIn("SAKIHANE HUYA", str(other["components"][0]["components"][0]))
