@@ -322,7 +322,10 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(parts[0]["accessory"]["type"], 11)
                 self.assertNotIn("StelLive", str(parts))
                 self.assertTrue(any(p.get("type") == 14 for p in parts))
-                self.assertTrue(platform == "chzzk" or "2026.10.29 21:00" in str(parts))
+                if platform in ("cafe", "x"):
+                    self.assertIn("작성 · <t:1793275200:f> · <t:1793275200:R>", str(parts))
+                elif platform == "youtube":
+                    self.assertIn("2026.10.29 21:00", str(parts))
                 self.assertEqual(payload["allowed_mentions"]["roles"], [])
 
     def test_unified_youtube_manual_preview(self):
