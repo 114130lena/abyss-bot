@@ -633,6 +633,20 @@ def _send_webhook_transport(url, payload, attempts=3):
                 prepared, (selected_urls or {}).get("cached_media"))
             x_videos = _collect_x_video_attachments(prepared)
             cafe_media = _collect_cafe_media_attachments(prepared) if source_lag_platform == "cafe" else []
+            # Native-media and video notices keep their official-only footer.
+            # Optional image attachments must not crowd out the original post.
+            original_bytes = sum(len(data) for _, data, _ in x_photos + x_videos + cafe_media)
+            if local_fanart:
+                original_bytes += local_fanart.stat().st_size
+            if (chosen is None and original_bytes < 7_500_000
+                    and os.getenv("ABYSS_RANDOM_MEDIA", "0").lower() in ("1", "true", "yes")):
+                try:
+                    from random_media import prepare_official_payload
+                    prepared, chosen = prepare_official_payload(
+                        prepared, allow_banner=not bool(selected_urls),
+                        max_bytes=min(1_500_000, 7_500_000 - original_bytes))
+                except Exception as exc:
+                    logging.warning("공식 이미지 준비 실패, 기존 이미지 사용: %s", exc)
             if chosen or x_photos or x_videos or cafe_media or local_fanart:
                 from contextlib import ExitStack
                 import io
@@ -641,13 +655,13 @@ def _send_webhook_transport(url, payload, attempts=3):
                     offset = 0
                     if chosen:
                         group, selected = chosen
-                        for i, kind in enumerate(("profile", "banner")):
+                        for i, kind in enumerate(k for k in ("profile", "banner") if k in selected):
                             path = selected[kind][0]
                             mime = ("image/png" if path.suffix.lower() == ".png"
                                     else "image/webp" if path.suffix.lower() == ".webp" else "image/jpeg")
                             uploaded[f"files[{i}]"] = ("abyss_" + kind + path.suffix,
                                                        stack.enter_context(path.open("rb")), mime)
-                        offset = 2
+                        offset = len(selected)
                     for i,(filename,data,mime) in enumerate(x_photos):
                         uploaded[f"files[{i+offset}]"] = (filename,io.BytesIO(data),mime)
                     for i,(filename,data,mime) in enumerate(x_videos):
@@ -720,7 +734,7 @@ def _send_webhook_transport(url, payload, attempts=3):
                     logging.warning("DISCORD_SOURCE_LAG_UNAVAILABLE reason=%s", type(exc).__name__)
                 logging.info("DISCORD_WEBHOOK_DELIVERED attempt=%d elapsed_seconds=%.2f files=%d",
                              attempt + 1, time.monotonic() - delivery_started,
-                             len(x_photos) + len(x_videos) + len(cafe_media) + (2 if chosen else 0) + (1 if local_fanart else 0))
+                             len(x_photos) + len(x_videos) + len(cafe_media) + (len(chosen[1]) if chosen else 0) + (1 if local_fanart else 0))
                 if time.monotonic() - delivery_started > 15:
                     logging.warning("DISCORD_DELIVERY_SLOW elapsed_seconds=%.2f x_photos=%d x_videos=%d",
                                     time.monotonic() - delivery_started, len(x_photos), len(x_videos))
@@ -729,7 +743,7 @@ def _send_webhook_transport(url, payload, attempts=3):
                     from delivery_latency import record_transport
                     record_transport(time.monotonic() - delivery_started,
                                      len(x_photos) + len(x_videos) + len(cafe_media)
-                                     + (2 if chosen else 0) + (1 if local_fanart else 0))
+                                     + (len(chosen[1]) if chosen else 0) + (1 if local_fanart else 0))
                 except (ImportError, OSError, ValueError, TypeError) as exc:
                     logging.warning("DISCORD_LATENCY_METRICS_UNAVAILABLE reason=%s",
                                     type(exc).__name__)
