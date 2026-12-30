@@ -7,6 +7,7 @@ from hashlib import sha256
 from fanart_discovery import BASE, QUEUE, read, write
 from fanart_usage import notification_allowed, excluded_notification_art
 from fanart_discovery import classify, TAGS
+from discord_v2 import has_x_platform_label
 
 HISTORY=BASE/'fanart_url_used.json'
 LOCK=threading.RLock()
@@ -128,7 +129,7 @@ def has_post_photos(payload):
     if not containers:return False
     parts=containers[-1].get("components",[])
     tag=" ".join(str(c.get("content","")) for c in parts if c.get("type")==10)
-    if not ("𝕏 X" in tag or "NAVER CAFE" in tag):
+    if not (has_x_platform_label(tag) or "NAVER CAFE" in tag):
         return False
     # Locate the footer by its actual gallery rather than depending only
     # on a mutable OFFICIAL LINKS caption.
