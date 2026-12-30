@@ -13,6 +13,7 @@ import re
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from discord_v2 import X_PLATFORM_LABEL, X_PLATFORM_LABELS
 
 BASE = Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot"))
 LEDGER = BASE / "discord_event_delivery_ledger.json"
@@ -198,7 +199,7 @@ def _official_source(key):
               "UCHAr9pWGS30akL4MQCQT4uQ":"하나요 히요리","UC0YQnenKBCu5sGb7H61n6HA":"사키하네 후야"}
     if owner not in creators: return None
     if platform=="x-original" and owner in ("hanayohiyori","sakihanehuya") and external.isdigit():
-        return creators[owner],"**𝕏 X**",r"https://(?:www\.)?(?:x\.com|twitter\.com)/"+owner+"/status/"+external,r"X 원문 보기"
+        return creators[owner],"**"+X_PLATFORM_LABEL+"**",r"https://(?:www\.)?(?:x\.com|twitter\.com)/"+owner+"/status/"+external,r"X 원문 보기"
     if platform=="cafe" and owner in ("431","382") and external.isdigit():
         return creators[owner],"**🟢 NAVER CAFE**",r"https://cafe\.naver\.com/f-e/cafes/29424353/articles/"+external+r"\?menuid="+owner,r"게시글 전체 보기"
     if platform=="youtube" and owner.startswith("UC") and re.fullmatch(r"[A-Za-z0-9_-]{11}",external):
@@ -217,12 +218,14 @@ def _receipt_matches(message, spec, wid, channel):
             for value in node: yield from walk(value)
     nodes=list(walk(message.get("components",[])))
     texts=[n.get("content","") for n in nodes if n.get("type")==10 and isinstance(n.get("content"),str)]
-    if not any(t.startswith("## "+creator) for t in texts) or not any(t.startswith(tag) for t in texts): return False
+    is_x = tag in tuple("**"+label+"**" for label in X_PLATFORM_LABELS)
+    accepted_tags = tuple("**"+label+"**" for label in X_PLATFORM_LABELS) if is_x else (tag,)
+    if not any(t.startswith("## "+creator) for t in texts) or not any(t.startswith(accepted_tags) for t in texts): return False
     for t in texts:
         if t.startswith("## ["):
             for url in re.findall(r"\]\((https://[^)\s]+)\)",t.split("\n",1)[0]):
-                if re.fullmatch(source,url,re.I if tag=="**𝕏 X**" else 0): return True
-    return any(n.get("type")==2 and n.get("label")==button and re.fullmatch(source,str(n.get("url","")),re.I if tag=="**𝕏 X**" else 0) for n in nodes)
+                if re.fullmatch(source,url,re.I if is_x else 0): return True
+    return any(n.get("type")==2 and n.get("label")==button and re.fullmatch(source,str(n.get("url","")),re.I if is_x else 0) for n in nodes)
 
 
 _reconcile_checked={}
