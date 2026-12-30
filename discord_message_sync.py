@@ -3,6 +3,7 @@
 Bot-owned messages use the channel PATCH API. Webhook-owned messages require
 a matching webhook token; reject credentials for a different webhook.
 """
+import json
 import logging
 import re
 import os
@@ -94,7 +95,7 @@ def _safe_discord_error(result, message_id):
 
 
 def update_original(channel, message_id, payload, bot_token, *,
-                    get=requests.get, patch=requests.patch):
+                    get=requests.get, patch=requests.patch, files=None):
     """Return status only, never credentials; do not create Discord messages."""
     if not channel.isdigit() or not message_id.isdigit() or not bot_token:
         return "not_configured"
@@ -104,10 +105,16 @@ def update_original(channel, message_id, payload, bot_token, *,
     if payload.get("components") and not payload.get("content") and not payload.get("embeds"):
         payload = {**payload, "flags": int(payload.get("flags", 0)) | 32768,
                    "content": None, "embeds": []}
-    result = patch(url, headers=headers, json=payload, timeout=12)
+    def edit(target, body, **kwargs):
+        if files:
+            return patch(target, data={"payload_json": json.dumps(body, ensure_ascii=False)},
+                         files=files, timeout=30, **kwargs)
+        return patch(target, json=body, timeout=12, **kwargs)
+
+    result = edit(url, payload, headers=headers)
     if result.status_code in (200, 204):
         return "updated"
-    if result.status_code == 400:
+    if result.status_code == 400 and not files:
         # Most existing user-created information cards are Components V2.
         # Read its flags before trying a second format; never send a new post.
         try:
@@ -134,7 +141,7 @@ def update_original(channel, message_id, payload, bot_token, *,
     # Webhook edits require component opt-in just like webhook creates.
     if payload.get("components"):
         webhook_url += ("&" if "?" in webhook_url else "?") + "with_components=true"
-    result = patch(webhook_url, json=payload, timeout=12)
+    result = edit(webhook_url, payload)
     if result.status_code in (403, 404):
         logging.warning("DISCORD_ORIGINAL_WEBHOOK_EDIT_BLOCKED message=%s http=%s",
                         message_id, result.status_code)
