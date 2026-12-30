@@ -879,6 +879,8 @@ button:hover:not(:disabled){border-color:var(--accent)}
 #creatorHome .home-data-inner .creator-extra-row{padding:7px 0}
 #creatorHome .home-data-inner .creator-chart{margin:0 0 8px}
 #creatorHome .home-data-inner .creator-chart svg{height:auto;max-height:155px;width:100%;color:var(--muted)}
+#creatorHome .creator-chart .trend-hitbox{cursor:crosshair;touch-action:pan-y;outline:none}
+#creatorHome .creator-chart .trend-hitbox:focus-visible{stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3}
 #creatorHome .home-data-inner .creator-chart>small:last-child{display:block;text-align:right;font-size:12px;font-weight:650}
 #creatorHome .home-data-inner .creator-history{margin-top:auto;padding:8px 0 0;border-top:1px solid var(--line)}
 #creatorHome .home-data-inner .creator-history summary,#creatorHome .home-data-inner .recent-activity summary{font-size:13px;color:var(--muted);font-weight:650}
@@ -1380,10 +1382,11 @@ function history(c,r,stats,days){
  }
  for(const [id,label] of choices){const b=el("button","",label);b.type="button";b.dataset.period=id;b.addEventListener("click",()=>update(id));controls.append(b)}
  update(periodChoice[c.key]||"7d");
- const chart=el("div","creator-chart"), points=Object.entries(days||{}).filter(([d,v])=>validDay(d)&&d>=exactDate(Math.floor(Date.now()/1000)-6*86400)&&d<=exactDate(Math.floor(Date.now()/1000))&&Number.isInteger(v?.average_7d)).sort((a,b)=>a[0].localeCompare(b[0])).slice(-7);
+ const chart=el("div","creator-chart"), points=Object.entries(days||{}).filter(([d,v])=>validDay(d)&&d>=exactDate(Math.floor(Date.now()/1000)-6*86400)&&d<=exactDate(Math.floor(Date.now()/1000))&&Number.isInteger(v?.average_7d)&&v.average_7d>=0).sort((a,b)=>a[0].localeCompare(b[0])).slice(-7);
+ chart.dataset.series=JSON.stringify(points.map(([d,b])=>[d,b.average_7d]));
  chart.append(el("small","","일별 7일 평균 시청자 추이"));
- if(points.length<2){chart.append(el("small",""," · 기록 누적 중"));}else{
-  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 340 130");svg.setAttribute("role","img");svg.setAttribute("aria-label",points.map(([d,b])=>d+" "+fmt(b.average_7d)).join(", "));
+ if(!points.length){chart.append(el("small",""," · 기록 누적 중"));}else{
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 340 130");svg.setAttribute("role","group");svg.setAttribute("aria-label",points.map(([d,b])=>d+" "+fmt(b.average_7d)).join(", "));
   const top=Math.max(...points.map(([,b])=>b.average_7d),1), step=Math.pow(10,Math.floor(Math.log10(top))), max=Math.ceil(top/step)*step;
   const xs=points.map(([d])=>Date.parse(d+"T00:00:00Z")), first=xs[0],span=xs.at(-1)-first;
   function shape(tag,attrs){const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));svg.append(n);return n}
@@ -1393,10 +1396,53 @@ function history(c,r,stats,days){
    const label=shape("text",{x:39,y:y+3,fill:"currentColor","font-size":10,"text-anchor":"end"});
    label.textContent=Math.round(max*ratio).toLocaleString("ko-KR");
   }
-  const xy=points.map(([,b],i)=>[45+285*(span?(xs[i]-first)/span:0),108-94*b.average_7d/max]);
+  const xy=points.map(([,b],i)=>[45+285*(span?(xs[i]-first)/span:.5),108-94*b.average_7d/max]);
   for(let i=1;i<xy.length;i++)if(xs[i]-xs[i-1]===86400000)shape("line",{x1:xy[i-1][0],y1:xy[i-1][1],x2:xy[i][0],y2:xy[i][1],stroke:"var(--creator-color)","stroke-width":2});
   xy.forEach(([x,y],i)=>{const dot=shape("circle",{cx:x,cy:y,r:3,fill:"var(--creator-color)"});const t=document.createElementNS(svg.namespaceURI,"title");t.textContent=points[i][0]+" · "+fmt(points[i][1].average_7d);dot.append(t)});
-  const a=shape("text",{x:45,y:124,fill:"currentColor","font-size":10});a.textContent=points[0][0].slice(5);const b=shape("text",{x:330,y:124,fill:"currentColor","font-size":10,"text-anchor":"end"});b.textContent=points.at(-1)[0].slice(5);
+  const a=shape("text",{x:45,y:124,fill:"currentColor","font-size":10});a.textContent=points[0][0].slice(5);if(points.length>1){const b=shape("text",{x:330,y:124,fill:"currentColor","font-size":10,"text-anchor":"end"});b.textContent=points.at(-1)[0].slice(5)}else{a.setAttribute("x",xy[0][0]);a.setAttribute("text-anchor","middle")}
+  // Full plot hit-area: choose the nearest actual recorded date, never interpolate.
+  const hover=shape("g",{visibility:"hidden","pointer-events":"none","aria-hidden":"true",class:"trend-hover"});
+  function marker(tag,attrs){const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));hover.append(n);return n}
+  const guide=marker("line",{y1:14,y2:108,stroke:"var(--creator-color)","stroke-opacity":.65,"stroke-dasharray":"3 3"});
+  const ring=marker("circle",{r:5,fill:"var(--surface)",stroke:"var(--creator-color)","stroke-width":2});
+  const bubble=marker("rect",{width:116,height:42,rx:5,fill:"var(--surface)",stroke:"var(--line)"});
+  const dateLabel=marker("text",{fill:"var(--muted)","font-size":10,"text-anchor":"middle"});
+  const valueLabel=marker("text",{fill:"var(--ink)","font-size":14,"font-weight":700,"text-anchor":"middle"});
+  const hit=shape("rect",{x:45,y:0,width:285,height:114,fill:"transparent",class:"trend-hitbox",tabindex:0,role:"slider","aria-label":c.name+" 일별 7일 평균 시청자","aria-valuemin":1,"aria-valuemax":points.length,"aria-valuenow":points.length,"aria-valuetext":points.at(-1)[0]+" · "+fmt(points.at(-1)[1].average_7d)});
+  let chosen=points.length-1;
+  function selectPoint(i){
+   chosen=i;const [x,y]=xy[i], [d,v]=points[i];
+   const left=Math.max(46,Math.min(213,x-58)), boxY=y<58?y+10:Math.max(0,y-50);
+   guide.setAttribute("x1",x);guide.setAttribute("x2",x);
+   ring.setAttribute("cx",x);ring.setAttribute("cy",y);
+   bubble.setAttribute("x",left);bubble.setAttribute("y",boxY);
+   dateLabel.setAttribute("x",left+58);dateLabel.setAttribute("y",boxY+14);dateLabel.textContent=d;
+   valueLabel.setAttribute("x",left+58);valueLabel.setAttribute("y",boxY+32);valueLabel.textContent=fmt(v.average_7d);
+   hover.setAttribute("visibility","visible");
+   hit.setAttribute("aria-valuenow",i+1);hit.setAttribute("aria-valuetext",d+" · "+fmt(v.average_7d));
+  }
+  function hidePoint(){hover.setAttribute("visibility","hidden")}
+  function pointFromEvent(e){
+   const matrix=svg.getScreenCTM();if(!matrix)return;
+   const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;
+   const x=p.matrixTransform(matrix.inverse()).x;
+   if(!Number.isFinite(x))return;
+   let nearest=0;for(let i=1;i<xy.length;i++)if(Math.abs(xy[i][0]-x)<Math.abs(xy[nearest][0]-x))nearest=i;
+   selectPoint(nearest);
+  }
+  hit.addEventListener("pointermove",pointFromEvent);
+  hit.addEventListener("pointerdown",pointFromEvent);
+  hit.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse")hidePoint()});
+  hit.addEventListener("pointercancel",hidePoint);
+  hit.addEventListener("focus",()=>selectPoint(chosen));
+  hit.addEventListener("blur",hidePoint);
+  hit.addEventListener("keydown",e=>{
+   let i=chosen;if(e.key==="ArrowRight"||e.key==="ArrowUp")i=Math.min(points.length-1,i+1);
+   else if(e.key==="ArrowLeft"||e.key==="ArrowDown")i=Math.max(0,i-1);
+   else if(e.key==="Home")i=0;else if(e.key==="End")i=points.length-1;
+   else if(e.key==="Escape"){hidePoint();return}else return;
+   e.preventDefault();selectPoint(i);
+  });
   chart.append(svg,el("small","",fmt(points.at(-1)[1].average_7d)+" · 최신 기록"));
  }
  return [chart,area];
@@ -1521,8 +1567,11 @@ if(existing){
   const old=existing.parts[i],next=parts[i];
   for(const selector of [".creator-history",".schedule-more",".recent-activity"]){const oldDetails=old.querySelector(selector),newDetails=next.querySelector(selector);if(oldDetails&&newDetails)newDetails.open=oldDetails.open}
   const hasFocus=old.contains(active),period=hasFocus?active?.dataset?.period:null,href=hasFocus&&active?.tagName==="A"?active.href:null,wasSummary=hasFocus&&active?.tagName==="SUMMARY";
+  const prevChart=old.querySelector(".creator-chart"),nextChart=next.querySelector(".creator-chart"),chartFocus=hasFocus&&active?.classList?.contains("trend-hitbox");
+  if(prevChart&&nextChart&&prevChart.dataset.series===nextChart.dataset.series)nextChart.replaceWith(prevChart);
   old.replaceWith(next);
-  if(period)Array.from(next.querySelectorAll("button[data-period]")).find(b=>b.dataset.period===period)?.focus({preventScroll:true});
+  if(chartFocus)next.querySelector(".trend-hitbox")?.focus({preventScroll:true});
+  else if(period)Array.from(next.querySelectorAll("button[data-period]")).find(b=>b.dataset.period===period)?.focus({preventScroll:true});
   else if(href)Array.from(next.querySelectorAll("a")).find(a=>a.href===href)?.focus({preventScroll:true});
   else if(wasSummary){const selector=active.parentElement?.classList.contains("schedule-more")?".schedule-more summary":active.parentElement?.classList.contains("recent-activity")?".recent-activity summary":".creator-history summary";next.querySelector(selector)?.focus({preventScroll:true});}
  }
