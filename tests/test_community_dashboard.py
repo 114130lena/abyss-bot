@@ -187,13 +187,27 @@ class CommunityDashboardTests(unittest.TestCase):
         parts = body["components"][0]["components"]
         self.assertLessEqual(len(parts), 10)
         self.assertEqual(parts[0]["type"], 12)
+        filename = hub._ERROR_IMAGES[hub._banner_group(NOW)][1]
         self.assertEqual([item["media"]["url"] for item in parts[0]["items"]],
-                         ["attachment://error_hanayo.png", "attachment://error_sakihane.webp"])
-        self.assertEqual([item["filename"] for item in body["attachments"]],
-                         ["error_hanayo.png", "error_sakihane.webp"])
-        self.assertEqual(set(request["files"]), {"files[0]", "files[1]"})
+                         ["attachment://" + filename])
+        self.assertEqual([item["filename"] for item in body["attachments"]], [filename])
+        self.assertEqual(set(request["files"]), {"files[0]"})
         self.assertIn("커뮤니티 허브", parts[1]["content"])
         self.assertNotIn("오류가 났어요", str(parts))
+
+    def test_banner_alternates_at_midnight_kst_and_only_once_per_day(self):
+        night = datetime(2026, 12, 30, 23, 59, 59, tzinfo=KST)
+        midnight = night + timedelta(seconds=1)
+        self.assertEqual(hub._banner_group(night), "hanayo")
+        self.assertEqual(hub._banner_group(midnight), "sakihane")
+        self.assertEqual(hub._banner_group(midnight + timedelta(hours=12)), "sakihane")
+        self.assertEqual(hub._banner_group(midnight + timedelta(days=1)), "hanayo")
+        for moment in (night, midnight):
+            files = hub._banner_uploads(moment)
+            gallery = hub.render(moment)["components"][0]["components"][0]
+            self.assertEqual(len(gallery["items"]), 1)
+            self.assertEqual(gallery["items"][0]["media"]["url"],
+                             "attachment://" + files["files[0]"][0])
 
     def test_banner_missing_preserves_schedule_and_retries_when_restored(self):
         env = {"DISCORD_BOT_TOKEN": "dummy", "CHZZK_CLIP_ENABLED": "0",
@@ -212,7 +226,7 @@ class CommunityDashboardTests(unittest.TestCase):
     def test_banner_webhook_fallback_uses_multipart(self):
         import json
         from discord_message_sync import update_original
-        files = hub._banner_uploads()
+        files = hub._banner_uploads(NOW)
         edit = Mock(side_effect=[response(403, {}), response(200, {})])
         lookup = Mock(return_value=response(200, {"webhook_id": "123"}))
         with patch.dict("os.environ", {"CHZZK_CLIP_WEBHOOK_URL":
