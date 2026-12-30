@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 import requests
+from discord_v2 import X_PLATFORM_LABEL, has_x_platform_label
 
 BASE_DIR = Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot"))
 ADMIN_WEBHOOK = os.getenv("ADMIN_DISCORD_WEBHOOK_URL", "").strip()
@@ -652,7 +653,7 @@ def _send_webhook_transport(url, payload, attempts=3):
                 native_post_photo = native_post_photo or "YOUTUBE" in tag or ("CHZZK" in tag and "다시보기" in tag)
                 # X may list a photo-free item before its photo metadata arrives.
                 # Only confirmed original-media absence can authorize fanart.
-                if "𝕏 X" in tag and not verified_text_only:
+                if has_x_platform_label(tag) and not verified_text_only:
                     native_post_photo = True
                     logging.info("X_FANART_BLOCKED reason=unverified_media")
             except Exception as exc:
@@ -919,12 +920,12 @@ def _error_operation(service, phase=None):
     return {
         "네이버 카페": "🟢 NAVER CAFE · 게시물 처리 실패",
         "YouTube": "🔴 YOUTUBE · 영상 처리 실패",
-        "X": "𝕏 X · 게시물 처리 실패",
+        "X": X_PLATFORM_LABEL + " · 게시물 처리 실패",
         "치지직 다시보기": "🟢 CHZZK · 다시보기 처리 실패",
         "치지직": "🟢 CHZZK · 방송 알림 처리 실패",
         "치지직 클립": "🟢 CHZZK · 클립 처리 실패",
         "팬아트": "팬아트 · 처리 실패",
-    }.get(platform, "봇 운영 · 처리 실패") if service != "X 스페이스" else "𝕏 X · 스페이스 처리 실패"
+    }.get(platform, "봇 운영 · 처리 실패") if service != "X 스페이스" else X_PLATFORM_LABEL + " · 스페이스 처리 실패"
 
 
 def _error_reason(error):
