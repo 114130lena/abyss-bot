@@ -726,6 +726,14 @@ jobs:
           actual = schedule_sections(data)
           if len(expected) != 2 or expected != actual:
               raise SystemExit("Community schedule differs from current rendered state")
+          from urllib.parse import urlsplit
+          first = data["components"][0]["components"][0]
+          items = first.get("items") or []
+          actual_banner = [urlsplit(item.get("media", {}).get("url", "")).path.rsplit("/", 1)[-1]
+                           for item in items]
+          if first.get("type") != 12 or actual_banner != ["error_hanayo.png", "error_sakihane.webp"]:
+              raise SystemExit("Community fixed banner images missing")
+          print("COMMUNITY_FIXED_BANNER_VERIFIED images=2")
           print("COMMUNITY_DYNAMIC_SCHEDULE_VERIFIED sections=2")
           print("COMMUNITY_DASHBOARD_VERIFIED message_id=%s sections=3 clip_enabled=false" % message_id)
           PY

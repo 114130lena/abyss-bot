@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from creator_groups import chzzk_group
-from resilience import load_json, save_json
+from resilience import load_json, save_json, _ERROR_IMAGES, _image_kind
 from discord_message_sync import update_original
 
 KST = ZoneInfo("Asia/Seoul")
@@ -262,7 +262,19 @@ def _clean(value):
     return str(value).replace("\n", " ").replace("]", " ").replace("[", " ")[:90]
 
 
-def render(now=None):
+def _banner_uploads():
+    """Reuse the supplied character pictures independently of error notifications."""
+    files = {}
+    for index, group in enumerate(NAMES):
+        _, filename, mime = _ERROR_IMAGES[group]
+        raw = Path(__file__).with_name(filename).read_bytes()
+        if not 0 < len(raw) <= 2_000_000 or _image_kind(raw)[1] != mime:
+            raise ValueError("Invalid community banner image")
+        files[f"files[{index}]"] = (filename, raw, mime)
+    return files
+
+
+def render(now=None, *, banner=True):
     now = (now or datetime.now(KST)).astimezone(KST)
     calendar = _events(now)
     schedule_details = _read(SCHEDULE)
@@ -365,6 +377,10 @@ def render(now=None):
                                   "\n-# 수집된 종료 방송 기준 · 누적 시간은 추정값"
                                   "\n-# 방송 일정은 카페 공지 기준 · 실제 시작 시각과 다를 수 있습니다."
                                   "\n-# 기념일: 검증 자료 · 방송: 치지직 상태 기록")])
+    if banner:
+        parts.insert(0, {"type": 12, "items": [
+            {"media": {"url": "attachment://" + _ERROR_IMAGES[group][1]},
+             "description": name} for group, name in NAMES.items()]})
     return {"flags": 32768, "components": [card(0x8391BB, *parts)], "allowed_mentions": {"parse": []}}
 
 
@@ -386,15 +402,29 @@ def sync_once(now=None, get=None, post=None, patch=None, force=True):
         return {"status": "not_configured_or_clip_active"}
     now = now or datetime.now(KST)
     with SYNC_LOCK:
-        body = render(now)
+        try:
+            files = _banner_uploads()
+        except (OSError, ValueError, SyntaxError):
+            logging.warning("COMMUNITY_BANNER_UNAVAILABLE")
+            files = {}
+        body = render(now, banner=bool(files))
+        # Re-upload only on a normal content change/periodic refresh, and include
+        # a digest of both pictures so image replacements also trigger a refresh.
+        if files:
+            body["attachments"] = [{"id": index, "filename": item[0]}
+                                   for index, item in enumerate(files.values())]
         digest = _fingerprint(body)
+        if files:
+            digest = hashlib.sha256((digest + "".join(
+                hashlib.sha256(item[1]).hexdigest() for item in files.values()
+            )).encode()).hexdigest()
         state = _read(STATE)
         if (not force and state.get("message_id") == message_id
                 and state.get("fingerprint") == digest):
             return {"status": "up_to_date", "message_id": message_id}
         status = update_original(channel, message_id, body, token,
                                  get=get or requests.get,
-                                 patch=patch or requests.patch)
+                                 patch=patch or requests.patch, files=files or None)
         if status != "updated":
             return {"status": "update_failed", "reason": status}
         save_json(STATE, {"message_id": message_id, "fingerprint": digest,

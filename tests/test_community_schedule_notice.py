@@ -210,8 +210,9 @@ class CafeScheduleTimeTests(unittest.TestCase):
         self.assertEqual(state["hanayo:2026-12-19:unspecified"]["status"], "scheduled")
         card = dashboard.render(datetime(2026, 12, 18, 19, tzinfo=KST))
         panels = card["components"][0]["components"]
-        hiyori = panels[2]["content"]
-        self.assertEqual(panels[0]["type"], 10)
+        hiyori = next(part["content"] for part in panels
+                      if part.get("content", "").startswith("### 하나요 히요리 · 방송 일정"))
+        self.assertEqual(panels[0]["type"], 12)
         self.assertNotIn("🔄", hiyori)
         self.assertIn("기존 방송에서 스페이스로 변경", hiyori)
         self.assertIn("🎙️ [**12/18 (금)**]", hiyori)
