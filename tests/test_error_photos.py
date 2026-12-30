@@ -39,7 +39,7 @@ class ErrorPhotoTests(unittest.TestCase):
     def test_safe_platform_and_reason_labels(self):
         cases = (
             ("CHZZK replay", requests.ReadTimeout("secret"), "🟢 CHZZK · 다시보기 처리 실패 (응답 시간 초과)"),
-            ("후야 X RSS", requests.ConnectionError("secret"), "𝕏 X · 게시물 처리 실패 (연결 오류)"),
+            ("후야 X RSS", requests.ConnectionError("secret"), "🔵 X · 게시물 처리 실패 (연결 오류)"),
             ("네이버 카페 382", ValueError("secret"), "🟢 NAVER CAFE · 게시물 처리 실패 (데이터 또는 설정 오류)"),
         )
         for service, error, label in cases:
