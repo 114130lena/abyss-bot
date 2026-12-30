@@ -251,7 +251,9 @@ def _source_timestamp(value, label="작성"):
     epoch = int(parsed.timestamp())
     suffix = {"작성": "작성됨", "업로드": "업로드됨", "등록": "등록됨",
               "방송 시작": "방송 시작", "리트윗": "리트윗됨",
-              "리트윗 감지": "리트윗 감지됨", "수정": "수정됨"}.get(label, label)
+              "리트윗 감지": "리트윗 감지됨", "수정": "수정됨",
+              "스페이스 시작": "스페이스 시작됨", "스페이스 예정": "스페이스 시작 예정",
+              "스페이스 감지": "스페이스 감지됨"}.get(label, label)
     return f"<t:{epoch}:f>에 {suffix}"
 
 
@@ -389,8 +391,8 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
         footer.append(str(category)[:100])
     label = date_label or ("방송 시작" if platform == "chzzk" and not replay else
                            "등록" if replay else "업로드" if platform == "youtube" else "작성")
-    if date or platform == "cafe":
-        footer.append(_source_timestamp(date, label))
+    # Every notification has the same timestamp row. Never invent an unknown source time.
+    footer.append(_source_timestamp(date, label))
     if footer:
         pieces.append(separator())
         pieces.append(text(" · ".join(footer)))
