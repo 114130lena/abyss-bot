@@ -171,6 +171,58 @@ class CommunityDashboardTests(unittest.TestCase):
         self.assertEqual(edit.call_args.args[:2], ("111", "222"))
         post.assert_not_called()
 
+    def test_fixed_banner_is_uploaded_on_same_message_without_error(self):
+        import json
+        env = {"DISCORD_BOT_TOKEN": "dummy", "CHZZK_CLIP_ENABLED": "0",
+               "CHZZK_CLIP_CHANNEL_ID": "111", "CHZZK_CLIP_MESSAGE_ID": "222",
+               "COMMUNITY_DASHBOARD_CHANNEL_ID": "111",
+               "COMMUNITY_DASHBOARD_MESSAGE_ID": "222"}
+        edit = Mock(return_value=response(200, {}))
+        with patch.dict("os.environ", env):
+            self.assertEqual(hub.sync_once(NOW, patch=edit)["status"], "updated")
+        self.assertEqual(edit.call_count, 1)
+        self.assertTrue(edit.call_args.args[0].endswith("/channels/111/messages/222"))
+        request = edit.call_args.kwargs
+        body = json.loads(request["data"]["payload_json"])
+        parts = body["components"][0]["components"]
+        self.assertLessEqual(len(parts), 10)
+        self.assertEqual(parts[0]["type"], 12)
+        self.assertEqual([item["media"]["url"] for item in parts[0]["items"]],
+                         ["attachment://error_hanayo.png", "attachment://error_sakihane.webp"])
+        self.assertEqual([item["filename"] for item in body["attachments"]],
+                         ["error_hanayo.png", "error_sakihane.webp"])
+        self.assertEqual(set(request["files"]), {"files[0]", "files[1]"})
+        self.assertIn("커뮤니티 허브", parts[1]["content"])
+        self.assertNotIn("오류가 났어요", str(parts))
+
+    def test_banner_missing_preserves_schedule_and_retries_when_restored(self):
+        env = {"DISCORD_BOT_TOKEN": "dummy", "CHZZK_CLIP_ENABLED": "0",
+               "CHZZK_CLIP_CHANNEL_ID": "111", "CHZZK_CLIP_MESSAGE_ID": "222",
+               "COMMUNITY_DASHBOARD_CHANNEL_ID": "111",
+               "COMMUNITY_DASHBOARD_MESSAGE_ID": "222"}
+        with patch.dict("os.environ", env), patch.object(
+                hub, "update_original", return_value="updated") as edit:
+            with patch.object(hub, "_banner_uploads", side_effect=FileNotFoundError):
+                self.assertEqual(hub.sync_once(NOW, force=False)["status"], "updated")
+                self.assertIn("방송 일정", str(edit.call_args.args[2]))
+                self.assertNotIn("attachment://", str(edit.call_args.args[2]))
+            self.assertEqual(hub.sync_once(NOW, force=False)["status"], "updated")
+            self.assertIn("attachment://", str(edit.call_args.args[2]))
+
+    def test_banner_webhook_fallback_uses_multipart(self):
+        import json
+        from discord_message_sync import update_original
+        files = hub._banner_uploads()
+        edit = Mock(side_effect=[response(403, {}), response(200, {})])
+        lookup = Mock(return_value=response(200, {"webhook_id": "123"}))
+        with patch.dict("os.environ", {"CHZZK_CLIP_WEBHOOK_URL":
+                                        "https://discord.com/api/webhooks/123/test"}):
+            self.assertEqual(update_original("111", "222", hub.render(NOW), "dummy",
+                                             get=lookup, patch=edit, files=files), "updated")
+        self.assertTrue(edit.call_args.args[0].endswith("/messages/222?with_components=true"))
+        self.assertEqual(edit.call_args.kwargs["files"], files)
+        self.assertEqual(json.loads(edit.call_args.kwargs["data"]["payload_json"])["flags"], 32768)
+
     def test_cannot_create_or_edit_if_original_message_not_configured(self):
         env = {"DISCORD_BOT_TOKEN": "dummy", "CHZZK_CLIP_ENABLED": "0",
                "CHZZK_CLIP_CHANNEL_ID": "111", "CHZZK_CLIP_MESSAGE_ID": "222",
