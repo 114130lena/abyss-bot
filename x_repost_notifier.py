@@ -100,6 +100,20 @@ def _repost_display(group, post):
     return title, body.strip()[:2800], url, target, bool(original)
 
 
+def _repost_clock(post, detected_at):
+    """Use only an authenticated repost-event clock; otherwise show observed time."""
+    if post.get("source") == "bluebird-twscraper":
+        from delivery_latency import parse_source_time
+        # Prefer the bridge's validated epoch. Older bridge events only have RFC2822.
+        for value in (post.get("created_at"), post.get("pub_date")):
+            parsed = parse_source_time(value)
+            if parsed is not None and 2000 <= parsed.year <= 2100:
+                stamp = int(parsed.timestamp())
+                if stamp <= detected_at + 300:
+                    return str(stamp), "리트윗", str(stamp)
+    return str(int(detected_at)), "리트윗 감지", ""
+
+
 def notify(group,post,webhook):
     detected_at = time.time()
     started_total=time.monotonic()
@@ -119,10 +133,9 @@ def notify(group,post,webhook):
             dict(post,id=match[1]),match[0])
         if found:resolved_images=found
     logging.info("X_REPOST_MEDIA_RESOLVED creator=%s id=%s elapsed_seconds=%.2f",group,post.get("id"),time.monotonic()-started_total)
-    verified_clock = post.get("source") == "bluebird-twscraper" and bool(post.get("pub_date"))
-    display_date = post.get("pub_date") if verified_clock else str(int(detected_at))
+    display_date, date_label, source_time = _repost_clock(post, detected_at)
     payload=alert("x",creator,get_banner(group),role_id="",title=title,
-        body=body,url=original_url,images=resolved_images,media_url=video_preview,date=display_date, date_label="리트윗" if verified_clock else "리트윗 감지",
+        body=body,url=original_url,images=resolved_images,media_url=video_preview,date=display_date, date_label=date_label,
         handle=handle(group),avatar=avatar(group),ping=False,
         source_button_label="원문 보기" if verified_original else "리트윗 보기")
     if has_video:
@@ -140,9 +153,7 @@ def notify(group,post,webhook):
     # Fx/Nitter original-author timestamps are not necessarily repost times.
     # Only an authenticated Bluebird repost event has a verified event clock.
     payload["_abyss_detected_at"] = detected_at
-    payload["_abyss_source_time"] = (
-        post.get("pub_date", "") if post.get("source") == "bluebird-twscraper" else ""
-    )
+    payload["_abyss_source_time"] = source_time
     from x_repost_delivery_ledger import reserve, mark_sent, mark_uncertain
     if not reserve(group, post):
         return {"status": "duplicate_suppressed"}

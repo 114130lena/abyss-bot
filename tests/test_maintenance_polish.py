@@ -62,6 +62,20 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual((directory/filename).read_bytes(),first)
             write.assert_called_once()
 
+    def test_repost_clock_prefers_authenticated_epoch_and_rejects_invalid_source_time(self):
+        detected = 1798311600
+        source = {"source": "bluebird-twscraper", "created_at": 1798308000,
+                  "pub_date": "invalid"}
+        self.assertEqual(repost._repost_clock(source, detected),
+                         ("1798308000", "리트윗", "1798308000"))
+        for fields in ({"created_at": detected + 1000, "pub_date": "invalid"},
+                       {"created_at": None, "pub_date": "2026-12-27"},
+                       {"source": "legacy", "created_at": 1798308000},
+                       {"source": "bluebird-twscraper", "created_at": None, "pub_date": "invalid"}):
+            with self.subTest(fields=fields):
+                self.assertEqual(repost._repost_clock(dict(source, **fields), detected),
+                                 (str(detected), "리트윗 감지", ""))
+
     def test_repost_canonical_clock_only_for_bluebird(self):
         post={"id":"88","text":"RT @artist: 원문","source_link":"https://x.com/artist/status/123",
               "url":"https://x.com/HanayoHiyori/status/88","pub_date":"2026-12-27T03:00:00+09:00"}

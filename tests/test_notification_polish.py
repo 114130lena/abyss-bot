@@ -33,6 +33,20 @@ class NotificationPolishTests(unittest.TestCase):
         self.assertEqual(_source_timestamp("2026-12-30", "등록"), "등록 시간 정보 없음")
         self.assertEqual(_source_timestamp("invalid"), "작성 시간 정보 없음")
 
+    def test_every_platform_keeps_timestamp_row_even_with_missing_source(self):
+        for platform, replay, label in (("cafe",False,"작성"), ("x",False,"작성"),
+                                         ("youtube",False,"업로드"), ("chzzk",False,"방송 시작"),
+                                         ("chzzk",True,"등록")):
+            for creator in ("하나요 히요리", "사키하네 후야"):
+                with self.subTest(platform=platform, creator=creator, replay=replay):
+                    card = alert(platform, creator, banner="https://example.com/banner.jpg",
+                                 title="제목", body="본문", url="https://example.com/post",
+                                 images=["https://example.com/image.jpg"], replay=replay,
+                                 avatar="https://example.com/avatar.jpg", schedule_events=[])
+                    parts = card["components"][-1]["components"]
+                    self.assertIn(label + " 시간 정보 없음", str(parts))
+                    self.assertLessEqual(len(parts), 10)
+
     def test_timestamp_is_not_an_editable_body(self):
         parts = [{"type":10,"content":"## [notice](https://example.com)"},
                  {"type":10,"content":"<t:1798606800:f>에 작성됨"}]
