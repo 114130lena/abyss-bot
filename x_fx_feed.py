@@ -207,6 +207,7 @@ def fetch_bluebird_events(username, now=None):
         result.append({
             "id": event_id, "text": text[:2800], "url": owner_url.group(0),
             "source_link": target_url.group(0), "pub_date": date,
+            "created_at": created,  # authenticated wrapper/event timestamp, not original author
             "source": "bluebird-twscraper", "images": clean_images,
             "bluebird_video_url": video,
             "bluebird_media_verified": post.get("bluebird_media_verified") is True,
