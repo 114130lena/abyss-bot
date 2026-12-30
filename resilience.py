@@ -911,9 +911,11 @@ def _error_platform(service):
     return "봇 운영"
 
 
-def _error_operation(service):
+def _error_operation(service, phase=None):
     """Describe the affected operation without exposing raw service identifiers."""
     platform = _error_platform(service)
+    if platform == "YouTube" and phase in ("fetch", "delivery"):
+        return "🔴 YOUTUBE · " + ("RSS 영상 수집 실패" if phase == "fetch" else "영상 알림 처리 실패")
     return {
         "네이버 카페": "🟢 NAVER CAFE · 게시물 처리 실패",
         "YouTube": "🔴 YOUTUBE · 영상 처리 실패",
@@ -953,13 +955,13 @@ def _error_reason(error):
     return "원인 확인 필요"
 
 
-def _send_error_alert(url, service, group, error):
+def _send_error_alert(url, service, group, error, *, phase=None):
     """Use exactly the live notification route, without pings or raw errors."""
     from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
     names = {"hanayo": "도리야! 오류가 났어요~", "sakihane": "바쿠야! 오류가 났어요~"}
     subject = names.get(group, "어비스봇에 오류가 났어요~")
     payload = {
-        "content": f"{subject}\n-# {_error_operation(service)} ({_error_reason(error)})",
+        "content": f"{subject}\n-# {_error_operation(service, phase)} ({_error_reason(error)})",
         "allowed_mentions": {"parse": []},
     }
     uploaded = None
@@ -1006,7 +1008,7 @@ def _send_error_alert(url, service, group, error):
         return
 
 
-def warn_failure(service, failures, error, *, creator=None):
+def warn_failure(service, failures, error, *, creator=None, phase=None):
     """Send brief error notices to the same route as live notifications."""
     logging.warning("%s failure #%s: %s", service, failures, error)
     group = creator or _error_creator(service)
@@ -1019,7 +1021,10 @@ def warn_failure(service, failures, error, *, creator=None):
             return
         _last_alert[service] = now
     try:
-        _send_error_alert(BROADCAST_WEBHOOK, service, group, error)
+        if phase is None:
+            _send_error_alert(BROADCAST_WEBHOOK, service, group, error)
+        else:
+            _send_error_alert(BROADCAST_WEBHOOK, service, group, error, phase=phase)
     except Exception as exc:
         # Requests errors can include the private webhook URL.
         logging.warning("오류 알림 전송 실패: %s", type(exc).__name__)
