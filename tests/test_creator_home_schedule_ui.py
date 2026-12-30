@@ -82,6 +82,26 @@ assert.equal(svg.children.filter(v=>v.tag==='circle').length,3);
 assert.equal(svg.children.filter(v=>v.tag==='line'&&v.attrs.stroke==='var(--creator-color)').length,1);
 assert.equal(history(c,{},stats,{})[0].children.some(v=>v.tag==='svg'),false);
 assert.equal(detail.children[2].children[0].children[0].children[1].text,'5위');
+const hit=svg.children.find(v=>v.attrs.class==='trend-hitbox');
+const tooltip=svg.children.find(v=>v.attrs.class==='trend-hover');
+assert.equal(tooltip.attrs.visibility,'hidden');
+svg.getScreenCTM=()=>({inverse:()=>({})});
+svg.createSVGPoint=()=>({matrixTransform(){return {x:this.x,y:this.y}}});
+hit.pointermove({clientX:45,clientY:70});
+assert.equal(tooltip.attrs.visibility,'visible');
+assert.equal(hit.attrs['aria-valuetext'],exactDate(now-5*86400)+' · 100');
+hit.pointermove({clientX:330,clientY:70});
+assert.equal(hit.attrs['aria-valuetext'],exactDate(now-2*86400)+' · 200');
+hit.keydown({key:'ArrowLeft',preventDefault(){}});
+assert.equal(hit.attrs['aria-valuetext'],exactDate(now-4*86400)+' · 120');
+hit.pointerleave({pointerType:'mouse'});
+assert.equal(tooltip.attrs.visibility,'hidden');
+hit.pointerdown({clientX:45,clientY:70,pointerType:'touch'});
+hit.pointerleave({pointerType:'touch'});
+assert.equal(tooltip.attrs.visibility,'visible');
+const [single]=history(c,{},stats,{[exactDate(now)]:{average_7d:555}});
+assert.equal(single.children.find(v=>v.tag==='svg').children.find(v=>v.attrs.class==='trend-hitbox').attrs['aria-valuemax'],'1');
+
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
