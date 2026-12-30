@@ -130,6 +130,9 @@ last_check = 0.0
 _state_lock = threading.RLock()
 failures = 0
 _channel_failures = {}
+# Only consecutive failed effective routes count toward a public warning.
+_channel_critical_failures = {}
+_YOUTUBE_ALERT_FAILURES = 2
 _channel_retry_at = {}
 _channel_delivery_failures = set()
 _last_rss_attempt = {}
@@ -279,6 +282,9 @@ def _check_youtube_channels(channel_ids):
     global _last_effective
     now = time.monotonic()
     primary = {cid: _websub_ready(cid) for cid in channel_ids}
+    for cid in channel_ids:
+        if primary[cid] and cid not in _channel_delivery_failures:
+            _channel_critical_failures.pop(cid, None)
     ready = [cid for cid in channel_ids
              if now >= _channel_retry_at.get(cid, 0)
              and (not primary[cid] or cid in _channel_delivery_failures
@@ -313,6 +319,7 @@ def _check_youtube_channels(channel_ids):
                                 logging.info("YouTube notification sent: %s", video["url"])
                     _channel_delivery_failures.discard(cid)
                     _channel_failures[cid] = 0
+                    _channel_critical_failures.pop(cid, None)
                     _channel_retry_at.pop(cid, None)
                     _last_rss_success[cid] = time.monotonic()
                 except (requests.RequestException, ET.ParseError, ValueError, OSError, RuntimeError) as exc:
@@ -327,14 +334,24 @@ def _check_youtube_channels(channel_ids):
                     if phase == "delivery":
                         _channel_delivery_failures.add(cid)
                     if phase == "fetch" and _websub_ready(cid) and cid not in _channel_delivery_failures:
+                        _channel_critical_failures.pop(cid, None)
                         logging.info("YOUTUBE_SECONDARY_RSS_UNAVAILABLE channel=%s retry_seconds=%d", cid, delay)
                     else:
                         critical_attempt = True
                         reason = classify_failure(exc)
-                        logging.warning("YOUTUBE_RSS_BACKOFF channel=%s seconds=%d failures=%d error=%s",
-                                        cid, delay, count, type(exc).__name__)
-                        warn_failure("YouTube " + cid, count, exc,
-                                     creator=youtube_group(cid, _load_handle_cache().get("@Hiyorireplay", "")))
+                        critical_count = _channel_critical_failures.get(cid, 0) + 1
+                        _channel_critical_failures[cid] = critical_count
+                        # An earlier optional RSS failure must not shorten the
+                        # confirmation window or make the first critical failure alert.
+                        if critical_count == 1 and code not in (403, 429):
+                            delay = min(_RSS_FAILURE_MAX, _RSS_FAILURE_BASE)
+                            _channel_retry_at[cid] = time.monotonic() + delay
+                        logging.warning("YOUTUBE_RSS_BACKOFF channel=%s phase=%s seconds=%d failures=%d critical_failures=%d http=%s error=%s",
+                                        cid, phase, delay, count, critical_count, code, type(exc).__name__)
+                        if critical_count >= _YOUTUBE_ALERT_FAILURES:
+                            warn_failure("YouTube " + cid, critical_count, exc,
+                                         creator=youtube_group(cid, _load_handle_cache().get("@Hiyorireplay", "")),
+                                         phase=phase)
     # Do not call a deferred retry another failure; a verified primary route
     # may keep the channel available, but delivery errors remain critical.
     primary = {cid: _websub_ready(cid) for cid in channel_ids}
@@ -345,6 +362,9 @@ def _check_youtube_channels(channel_ids):
                              and current - _last_rss_success.get(cid, -1e9) <= 1800))
         for cid in channel_ids
     }
+    for cid, ok in available.items():
+        if ok:
+            _channel_critical_failures.pop(cid, None)
     overall = all(available.values())
     route = "websub" if all(primary.values()) else "rss" if not any(primary.values()) else "mixed"
     if overall or critical_attempt or _last_effective is None or _last_effective != overall:
