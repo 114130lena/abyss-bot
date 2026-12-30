@@ -13,7 +13,7 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -262,16 +262,20 @@ def _clean(value):
     return str(value).replace("\n", " ").replace("]", " ").replace("[", " ")[:90]
 
 
-def _banner_uploads():
-    """Reuse the supplied character pictures independently of error notifications."""
-    files = {}
-    for index, group in enumerate(NAMES):
-        _, filename, mime = _ERROR_IMAGES[group]
-        raw = Path(__file__).with_name(filename).read_bytes()
-        if not 0 < len(raw) <= 2_000_000 or _image_kind(raw)[1] != mime:
-            raise ValueError("Invalid community banner image")
-        files[f"files[{index}]"] = (filename, raw, mime)
-    return files
+def _banner_group(now=None):
+    """Alternate one full-width picture each KST calendar day."""
+    today = (now or datetime.now(KST)).astimezone(KST).date()
+    return "hanayo" if (today - date(2026, 12, 30)).days % 2 == 0 else "sakihane"
+
+
+def _banner_uploads(now=None):
+    """Reuse a supplied character picture independently of error notifications."""
+    group = _banner_group(now)
+    _, filename, mime = _ERROR_IMAGES[group]
+    raw = Path(__file__).with_name(filename).read_bytes()
+    if not 0 < len(raw) <= 2_000_000 or _image_kind(raw)[1] != mime:
+        raise ValueError("Invalid community banner image")
+    return {"files[0]": (filename, raw, mime)}
 
 
 def render(now=None, *, banner=True):
@@ -378,9 +382,10 @@ def render(now=None, *, banner=True):
                                   "\n-# 방송 일정은 카페 공지 기준 · 실제 시작 시각과 다를 수 있습니다."
                                   "\n-# 기념일: 검증 자료 · 방송: 치지직 상태 기록")])
     if banner:
+        group = _banner_group(now)
         parts.insert(0, {"type": 12, "items": [
             {"media": {"url": "attachment://" + _ERROR_IMAGES[group][1]},
-             "description": name} for group, name in NAMES.items()]})
+             "description": NAMES[group]}]})
     return {"flags": 32768, "components": [card(0x8391BB, *parts)], "allowed_mentions": {"parse": []}}
 
 
@@ -403,13 +408,13 @@ def sync_once(now=None, get=None, post=None, patch=None, force=True):
     now = now or datetime.now(KST)
     with SYNC_LOCK:
         try:
-            files = _banner_uploads()
+            files = _banner_uploads(now)
         except (OSError, ValueError, SyntaxError):
             logging.warning("COMMUNITY_BANNER_UNAVAILABLE")
             files = {}
         body = render(now, banner=bool(files))
         # Re-upload only on a normal content change/periodic refresh, and include
-        # a digest of both pictures so image replacements also trigger a refresh.
+        # a digest of the selected picture so image replacements also trigger a refresh.
         if files:
             body["attachments"] = [{"id": index, "filename": item[0]}
                                    for index, item in enumerate(files.values())]

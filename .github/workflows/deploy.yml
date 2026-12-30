@@ -731,9 +731,11 @@ jobs:
           items = first.get("items") or []
           actual_banner = [urlsplit(item.get("media", {}).get("url", "")).path.rsplit("/", 1)[-1]
                            for item in items]
-          if first.get("type") != 12 or actual_banner != ["error_hanayo.png", "error_sakihane.webp"]:
-              raise SystemExit("Community fixed banner images missing")
-          print("COMMUNITY_FIXED_BANNER_VERIFIED images=2")
+          expected_banner = [item["media"]["url"].split("attachment://", 1)[1]
+                             for item in render()["components"][0]["components"][0]["items"]]
+          if first.get("type") != 12 or len(actual_banner) != 1 or actual_banner != expected_banner:
+              raise SystemExit("Community daily banner image missing or incorrect")
+          print("COMMUNITY_DAILY_BANNER_VERIFIED images=1")
           print("COMMUNITY_DYNAMIC_SCHEDULE_VERIFIED sections=2")
           print("COMMUNITY_DASHBOARD_VERIFIED message_id=%s sections=3 clip_enabled=false" % message_id)
           PY
