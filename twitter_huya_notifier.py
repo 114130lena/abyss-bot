@@ -14,7 +14,7 @@ import twitter_notifier as common
 from creator_groups import role_for, x_group
 from creator_profiles import handle as creator_handle, avatar as creator_avatar
 from banner_manager import get_banner
-from discord_v2 import alert as unified_alert
+from discord_v2 import alert as unified_alert, has_x_platform_label
 from resilience import send_webhook, warn_failure
 
 BASE_DIR = Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot"))
@@ -168,7 +168,7 @@ def _notify(post):
         for c in payload.get("components",[]):
             if c.get("type")==17:
                 for part in c.get("components",[]):
-                    if part.get("type")==10 and "𝕏 X" in str(part.get("content","")):
+                    if part.get("type")==10 and has_x_platform_label(part.get("content", "")):
                         part["content"] += "\n▶️ [원본 X 영상 보기]("+post["url"]+")"
                         break
     if uncertain_photo:

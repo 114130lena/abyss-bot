@@ -10,6 +10,7 @@ import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from discord_v2 import has_x_platform_label
 
 ROOT = Path(os.getenv("BOT_DATA_DIR", "/home/ubuntu/chzzk-bot"))
 JOURNAL = ROOT / "discord_delivery_uncertain.jsonl"
@@ -21,7 +22,7 @@ def record(payload, reason):
     import re
     pieces = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
     digest = hashlib.sha256(pieces.encode("utf-8")).hexdigest()[:20]
-    label = "x" if "𝕏 X" in pieces else "youtube" if "YOUTUBE" in pieces else "chzzk" if "CHZZK" in pieces else "cafe" if "CAFE" in pieces else "other"
+    label = "x" if has_x_platform_label(pieces) else "youtube" if "YOUTUBE" in pieces else "chzzk" if "CHZZK" in pieces else "cafe" if "CAFE" in pieces else "other"
     item = {"time_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "fingerprint": digest, "platform": label,
             "reason": str(reason)[:50], "status": "needs_manual_review"}

@@ -147,9 +147,6 @@ def make_preview(group="hanayo"):
         container.pop(0)
     if container and container[0].get("type") == 14:
         container.pop(0)
-    # Only one X brand mark, no duplicate "𝕏 X".
-    if container and container[0].get("type") == 10:
-        container[0]["content"] = container[0]["content"].replace("𝕏 X", "𝕏")
     # A native divider keeps the header and post content aligned across screens.
     container.insert(0, {"type": 12, "items": [{
         "media": {"url": "attachment://abyss_preview.png"},

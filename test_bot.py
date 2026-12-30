@@ -655,7 +655,7 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(parts[0]["items"][0]["media"]["url"], "attachment://abyss_preview.png")
             self.assertEqual(parts[1]["type"], 14)
             self.assertEqual(parts[2]["type"], 10)
-            self.assertEqual(parts[2]["content"], "**𝕏**")
+            self.assertEqual(parts[2]["content"], "**🔵 X**")
             self.assertNotIn("H I Y O R I", str(parts[0]))
             self.assertNotIn("H U Y A", str(parts[0]))
             self.assertNotIn("\\\\[테스트\\\\]", str(parts))
