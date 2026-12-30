@@ -195,6 +195,7 @@ class BluebirdLiveBridgeTests(unittest.TestCase):
                 posts=x_fx_feed.fetch_bluebird_events("HanayoHiyori",now=now)
                 self.assertEqual(len(posts),1)
                 self.assertEqual(posts[0]["source"],"bluebird-twscraper")
+                self.assertIsInstance(posts[0]["created_at"], int)
                 self.assertTrue(posts[0]["repost"])
                 self.assertEqual(x_fx_feed.fetch_bluebird_events("SakihaneHuya",now=now),[])
                 self.assertIsNone(x_fx_feed.fetch_bluebird_events("HanayoHiyori",now=now+300))
