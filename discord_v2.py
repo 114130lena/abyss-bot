@@ -3,6 +3,12 @@ FLAGS = 1 << 15
 COLORS = {"chzzk": 0x00FFA3, "youtube": 0xFF4747,
           "x": 0x1DA1F2, "cafe": 0x03C75A}
 
+X_PLATFORM_LABEL = "🔵 X"
+X_PLATFORM_LABELS = (X_PLATFORM_LABEL, "𝕏 X")  # incoming historic cards
+
+def has_x_platform_label(value):
+    return any(label in str(value) for label in X_PLATFORM_LABELS)
+
 def text(value):
     return {"type": 10, "content": str(value)[:4000]}
 
@@ -280,7 +286,7 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     tag = {
         "chzzk": "🟢 CHZZK · 다시보기" if replay else "🟢 CHZZK",
         "youtube": "🔴 YOUTUBE",
-        "x": "𝕏 X",
+        "x": X_PLATFORM_LABEL,
         "cafe": "🟢 NAVER CAFE",
     }[platform]
     pieces = []
