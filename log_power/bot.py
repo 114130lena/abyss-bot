@@ -193,7 +193,7 @@ class BetView(SafeView):
         for side,label in [(0,p["a"][:65]+" 우승"),(1,p["b"][:65]+" 우승"),(None,"취소 및 환불")]:
             b=discord.ui.Button(label=label,emoji="🏆" if side is not None else None,custom_id=f"lp:pred:{pid}:result:{side}",row=2,style=discord.ButtonStyle.success if side is not None else discord.ButtonStyle.danger)
             async def result_cb(i,s=side):
-                if not await guard(i,True): return
+                if not await guard(i,privileged=s is None): return
                 current=await db_call(prediction,pid)
                 if not current or current["status"] not in ("open","closed"):
                     await reply(i,"이미 종료된 예측입니다.")
@@ -273,7 +273,7 @@ class ResultConfirm(SafeView):
         self.confirm.custom_id=f"lp:confirm:result:{uuid.uuid4().hex}"
     @discord.ui.button(label="최종 확정",style=discord.ButtonStyle.danger)
     async def confirm(self,i,b):
-        if not await guard(i,True): return
+        if not await guard(i,privileged=self.winner is None): return
         if i.user.id!=self.actor: await reply(i,"요청자만 확정 가능합니다."); return
         await i.response.defer(ephemeral=True)
         try:
@@ -285,14 +285,16 @@ class ResultConfirm(SafeView):
         except ValueError as e: await reply(i,str(e))
 
 class Manage(SafeView):
-    def __init__(self,pid):
+    def __init__(self,pid,privileged=True):
         super().__init__(timeout=120)
         self.pid=pid
         self.close.custom_id=f"lp:manage:close:{uuid.uuid4().hex}"
+        if not privileged: self.remove_item(self.close)
         for label,side in [("A 결과 확정",0),("B 결과 확정",1),("취소 및 환불",None)]:
+            if side is None and not privileged: continue
             b=discord.ui.Button(label=label,style=discord.ButtonStyle.danger,custom_id=f"lp:manage:result:{uuid.uuid4().hex}")
             async def cb(i,s=side):
-                if await guard(i,True):
+                if await guard(i,privileged=s is None):
                     await reply(i,"정산 또는 환불을 확정하시겠습니까?",view=ResultConfirm(pid,s,i.user.id))
             b.callback=cb
             self.add_item(b)
@@ -393,8 +395,7 @@ class Panel(SafeView):
             await interaction_error(i,error)
             return
         if p:
-            if admin(i): await reply(i,p["question"],view=Manage(p["id"]))
-            else: await reply(i,"이미 진행 중인 예측이 있습니다.")
+            await reply(i,p["question"],view=Manage(p["id"],privileged=admin(i)))
         else: await i.response.send_modal(CreateModal())
     @discord.ui.button(label="통나무 지급 / 회수",custom_id="lp:grant")
     async def grant(self,i,b):
