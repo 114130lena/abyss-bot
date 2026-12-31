@@ -47,7 +47,65 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
         i.response.defer.assert_awaited_once()
         self.assertEqual(self.db.active()["question"],"오늘의 예측")
         await panel.manage.callback(i)
-        self.m.reply.assert_awaited_with(i,"이미 진행 중인 예측이 있습니다.")
+        args,kwargs=self.m.reply.call_args
+        self.assertEqual(args,(i,"오늘의 예측"))
+        self.assertEqual({b.label for b in kwargs["view"].children},{"A 결과 확정","B 결과 확정"})
+
+    def prediction_with_stakes(self):
+        pid=self.db.create("테스트","A","B",None)
+        self.db.attend(42)
+        self.db.attend(43)
+        self.db.bet(pid,42,0,200,"point-a",0)
+        self.db.bet(pid,43,1,300,"point-b",0)
+        return pid
+
+    async def test_member_can_settle_from_prediction_message(self):
+        pid=self.prediction_with_stakes()
+        i=self.interaction()
+        view=self.m.BetView(pid)
+        winner=next(b for b in view.children if b.custom_id==f"lp:pred:{pid}:result:0")
+        await winner.callback(i)
+        confirm=self.m.reply.call_args.kwargs["view"]
+        self.assertIsInstance(confirm,self.m.ResultConfirm)
+        # Confirmations remain bound to the member who requested them.
+        other=self.interaction()
+        other.user.id=43
+        await confirm.confirm.callback(other)
+        self.m.reply.assert_awaited_with(other,"요청자만 확정 가능합니다.")
+        self.assertEqual(self.db.active()["status"],"open")
+        await confirm.confirm.callback(i)
+        self.assertIsNone(self.db.active())
+        self.assertEqual(self.db.balance(42)[0],1300)
+        self.assertEqual(self.db.balance(43)[0],700)
+        self.assertEqual(self.m.prediction(pid)["winner"],0)
+        await confirm.confirm.callback(i)
+        self.assertEqual(self.db.balance(42)[0],1300)
+
+    async def test_member_can_settle_from_management_panel(self):
+        pid=self.prediction_with_stakes()
+        i=self.interaction()
+        await self.m.Panel().manage.callback(i)
+        view=self.m.reply.call_args.kwargs["view"]
+        b=next(b for b in view.children if b.label=="B 결과 확정")
+        await b.callback(i)
+        confirm=self.m.reply.call_args.kwargs["view"]
+        await confirm.confirm.callback(i)
+        self.assertEqual(self.m.prediction(pid)["winner"],1)
+        self.assertEqual(self.db.balance(43)[0],1200)
+
+    async def test_member_cannot_cancel_refund_or_manually_close(self):
+        pid=self.prediction_with_stakes()
+        i=self.interaction()
+        view=self.m.BetView(pid)
+        for suffix in ["result:None","close"]:
+            b=next(b for b in view.children if b.custom_id==f"lp:pred:{pid}:{suffix}")
+            await b.callback(i)
+            self.m.reply.assert_awaited_with(i,"관리자 전용입니다.")
+        await self.m.ResultConfirm(pid,None,i.user.id).confirm.callback(i)
+        self.m.reply.assert_awaited_with(i,"관리자 전용입니다.")
+        self.assertEqual(self.db.active()["status"],"open")
+        self.assertEqual(self.db.balance(42)[0],800)
+        self.assertEqual(self.db.balance(43)[0],700)
 
     async def test_admin_actions_and_channel_still_protected(self):
         i=self.interaction()
