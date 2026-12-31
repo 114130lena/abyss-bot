@@ -64,8 +64,29 @@ async def reply(i,text,view=None,delay=None):
         await i.response.send_message(text,**kwargs)
         delete_later(i.delete_original_response,delay)
 
+async def db_call(fn, *args, **kwargs):
+    # SQLite busy waits must never block Discord's gateway/interaction loop.
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+async def interaction_error(i, error):
+    logging.error("LOG_POWER_INTERACTION_ERROR kind=%s", type(error).__name__)
+    try:
+        await reply(i, "데이터베이스가 잠시 사용 중입니다. 잠시 후 다시 시도해 주세요."
+                    if isinstance(error, (sqlite3.OperationalError, TimeoutError))
+                    else "처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+    except discord.HTTPException:
+        logging.warning("LOG_POWER_INTERACTION_RESPONSE_UNAVAILABLE")
+
+class SafeView(discord.ui.View):
+    async def on_error(self, interaction, error, item):
+        await interaction_error(interaction, error)
+
+class SafeModal(discord.ui.Modal):
+    async def on_error(self, interaction, error):
+        await interaction_error(interaction, error)
+
 def get_setting(key):
-    with db.tx() as c:
+    with db.tx(write=False) as c:
         r=c.execute("SELECT value FROM settings WHERE key=?",(key,)).fetchone()
         return r[0] if r else None
 
@@ -86,12 +107,12 @@ def panel_embed():
     return discord.Embed(title="🪵 ABYSS · 통나무 파워",description="음성 활동 30분마다 **500 TP**\n일일 출석 **1,000 TP**\n\n승부 예측: "+(p["question"] if p else "진행 중인 예측 없음")+"\n서버 내부 전용 포인트 · 환전 불가",color=0x36b879)
 
 async def panel():
-    m=await fetch_message(get_setting("panel"))
+    m=await fetch_message(await db_call(get_setting,"panel"))
     if m is None:
-        m=await channel.send(embed=panel_embed(),view=Panel(),allowed_mentions=discord.AllowedMentions.none())
-        set_setting("panel",m.id)
+        m=await channel.send(embed=await db_call(panel_embed),view=Panel(),allowed_mentions=discord.AllowedMentions.none())
+        await db_call(set_setting,"panel",m.id)
     else:
-        await m.edit(embed=panel_embed(),view=Panel())
+        await m.edit(embed=await db_call(panel_embed),view=Panel())
     if not m.pinned:
         await m.pin(reason="통나무 파워 고정 패널")
 
@@ -114,24 +135,27 @@ def prediction_embed(p):
     return e
 
 def prediction(pid):
-    with db.tx() as c:
+    with db.tx(write=False) as c:
         r=c.execute("SELECT * FROM prediction WHERE id=?",(pid,)).fetchone()
         return dict(r) if r else None
 
+def update_prediction_message(pid,mid):
+    with db.tx() as c:
+        c.execute("UPDATE prediction SET message=? WHERE id=?",(mid,pid))
+
 async def render(pid):
-    p=prediction(pid)
+    p=await db_call(prediction,pid)
     if not p:
         return
     m=await fetch_message(p["message"])
     view=BetView(pid) if p["status"] in ("open","closed") else None
     if m is None and p["status"] in ("open","closed"):
-        m=await channel.send(embed=prediction_embed(p),view=view,allowed_mentions=discord.AllowedMentions.none())
-        with db.tx() as c:
-            c.execute("UPDATE prediction SET message=? WHERE id=?",(str(m.id),pid))
+        m=await channel.send(embed=await db_call(prediction_embed,p),view=view,allowed_mentions=discord.AllowedMentions.none())
+        await db_call(update_prediction_message,pid,str(m.id))
     elif m:
-        await m.edit(embed=prediction_embed(p),view=view)
+        await m.edit(embed=await db_call(prediction_embed,p),view=view)
 
-class BetModal(discord.ui.Modal,title="통나무 파워 참여"):
+class BetModal(SafeModal,title="통나무 파워 참여"):
     amount=discord.ui.TextInput(label="참여량 (최소 100 TP)",max_length=10)
     def __init__(self,pid,side):
         super().__init__(custom_id=f"lp:modal:bet:{uuid.uuid4().hex}",timeout=300)
@@ -141,12 +165,12 @@ class BetModal(discord.ui.Modal,title="통나무 파워 참여"):
         await i.response.defer(ephemeral=True)
         try:
             async with lock:
-                db.bet(self.pid,i.user.id,self.side,int(self.amount.value),f"bet:{i.id}",int(time.time()))
+                await db_call(db.bet,self.pid,i.user.id,self.side,int(self.amount.value),f"bet:{i.id}",int(time.time()))
                 await render(self.pid)
             await reply(i,"참여 완료")
         except ValueError as e: await reply(i,str(e))
 
-class BetView(discord.ui.View):
+class BetView(SafeView):
     def __init__(self,pid):
         super().__init__(timeout=None)
         p=prediction(pid)
@@ -161,7 +185,7 @@ class BetView(discord.ui.View):
             if not await guard(i,True): return
             await i.response.defer(ephemeral=True)
             async with lock:
-                db.close(pid)
+                await db_call(db.close,pid)
                 await render(pid)
             await reply(i,"참여 마감 완료")
         close.callback=close_cb
@@ -170,7 +194,7 @@ class BetView(discord.ui.View):
             b=discord.ui.Button(label=label,emoji="🏆" if side is not None else None,custom_id=f"lp:pred:{pid}:result:{side}",row=2,style=discord.ButtonStyle.success if side is not None else discord.ButtonStyle.danger)
             async def result_cb(i,s=side):
                 if not await guard(i,True): return
-                current=prediction(pid)
+                current=await db_call(prediction,pid)
                 if not current or current["status"] not in ("open","closed"):
                     await reply(i,"이미 종료된 예측입니다.")
                     return
@@ -179,7 +203,7 @@ class BetView(discord.ui.View):
             b.callback=result_cb
             self.add_item(b)
 
-class CreateModal(discord.ui.Modal,title="승부 예측 시작"):
+class CreateModal(SafeModal,title="승부 예측 시작"):
     def __init__(self):
         super().__init__(custom_id=f"lp:modal:create:{uuid.uuid4().hex}",timeout=300)
     question=discord.ui.TextInput(label="예측 주제",max_length=200)
@@ -187,19 +211,19 @@ class CreateModal(discord.ui.Modal,title="승부 예측 시작"):
     b=discord.ui.TextInput(label="B 선택지",max_length=80)
     minutes=discord.ui.TextInput(label="참여 시간(분), 0은 수동 마감",default="5",max_length=4)
     async def on_submit(self,i):
-        if not await guard(i,True): return
+        if not await guard(i): return
         await i.response.defer(ephemeral=True)
         try:
             n=int(self.minutes.value)
             if not 0<=n<=1440: raise ValueError("시간 범위 오류")
             async with lock:
-                pid=db.create(str(self.question.value),str(self.a.value),str(self.b.value),int(time.time())+60*n if n else None)
+                pid=await db_call(db.create,str(self.question.value),str(self.a.value),str(self.b.value),int(time.time())+60*n if n else None)
                 await render(pid)
                 await panel()
             await reply(i,"예측 생성 완료")
         except ValueError as e: await reply(i,str(e))
 
-class GrantModal(discord.ui.Modal,title="통나무 지급 / 회수"):
+class GrantModal(SafeModal,title="통나무 지급 / 회수"):
     def __init__(self):
         super().__init__(custom_id=f"lp:modal:grant:{uuid.uuid4().hex}",timeout=300)
     targets=discord.ui.TextInput(label="사용자 ID / all / voice / role:ID",max_length=1000)
@@ -226,7 +250,7 @@ class GrantModal(discord.ui.Modal,title="통나무 지급 / 회수"):
             await reply(i,str(e)); return
         await reply(i,f"{len(ids)}명 × {n:,} TP = {len(ids)*n:,} TP\n사유: {self.reason.value}",view=GrantConfirm(i.user.id,ids,n,self.reason.value,str(i.id)))
 
-class GrantConfirm(discord.ui.View):
+class GrantConfirm(SafeView):
     def __init__(self,actor,ids,n,reason,key):
         super().__init__(timeout=60)
         self.actor,self.ids,self.n,self.reason,self.key=actor,ids,n,reason,key
@@ -236,12 +260,13 @@ class GrantConfirm(discord.ui.View):
         if not await guard(i,True): return
         if i.user.id!=self.actor: await reply(i,"요청자만 확정 가능합니다."); return
         try:
-            count=db.grant(self.ids,self.n,"grant:"+self.key,self.reason,self.actor)
-            await i.response.edit_message(content=f"{count}명 처리 완료",view=None)
+            await i.response.defer(ephemeral=True)
+            count=await db_call(db.grant,self.ids,self.n,"grant:"+self.key,self.reason,self.actor)
+            await i.edit_original_response(content=f"{count}명 처리 완료",view=None)
             delete_later(i.delete_original_response,30)
         except ValueError as e: await reply(i,str(e))
 
-class ResultConfirm(discord.ui.View):
+class ResultConfirm(SafeView):
     def __init__(self,pid,winner,actor):
         super().__init__(timeout=60)
         self.pid,self.winner,self.actor=pid,winner,actor
@@ -253,13 +278,13 @@ class ResultConfirm(discord.ui.View):
         await i.response.defer(ephemeral=True)
         try:
             async with lock:
-                refund=db.settle(self.pid,self.winner,int(time.time()),i.user.id,auto_close=True)
+                refund=await db_call(db.settle,self.pid,self.winner,int(time.time()),i.user.id,auto_close=True)
                 await render(self.pid)
                 await panel()
             await reply(i,"환불 완료" if refund else "정산 완료")
         except ValueError as e: await reply(i,str(e))
 
-class Manage(discord.ui.View):
+class Manage(SafeView):
     def __init__(self,pid):
         super().__init__(timeout=120)
         self.pid=pid
@@ -276,11 +301,11 @@ class Manage(discord.ui.View):
         if not await guard(i,True): return
         await i.response.defer(ephemeral=True)
         async with lock:
-            db.close(self.pid)
+            await db_call(db.close,self.pid)
             await render(self.pid)
         await reply(i,"마감 완료")
 
-class UserLookup(discord.ui.Modal,title="사용자 통나무 조회"):
+class UserLookup(SafeModal,title="사용자 통나무 조회"):
     def __init__(self):
         super().__init__(custom_id=f"lp:modal:lookup:{uuid.uuid4().hex}",timeout=300)
     uid=discord.ui.TextInput(label="사용자 ID",max_length=20)
@@ -288,12 +313,13 @@ class UserLookup(discord.ui.Modal,title="사용자 통나무 조회"):
         if not await guard(i,True): return
         uid=self.uid.value.strip()
         if not uid.isdigit(): await reply(i,"사용자 ID를 확인하세요."); return
-        balance,seconds=db.balance(uid)
-        with db.tx() as c:
+        await i.response.defer(ephemeral=True)
+        balance,seconds=await db_call(db.balance,uid)
+        with db.tx(write=False) as c:
             rows=list(c.execute("SELECT delta,reason,created FROM ledger WHERE uid=? AND delta!=0 ORDER BY rowid DESC LIMIT 10",(uid,)))
         await reply(i,f"<@{uid}> · {balance:,} TP · 음성 {seconds//60}분\n"+"\n".join(f"{r[2]} · {r[0]:+,} TP · {r[1][:70]}" for r in rows))
 
-class UserList(discord.ui.View):
+class UserList(SafeView):
     def __init__(self,actor,rows):
         super().__init__(timeout=120)
         self.actor,self.rows,self.page=actor,rows,0
@@ -331,30 +357,44 @@ class UserList(discord.ui.View):
     async def detail(self,i,b):
         await i.response.send_modal(UserLookup())
 
-class Panel(discord.ui.View):
+class Panel(SafeView):
     def __init__(self): super().__init__(timeout=None)
     @discord.ui.button(label="출석 체크",custom_id="lp:attendance")
     async def attendance(self,i,b):
-        if await guard(i): await reply(i,"+1,000 TP 지급" if db.attend(i.user.id) else "오늘 이미 출석했습니다.")
+        if not await guard(i): return
+        await i.response.defer(ephemeral=True)
+        await reply(i,"+1,000 TP 지급" if await db_call(db.attend,i.user.id) else "오늘 이미 출석했습니다.")
     @discord.ui.button(label="내 통나무",custom_id="lp:balance")
     async def balance(self,i,b):
         if await guard(i):
-            n,s=db.balance(i.user.id)
+            await i.response.defer(ephemeral=True)
+            n,s=await db_call(db.balance,i.user.id)
             await reply(i,f"보유 {n:,} TP · 누적 음성 {s//60:,}분 {s%60}초 · 다음 지급까지 {(1800-s%1800+59)//60}분")
     @discord.ui.button(label="전체 랭킹",custom_id="lp:rank")
     async def rank(self,i,b):
-        if await guard(i): await reply(i,"\n".join(f"{k}. <@{u}> · {n:,} TP" for k,(u,n) in enumerate(db.ranking(),1)) or "기록 없음")
+        if not await guard(i): return
+        await i.response.defer(ephemeral=True)
+        rows=await db_call(db.ranking)
+        await reply(i,"\n".join(f"{k}. <@{u}> · {n:,} TP" for k,(u,n) in enumerate(rows,1)) or "기록 없음")
     @discord.ui.button(label="예측 기록",custom_id="lp:history")
     async def history(self,i,b):
         if not await guard(i): return
-        with db.tx() as c:
+        await i.response.defer(ephemeral=True)
+        with db.tx(write=False) as c:
             rows=list(c.execute("SELECT question,status,winner,a,b FROM prediction WHERE status IN ('settled','cancelled') ORDER BY id DESC LIMIT 8"))
         await reply(i,"\n".join(f"{r[0][:100]} · "+("환불" if r[1]=="cancelled" else r[3+r[2]]) for r in rows) or "기록 없음")
     @discord.ui.button(label="예측 시작 / 관리",style=discord.ButtonStyle.success,custom_id="lp:manage")
     async def manage(self,i,b):
-        if not await guard(i,True): return
-        p=db.active()
-        if p: await reply(i,p["question"],view=Manage(p["id"]))
+        if not await guard(i): return
+        # A modal must be the initial response; bound the read, not the modal.
+        try:
+            p=await asyncio.wait_for(db_call(db.active),timeout=1.5)
+        except (TimeoutError, sqlite3.OperationalError) as error:
+            await interaction_error(i,error)
+            return
+        if p:
+            if admin(i): await reply(i,p["question"],view=Manage(p["id"]))
+            else: await reply(i,"이미 진행 중인 예측이 있습니다.")
         else: await i.response.send_modal(CreateModal())
     @discord.ui.button(label="통나무 지급 / 회수",custom_id="lp:grant")
     async def grant(self,i,b):
@@ -362,14 +402,16 @@ class Panel(discord.ui.View):
     @discord.ui.button(label="사용자 조회",custom_id="lp:lookup")
     async def lookup(self,i,b):
         if await guard(i,True):
-            with db.tx() as c:
+            await i.response.defer(ephemeral=True)
+            with db.tx(write=False) as c:
                 rows=[tuple(r) for r in c.execute("SELECT uid,balance,seconds FROM users ORDER BY balance DESC,seconds DESC,uid")]
             view=UserList(i.user.id,rows)
             await reply(i,view.content(),view=view if rows else None,delay=125 if rows else 30)
     @discord.ui.button(label="통나무 관리",custom_id="lp:stats")
     async def stats(self,i,b):
         if not await guard(i,True): return
-        with db.tx() as c:
+        await i.response.defer(ephemeral=True)
+        with db.tx(write=False) as c:
             n,total=c.execute("SELECT COUNT(*),COALESCE(SUM(balance),0) FROM users").fetchone()
             held=c.execute("SELECT COALESCE(SUM(s.amount),0) FROM stakes s JOIN prediction p ON p.id=s.pid WHERE p.status IN ('open','closed')").fetchone()[0]
             rows=list(c.execute("SELECT uid,delta,reason FROM ledger WHERE delta!=0 ORDER BY rowid DESC LIMIT 5"))
@@ -412,7 +454,8 @@ async def tick_voice():
             elapsed=max(0,int(now-old))
             credited=min(35,elapsed)
             if credited:
-                db.voice(uid,credited,f"voice:{session}:{uid}:{old}")
+                await db_call(db.voice,uid,credited,f"voice:{session}:{uid}:{old}")
+            if not bot.is_ready(): return
             if uid in current:
                 last[uid]=old+elapsed
             else:
@@ -442,19 +485,18 @@ async def maintenance_once():
     if not bot.is_ready() or not channel: return
     await tick_voice()
     async with lock:
-        p=db.active()
+        p=await db_call(db.active)
         now=int(time.time())
         if p and p["status"]=="open" and p["deadline"] and now>=p["deadline"]:
-            db.close(p["id"])
+            await db_call(db.close,p["id"])
             await render(p["id"])
-        with db.tx() as c:
+        with db.tx(write=False) as c:
             rows=list(c.execute("SELECT id,message FROM prediction WHERE delete_at<=? AND message IS NOT NULL",(now,)))
         for pid,mid in rows:
             m=await fetch_message(mid)
             if m: await m.delete()
-            with db.tx() as c:
-                c.execute("UPDATE prediction SET message=NULL WHERE id=?",(pid,))
-        if await fetch_message(get_setting("panel")) is None: await panel()
+            await db_call(update_prediction_message,pid,None)
+        if await fetch_message(await db_call(get_setting,"panel")) is None: await panel()
 
 @maintenance.error
 async def maintenance_error(e):
@@ -465,6 +507,12 @@ async def on_ready():
     global channel
     channel=bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
     if not isinstance(channel,discord.TextChannel): raise RuntimeError("전용 텍스트 채널 필요")
+    if not getattr(bot,"lp_registered",False):
+        bot.add_view(Panel())
+        bot.lp_registered=True
+        logging.info("LOG_POWER_BUTTONS_REGISTERED")
+        p=await db_call(db.active)
+        if p and p["status"] in ("open","closed") and p["message"]: bot.add_view(BetView(p["id"]),message_id=int(p["message"]))
     if not getattr(bot,"ratings_registered",False):
         try:
             await install_ratings(bot, ratings, channel.guild)
@@ -472,14 +520,9 @@ async def on_ready():
             logging.info("MESSAGE_RATING_REGISTERED")
         except Exception:
             logging.exception("message rating registration failed; points service continues")
-    if not getattr(bot,"lp_registered",False):
-        bot.add_view(Panel())
-        bot.lp_registered=True
-        p=db.active()
-        if p and p["status"] in ("open","closed") and p["message"]: bot.add_view(BetView(p["id"]),message_id=int(p["message"]))
     async with lock:
         await panel()
-        p=db.active()
+        p=await db_call(db.active)
         if p: await render(p["id"])
     last.clear()
     await tick_voice()

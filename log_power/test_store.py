@@ -42,4 +42,12 @@ class TestStore(unittest.TestCase):
             self.assertEqual(tuple(row),("settled",400))
         with self.assertRaises(ValueError):
             self.s.settle(p,0,101,"admin",auto_close=True)
+    def test_read_while_writer_holds_lock(self):
+        # An external writer must not prevent an ordinary panel read.
+        self.s.attend("1")
+        with self.s.tx() as writer:
+            writer.execute("UPDATE users SET balance=1500 WHERE uid='1'")
+            self.assertEqual(self.s.balance("1"),(1000,0))
+            self.assertIsNone(self.s.active())
+        self.assertEqual(self.s.balance("1"),(1500,0))
 if __name__=="__main__": unittest.main()

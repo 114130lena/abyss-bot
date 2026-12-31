@@ -1,0 +1,21 @@
+name: 통나무 파워 버튼 회귀 테스트
+on:
+  push:
+    branches: ['fix/log-power-button-recovery']
+  pull_request:
+    branches: ['fix/log-power-voice']
+    paths: ['log_power/**', '.github/workflows/log-power-deploy.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r log_power/requirements.txt
+      - run: python -m compileall -q log_power
+      - run: python -m unittest -v log_power.test_store log_power.test_router log_power.test_buttons

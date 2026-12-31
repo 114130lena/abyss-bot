@@ -1,6 +1,6 @@
 """Independent SQLite ledger for non-redeemable community points."""
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 
 CHANNEL_ID = 1575809466576932904
@@ -9,6 +9,9 @@ KST = timezone(timedelta(hours=9))
 class Store:
     def __init__(self, path):
         self.path = path
+        # WAL permits existing export/backup readers and the bot writer to coexist.
+        with closing(sqlite3.connect(self.path, timeout=15)) as c:
+            c.execute("PRAGMA journal_mode=WAL")
         with self.tx() as c:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS users(uid TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0 CHECK(balance>=0), seconds INTEGER NOT NULL DEFAULT 0);
@@ -19,11 +22,11 @@ class Store:
             CREATE TABLE IF NOT EXISTS stakes(pid INTEGER,uid TEXT,side INTEGER CHECK(side IN (0,1)),amount INTEGER CHECK(amount>0),PRIMARY KEY(pid,uid));
             """)
     @contextmanager
-    def tx(self):
-        c=sqlite3.connect(self.path, timeout=15)
+    def tx(self, write=True):
+        c=sqlite3.connect(self.path, timeout=15 if write else 1)
         c.row_factory=sqlite3.Row
         try:
-            c.execute("BEGIN IMMEDIATE")
+            c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield c
             c.commit()
         except BaseException:
@@ -62,11 +65,11 @@ class Store:
         with self.tx() as c:
             return sum(self.change(c,u,amount,f"{key}:{u}",reason,str(actor)) for u in sorted(set(map(str,uids))))
     def balance(self,uid):
-        with self.tx() as c:
+        with self.tx(write=False) as c:
             r=c.execute("SELECT balance,seconds FROM users WHERE uid=?",(str(uid),)).fetchone()
             return tuple(r) if r else (0,0)
     def ranking(self):
-        with self.tx() as c:
+        with self.tx(write=False) as c:
             return [tuple(r) for r in c.execute("SELECT uid,balance FROM users ORDER BY balance DESC,uid LIMIT 10")]
     def create(self,q,a,b,deadline):
         if not q.strip() or not a.strip() or not b.strip() or a.strip()==b.strip():
@@ -76,11 +79,11 @@ class Store:
                 raise ValueError("진행 중인 예측이 있습니다.")
             return c.execute("INSERT INTO prediction(question,a,b,status,deadline) VALUES(?,?,?,'open',?)",(q,a,b,deadline)).lastrowid
     def active(self):
-        with self.tx() as c:
+        with self.tx(write=False) as c:
             r=c.execute("SELECT * FROM prediction WHERE status IN ('open','closed') ORDER BY id DESC LIMIT 1").fetchone()
             return dict(r) if r else None
     def totals(self,pid):
-        with self.tx() as c:
+        with self.tx(write=False) as c:
             out=[0,0]
             for side,amount in c.execute("SELECT side,SUM(amount) FROM stakes WHERE pid=? GROUP BY side",(pid,)):
                 out[side]=amount
