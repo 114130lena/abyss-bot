@@ -45,6 +45,10 @@ jobs:
           p=base/"log_power/bot.py"
           if p.exists(): j["bot_sha256"]=hashlib.sha256(p.read_bytes()).hexdigest()
           log=subprocess.run(["sudo","journalctl","-u","abyss-log-power","--since","48 hours ago","--no-pager","-o","cat"],capture_output=True,text=True).stdout
+          import re
+          j["sqlite_error_kinds"] = {kind: log.count(kind) for kind in ["database is locked","database table is locked","unable to open database file","disk I/O error","readonly database","database or disk is full"]}
+          j["callback_errors"] = re.findall(r"Ignoring exception in view [^\n]*?item <Button [^\n]*?label=([\x27\x22][^\x27\x22\n]{1,50}[\x27\x22])", log)[-10:]
+          j["trace_functions"] = re.findall(r"File [^\n]*?/log_power/([a-z_]+\.py)\x22, line (\d+), in ([a-zA-Z_]+)", log)[-60:]
           for needle in ["Traceback","Ignoring exception in","Gateway","RESUMED","MESSAGE_RATING_REGISTERED","VOICE_ELIGIBLE_COUNT","OperationalError","Unknown interaction","InteractionResponded","Forbidden","LoginFailure","ModuleNotFoundError","TypeError","AttributeError","HTTPException","429"]:
               j[needle]=log.count(needle)
           with sqlite3.connect("file:/home/ubuntu/abyss-log-power/data/points.sqlite3?mode=ro",uri=True) as c:
