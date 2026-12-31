@@ -47,6 +47,36 @@ class NotificationPolishTests(unittest.TestCase):
                     self.assertIn(label + " 시간 정보 없음", str(parts))
                     self.assertLessEqual(len(parts), 10)
 
+    def test_timestamp_divider_survives_full_card_component_budget(self):
+        for platform, replay, label in (
+            ("cafe", False, "작성"), ("x", False, "작성"),
+            ("x", False, "리트윗"), ("x", False, "리트윗 감지"),
+            ("x", False, "스페이스 시작"), ("youtube", False, "업로드"),
+            ("chzzk", False, "방송 시작"), ("chzzk", True, "등록")):
+            for creator in ("하나요 히요리", "사키하네 후야"):
+                for date in ("2026-12-30T18:00:00+09:00", ""):
+                    with self.subTest(platform=platform, label=label, creator=creator, date=date):
+                        card = alert(platform, creator,
+                                     banner="https://example.com/banner.jpg",
+                                     avatar="https://example.com/profile.jpg",
+                                     role_id="123456789", title="제목", body="본문",
+                                     url="https://example.com/post",
+                                     images=["https://example.com/photo.jpg"],
+                                     replay=replay, date_label=label, date=date,
+                                     schedule_events=[], source_button_label="원문 보기")
+                        parts = card["components"][-1]["components"]
+                        timestamp = _source_timestamp(date, label)
+                        stamp_index = next(i for i, part in enumerate(parts)
+                                           if part.get("content") == timestamp)
+                        self.assertGreater(stamp_index, 0)
+                        self.assertEqual(parts[stamp_index - 1]["type"], 14)
+                        self.assertTrue(parts[stamp_index - 1]["divider"])
+                        self.assertLessEqual(len(parts), 10)
+                        self.assertIn("본문", str(parts))
+                        self.assertIn("https://example.com/photo.jpg", str(parts))
+                        self.assertIn("https://example.com/banner.jpg", str(parts))
+                        self.assertIn("원문 보기", str(parts))
+
     def test_timestamp_is_not_an_editable_body(self):
         parts = [{"type":10,"content":"## [notice](https://example.com)"},
                  {"type":10,"content":"<t:1798606800:f>에 작성됨"}]
