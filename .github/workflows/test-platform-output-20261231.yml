@@ -1,4 +1,4 @@
-name: '검증 · 플랫폼별 실전 알림 출력 (격리 테스트)'
+name: '검증 · 전송된 플랫폼 알림 읽기 전용 상세 감사'
 on:
   push:
     branches: ['test/platform-output-20261231']
@@ -6,12 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  inspect:
     if: github.actor == github.repository_owner
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - name: Send and read back test-thread notifications using deployed code
+      - name: Read existing Discord test messages and media metadata without sending
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
@@ -25,132 +25,80 @@ jobs:
           ssh -i ~/.ssh/abyss_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
           set -eu
           cd /home/ubuntu/chzzk-bot
-          if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv-test/bin/python; fi
-          "$PY" - <<'PY'
-          import os, sys, time, logging, re
-          from datetime import datetime, timedelta
-          from zoneinfo import ZoneInfo
-          from pathlib import Path
-          from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
-          from contextlib import ExitStack
-          from unittest.mock import patch
-          import requests
+          .venv/bin/python - <<'PY'
+          import os,json,requests
+          from urllib.parse import urlsplit,urlunsplit
           from dotenv import load_dotenv
+          from concurrent.futures import ThreadPoolExecutor
           load_dotenv('.env')
-          logging.disable(logging.CRITICAL)
-          from discord_v2 import alert, _source_timestamp
-          from creator_profiles import handle, avatar
-          from creator_groups import CHZZK_GROUPS
-          from banner_manager import get_banner
-          from resilience import send_webhook
+          thread='1566335914500816988'
+          cases={
+            'live':'1588065967890632776',
+            'replay':'1588065980599246848',
+            'youtube':'1588065992179974234',
+            'cafe':'1588066002997092445',
+            'x-original':'1588066015491923991',
+            'x-repost':'1588066026241654825',
+            'x-space-live':'1588066038585630821',
+            'x-space-scheduled':'1588066049448878205',
+            'fanart':'1588066067438108796'}
+          raw=(os.getenv('TEST_DISCORD_WEBHOOK_URL') or os.getenv('DISCORD_WEBHOOK_URL','')).strip()
+          p=urlsplit(raw)
+          assert p.scheme=='https' and p.hostname in ('discord.com','discordapp.com')
+          base=urlunsplit((p.scheme,p.netloc,p.path.rstrip('/'),'',''))
           from test_image_card import TEST_THREAD_ID
-          thread = '1566335914500816988'
-          assert str(TEST_THREAD_ID) == thread, 'test thread ID mismatch'
-          revision = Path('.deploy-staging/deployed_revision')
-          if not revision.is_file(): revision=Path('.deployed_revision')
-          print('DEPLOYED_REVISION',revision.read_text().strip(),flush=True)
-          raw = (os.getenv('TEST_DISCORD_WEBHOOK_URL') or os.getenv('DISCORD_WEBHOOK_URL','')).strip()
-          assert raw, 'no configured webhook for fixed test thread'
-          parsed=urlsplit(raw)
-          assert parsed.scheme=='https' and parsed.hostname in ('discord.com','discordapp.com') and re.fullmatch(r'/api/(?:v\d+/)?webhooks/\d+/[^/]+/?',parsed.path),'invalid test webhook'
-          base=urlunsplit((parsed.scheme,parsed.netloc,parsed.path.rstrip('/'),'',''))
-          q=dict(parse_qsl(parsed.query))
-          # Discard any configured live thread; target is always the fixed test-only thread.
-          dest=base+'?'+urlencode({'thread_id':thread,'wait':'true'})
-          token=os.getenv('DISCORD_BOT_TOKEN','').strip()
-          try:
-              assert token, 'bot token required to verify test destination before any write'
-              if token:
-                  ch=requests.get('https://discord.com/api/v10/channels/'+thread,headers={'Authorization':'Bot '+token},timeout=15)
-                  assert ch.status_code==200,'test thread lookup HTTP '+str(ch.status_code)
-                  channel=ch.json()
-                  assert channel.get('id')==thread and channel.get('type') in (10,11,12),'not designated test thread'
-                  wh=requests.get(base,timeout=15)
-                  assert wh.status_code==200,'test webhook lookup HTTP '+str(wh.status_code)
-                  assert wh.json().get('channel_id')==channel.get('parent_id'),'webhook not in test thread parent'
-              print('TEST_DESTINATION',thread,flush=True)
-          except requests.RequestException as e:
-              raise SystemExit('Test destination lookup failed: '+type(e).__name__) from None
-          now=datetime.now(ZoneInfo('Asia/Seoul')).replace(second=0,microsecond=0)
-          stamp=now.isoformat()
-          thumb='https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg'
-          def url(group,platform):
-              user='HanayoHiyori' if group=='hanayo' else 'SakihaneHuya'
-              if platform=='chzzk':
-                  return 'https://chzzk.naver.com/'+next(k for k,v in CHZZK_GROUPS.items() if v==group)
-              if platform=='youtube': return 'https://www.youtube.com/@'+('HanayoHiyori' if group=='hanayo' else 'Sakihanechannel')
-              if platform=='cafe': return 'https://cafe.naver.com/f-e/cafes/29424353'
-              return 'https://x.com/'+user
-          events=[{'date':now.date().isoformat(),'status':'scheduled','time':'18:00','kind':'📺 방송 예고'},
-                  {'date':(now+timedelta(days=1)).date().isoformat(),'status':'break','kind':'🌙 휴방 안내'}]
-          cases=[
-            ('live','hanayo','chzzk','방송 시작','🟢 CHZZK · LIVE',dict(title='[출력 테스트] 치지직 라이브',category='Just Chatting',media_url=thumb)),
-            ('replay','hanayo','chzzk','등록','🟢 CHZZK · 다시보기',dict(title='[출력 테스트] 치지직 다시보기',category='Just Chatting',replay=True,media_url=thumb)),
-            ('youtube','sakihane','youtube','업로드','🔴 YOUTUBE',dict(title='[출력 테스트] 유튜브 영상',media_url=thumb)),
-            ('cafe','sakihane','cafe','작성','🟢 NAVER CAFE',dict(title='[출력 테스트] 카페 방송 일정',body='테스트 공지입니다. 실제 방송 일정이 아닙니다.',schedule_events=events,images=[thumb])),
-            ('x-original','hanayo','x','작성','🔵 X',dict(title='[출력 테스트] X 일반 게시글',body='본문 및 첨부 이미지 위치 확인용입니다.',images=[thumb])),
-            ('x-repost','sakihane','x','리트윗','🔵 X',dict(title='🔁 X 리트윗 · @artist [출력 테스트]',body='리트윗 원문 본문 위치를 확인합니다.',images=[thumb],source_button_label='원문 보기')),
-            ('x-space-live','hanayo','x','스페이스 시작','🔵 X',dict(title='🎙️ X SPACE · LIVE · [출력 테스트]',body='실시간 스페이스 시작 알림 테스트입니다.')),
-            ('x-space-scheduled','sakihane','x','스페이스 예정','🔵 X',dict(title='📅 X SPACE · 예정 · [출력 테스트]',body='예정된 스페이스 등록 알림 테스트입니다.')),
-            ('fanart','hanayo','chzzk','방송 시작','🟢 CHZZK · LIVE',dict(title='[출력 테스트] 팬아트 하단 표시',category='Just Chatting')),
-          ]
-          def verify(m,expected_stamp,label,creator,kind):
-              assert m.get('flags',0)&32768,'missing V2'
-              containers=[c for c in m.get('components',[]) if c.get('type')==17]
-              assert len(containers)==1,'missing container'
-              parts=containers[0]['components']
-              texts=[p.get('content','') for p in parts]
-              section=next((p for p in parts if p.get('type')==9),{})
-              assert creator in str(section.get('components')),'creator header mismatch'
-              assert section.get('accessory',{}).get('media',{}).get('url'),'profile missing'
-              assert any(label in t for t in texts),'platform label missing'
-              ix=next((i for i,t in enumerate(texts) if expected_stamp in t),-1)
-              assert ix>0 and parts[ix-1].get('type')==14 and parts[ix-1].get('divider'),'missing timestamp divider'
-              assert all(p.get('type')!=14 for p in parts[ix+1:]),'extra divider after timestamp'
-              footer=next((i for i in range(ix+1,len(parts)) if '공식 채널' in texts[i] or 'FAN ART' in texts[i]),-1)
-              assert footer>ix and footer+1<len(parts) and parts[footer+1].get('type')==12,'footer missing'
-              labels=[b.get('label') for p in parts if p.get('type')==1 for b in p.get('components',[])]
-              assert all(b in labels for b in ['CHZZK','CAFE','X','YouTube']),'official link missing'
-              if kind=='x-repost': assert '원문 보기' in labels,'repost link missing'
-              art='FAN ART' in texts[footer]
-              if art: assert '원본 게시물' in labels,'fanart credit link missing'
-              if kind=='fanart' and not art: raise AssertionError('fanart fallback banner only')
-              return {'divider_before':True,'divider_after':False,'footer':'fanart' if art else 'banner','buttons':labels,'media':sum(len(p.get('items',[])) for p in parts if p.get('type')==12),'stamp':expected_stamp}
-          prepared=[]
-          for case,group,platform,clock,label,kwargs in cases:
-              creator='하나요 히요리' if group=='hanayo' else '사키하네 후야'
-              date=(now+timedelta(hours=1)).isoformat() if clock=='스페이스 예정' else stamp
-              data=alert(platform,creator,banner=get_banner(group),role_id='',date=date,date_label=clock,url=url(group,platform),handle=handle(group),avatar=avatar(group),ping=False,**kwargs)
-              data['allowed_mentions']={'parse':[]}
-              # The fanart test relies on real eligible production artwork and is checked after transport.
-              verify(data,_source_timestamp(date,clock),label,creator,'preflight' if case=='fanart' else case)
-              prepared.append((case,creator,group,label,_source_timestamp(date,clock),data))
-          ok=0
-          failed=[]
-          with ExitStack() as guard:
-              # Do not consume original events, media rotation or production metrics.
-              for target in ['random_media.mark_delivered','fanart_url_media.mark_delivered','delivery_latency.record_stages','delivery_latency.record_transport','delivery_latency.record_source_lag','delivery_review.record']:
-                  guard.enter_context(patch(target,return_value=None))
-              for case,creator,group,label,expected,data in prepared:
-                  try:
-                      receipt=send_webhook(dest,data,attempts=1)
-                      assert receipt and receipt.get('channel_id')==thread,'no confirmed test receipt'
-                      mid=receipt['id']
-                      print('SENT',case,mid,flush=True)
-                      response=requests.get(base+'/messages/'+mid,params={'thread_id':thread},timeout=15)
-                      assert response.status_code==200,'message readback HTTP '+str(response.status_code)
-                      m=response.json()
-                      assert m.get('id')==mid and m.get('channel_id')==thread,'Discord readback identity mismatch'
-                      assert not m.get('mention_roles') and not m.get('mention_everyone'),'unexpected mentions'
-                      result=verify(m,expected,label,creator,case)
-                      print('VERIFIED',case,mid,result,flush=True)
-                      ok+=1
-                  except (Exception,) as e:
-                      # Never print an exception containing a tokenized webhook URL.
-                      print('FAILED',case,type(e).__name__,str(e) if isinstance(e,AssertionError) else '',flush=True)
-                      failed.append(case)
-                  time.sleep(1)
-          print('TEST_SUMMARY',ok,'/',len(cases),'failed',failed,flush=True)
-          if failed: sys.exit(1)
+          assert str(TEST_THREAD_ID)==thread
+          allowed={'cdn.discordapp.com','media.discordapp.net'}
+          links={}
+          def linkinfo(url):
+              p=urlsplit(url or '')
+              return {'host':p.hostname,'path':p.path if p.hostname in ('chzzk.naver.com','www.youtube.com','x.com','cafe.naver.com') else ''}
+          def media(v):
+              u=v.get('url','')
+              proxy=v.get('proxy_url','')
+              target=proxy if urlsplit(proxy).hostname in allowed else u if urlsplit(u).hostname in allowed else ''
+              key=''
+              if target:
+                  key=str(len(links)+1)
+                  links[key]=target
+              return {'host':urlsplit(u).hostname,'proxy_host':urlsplit(proxy).hostname,'width':v.get('width'),'height':v.get('height'),'content_type':v.get('content_type'),'probe':key}
+          def component(part):
+              k=part.get('type')
+              result={'type':k}
+              if k==10: result['content']=part.get('content','')[:2000]
+              if k==14: result.update(divider=part.get('divider'),spacing=part.get('spacing'))
+              if k==9:
+                  result['header']=[component(x) for x in part.get('components',[])]
+                  result['profile']=media(part.get('accessory',{}).get('media',{}))
+              if k==12:
+                  result['items']=[{'description':x.get('description'),'media':media(x.get('media',{}))} for x in part.get('items',[])]
+              if k==1:
+                  result['buttons']=[{'label':b.get('label'),'destination':linkinfo(b.get('url'))} for b in part.get('components',[])]
+              return result
+          def probe(item):
+              key,u=item
+              try:
+                  with requests.get(u,headers={'Range':'bytes=0-63'},stream=True,timeout=10,allow_redirects=False) as r:
+                      return key,{'http':r.status_code,'content_type':r.headers.get('Content-Type')}
+              except requests.RequestException as e:
+                  return key,{'error':type(e).__name__}
+          failures=[]
+          for case,mid in cases.items():
+              try:
+                  response=requests.get(base+'/messages/'+mid,params={'thread_id':thread},timeout=15)
+                  assert response.status_code==200,'HTTP '+str(response.status_code)
+                  m=response.json()
+                  assert m.get('id')==mid and m.get('channel_id')==thread
+                  containers=[x for x in m.get('components',[]) if x.get('type')==17]
+                  result={'case':case,'id':mid,'flags':m.get('flags'),'accent':containers[0].get('accent_color'),'role_mentions':m.get('mention_roles'),'everyone':m.get('mention_everyone'),'components':[component(c) for c in containers[0]['components']],'attachments':[{'filename':a.get('filename'),'size':a.get('size'),'content_type':a.get('content_type'),'width':a.get('width'),'height':a.get('height')} for a in m.get('attachments',[])]}
+                  print('AUDIT '+json.dumps(result,ensure_ascii=False),flush=True)
+              except Exception as e:
+                  failures.append(case)
+                  print('AUDIT_FAILED',case,type(e).__name__,str(e) if isinstance(e,AssertionError) else '',flush=True)
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              for key,result in pool.map(probe,links.items()):
+                  print('MEDIA_PROBE',key,json.dumps(result),flush=True)
+          print('AUDIT_SUMMARY',len(cases)-len(failures),'/',len(cases),flush=True)
+          if failures: raise SystemExit(1)
           PY
           REMOTE
