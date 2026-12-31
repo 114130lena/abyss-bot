@@ -163,6 +163,21 @@ def cafe_webhook_identity(configured):
     if thread and not thread.isdigit(): return None
     return m[1], "https://discord.com/api/v10/webhooks/"+m[1]+"/"+m[2], thread
 
+_CAFE_TAG = "**🟢 NAVER CAFE**"
+
+
+def _cafe_title_line(value):
+    """Return the title from either the original or compact platform row."""
+    value = str(value or "")
+    if value.startswith(_CAFE_TAG + "\n"):
+        value = value[len(_CAFE_TAG)+1:]
+    return value if value.startswith("## [") and "\n" not in value else ""
+
+
+def _cafe_title_in_layout(old, title):
+    return (_CAFE_TAG + "\n" if str(old).startswith(_CAFE_TAG + "\n") else "") + title
+
+
 def _cafe_parts(components,source):
     """Require exactly one matching Cafe title in a single V2 container."""
     if not isinstance(components,list): return None
@@ -170,11 +185,9 @@ def _cafe_parts(components,source):
     if len(boxes)!=1: return None
     parts=boxes[0].get("components")
     if not isinstance(parts,list): return None
-    if not any(c.get("type")==10 and c.get("content")=="**🟢 NAVER CAFE**" for c in parts): return None
+    if not any(c.get("type")==10 and str(c.get("content","")).split("\n",1)[0]==_CAFE_TAG for c in parts): return None
     titles=[i for i,c in enumerate(parts) if c.get("type")==10
-            and str(c.get("content","")).startswith("## [")
-            and str(c.get("content","")).endswith("]("+source+")")
-            and "\n" not in c.get("content","")]
+            and _cafe_title_line(c.get("content")).endswith("]("+source+")")]
     if len(titles)!=1: return None
     return parts,titles[0]
 
@@ -401,17 +414,25 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
         ob=_cafe_body_index(old_parts,oi); db=_cafe_body_index(desired_parts,di)
         old_body=old_parts[ob]["content"] if ob is not None else ""
         new_body=desired_parts[db]["content"] if db is not None else ""
-        same_text = old_parts[oi]["content"]==desired_parts[di]["content"] and old_body==new_body
+        new_title = _cafe_title_line(desired_parts[di]["content"])
+        same_text = _cafe_title_line(old_parts[oi]["content"])==new_title and old_body==new_body
         incomplete_media = any(_discord_attachment_url(v.get("url"))
                                and not (v.get("width") and v.get("height"))
                                for v in _cafe_media_slots(original.get("components", [])))
         if same_text and not incomplete_media:
             return "unchanged"
-        old_parts[oi]["content"]=desired_parts[di]["content"]
+        old_parts[oi]["content"]=_cafe_title_in_layout(old_parts[oi]["content"], new_title)
         if ob is not None and db is not None: old_parts[ob]["content"]=new_body
         elif ob is not None: old_parts.pop(ob)
         elif db is not None:
-            if len(old_parts)>=10: return "layout_unverified"
+            if len(old_parts)>=10:
+                # Preserve both separators when adding a body to an older full
+                # card. Only combine the exact adjacent platform/title rows.
+                if oi<1 or old_parts[oi-1].get("content")!=_CAFE_TAG:
+                    return "layout_unverified"
+                old_parts[oi-1]["content"]=_CAFE_TAG+"\n"+new_title
+                old_parts.pop(oi)
+                oi-=1
             old_parts.insert(oi+1,{"type":10,"content":new_body})
         attachments=original.get("attachments") or []
         writable=_writable_cafe_components(original["components"],attachments)
@@ -440,7 +461,7 @@ def cafe_existing_message(receipt,configured,source,target,*,get=requests.get,pa
             if str(ack.get("id"))!=mid or not match: return "edit_unverified"
             parts,j=match
             bi=_cafe_body_index(parts,j)
-            if parts[j]["content"]!=desired_parts[di]["content"] or (parts[bi]["content"] if bi is not None else "")!=new_body:
+            if _cafe_title_line(parts[j]["content"])!=new_title or (parts[bi]["content"] if bi is not None else "")!=new_body:
                 return "edit_unverified"
             actual_ids={str(a.get("id")) for a in ack.get("attachments") or []}
             if not {a["id"] for a in retained}.issubset(actual_ids):

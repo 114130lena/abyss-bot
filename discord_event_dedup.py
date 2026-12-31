@@ -222,8 +222,10 @@ def _receipt_matches(message, spec, wid, channel):
     accepted_tags = tuple("**"+label+"**" for label in X_PLATFORM_LABELS) if is_x else (tag,)
     if not any(t.startswith("## "+creator) for t in texts) or not any(t.startswith(accepted_tags) for t in texts): return False
     for t in texts:
-        if t.startswith("## ["):
-            for url in re.findall(r"\]\((https://[^)\s]+)\)",t.split("\n",1)[0]):
+        lines = t.split("\n")
+        headline = lines[1] if len(lines)>1 and lines[0] in accepted_tags else lines[0]
+        if headline.startswith("## ["):
+            for url in re.findall(r"\]\((https://[^)\s]+)\)",headline):
                 if re.fullmatch(source,url,re.I if is_x else 0): return True
     return any(n.get("type")==2 and n.get("label")==button and re.fullmatch(source,str(n.get("url","")),re.I if is_x else 0) for n in nodes)
 

@@ -312,8 +312,10 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
                                      "description": creator + " 프로필 사진"}})
     else:
         pieces.append(text(identity))
-    pieces.append(separator())
-    pieces.append(text("**🟢 CHZZK · LIVE**" if platform == "chzzk" and not replay else "**" + tag + "**"))
+    header_divider = separator()
+    pieces.append(header_divider)
+    platform_row = text("**🟢 CHZZK · LIVE**" if platform == "chzzk" and not replay else "**" + tag + "**")
+    pieces.append(platform_row)
     if platform == "x" and not title:
         title, body = _x_headline(body)
     if title:
@@ -463,21 +465,16 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
             buttons.insert(0, {"type": 2, "style": 5, "label": source_button_label[:80], "url": url})
         if buttons:
             pieces.append({"type": 1, "components": buttons})
-    # Discord containers are limited to 10 direct components; avoid API rejection.
-    # Prefer dropping optional separators if posts contain many independent fields.
-    while len(pieces) > 10:
-        for index in range(len(pieces) - 1, -1, -1):
-            if pieces[index]["type"] == 14 and pieces[index] is not timestamp_divider:
-                pieces.pop(index)
-                break
-        else:
-            # When a long post exceeds the limit, merge neighboring text displays.
-            for index in range(len(pieces) - 2):
-                if pieces[index]["type"] == 10 and pieces[index+1]["type"] == 10:
-                    pieces[index]["content"] += "\n" + pieces.pop(index+1)["content"]
-                    break
-            else:
-                raise ValueError("Too many Discord V2 components")
+    # Discord containers have a ten-component budget. Keep both meaningful
+    # dividers and the separately editable body, timestamp and media footer.
+    # In a full card, the adjacent platform label and title share a text
+    # display, with the same visual newline and Markdown heading.
+    if len(pieces) > 10:
+        index = next(i for i, part in enumerate(pieces) if part is platform_row)
+        if index+1 < len(pieces) and pieces[index+1]["type"] == 10:
+            platform_row["content"] += "\n" + pieces.pop(index+1)["content"]
+    if len(pieces) > 10:
+        raise ValueError("Too many Discord V2 components")
     outer = []
     if role_id:
         outer.append(text("<@&" + role_id + ">" if ping else "[테스트] 멘션 비활성화"))

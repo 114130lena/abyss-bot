@@ -88,7 +88,7 @@ def _repost_display(group, post):
     original = original or next(iter(originals), None)
     target = original or next((value for value in candidates if value), None)
     author = original[0] if original else marker_author
-    title = "🔁 X 리트윗" + (" · @" + author if author else "")
+    title = "🔁 리트윗" + (" · @" + author if author else "")
     if not body.strip() and title_prefix:
         body = rss_title
         prefix = title_prefix

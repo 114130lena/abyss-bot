@@ -68,7 +68,9 @@ class NotificationPolishTests(unittest.TestCase):
                         timestamp = _source_timestamp(date, label)
                         stamp_index = next(i for i, part in enumerate(parts)
                                            if part.get("content") == timestamp)
-                        self.assertGreater(stamp_index, 0)
+                        self.assertGreater(stamp_index, 1)
+                        self.assertEqual(parts[1]["type"], 14)
+                        self.assertTrue(parts[1]["divider"])
                         self.assertEqual(parts[stamp_index - 1]["type"], 14)
                         self.assertTrue(parts[stamp_index - 1]["divider"])
                         self.assertFalse(any(p["type"] == 14 for p in parts[stamp_index+1:]))
@@ -122,6 +124,57 @@ class NotificationPolishTests(unittest.TestCase):
             self.assertIn("FAN ART", parts[index+1]["content"])
             self.assertIn("https://pbs.twimg.com/media/art.jpg", str(parts[index+2]))
             self.assertIn("원본 게시물", str(parts[-1]))
+
+    def test_compact_cafe_title_and_body_are_editable_and_legacy_compatible(self):
+        import discord_message_sync as sync
+        import discord_event_dedup as dedup
+        url = "https://cafe.naver.com/f-e/cafes/29424353/articles/123?menuid=431"
+        compact = alert("cafe", "하나요 히요리", banner="https://example.com/banner.jpg",
+                        avatar="https://example.com/avatar.jpg", title="공지", body="본문",
+                        images=["https://example.com/image.jpg"], url=url, schedule_events=[])
+        legacy = copy.deepcopy(compact)
+        parts, i = sync._cafe_parts(compact["components"], url)
+        self.assertTrue(parts[i]["content"].startswith("**🟢 NAVER CAFE**\n## ["))
+        self.assertEqual(parts[sync._cafe_body_index(parts, i)]["content"], "본문")
+        self.assertEqual(len(parts), 10)
+        self.assertEqual(parts[1]["type"], 14)
+        old = legacy["components"][-1]["components"]
+        old.pop(1)
+        old[i-1]["content"] = "**🟢 NAVER CAFE**"
+        old.insert(i, {"type":10,"content":"## [공지]("+url+")"})
+        p, j = sync._cafe_parts(legacy["components"], url)
+        title = sync._cafe_title_line(parts[i]["content"])
+        self.assertEqual(sync._cafe_title_line(p[j]["content"]), title)
+        self.assertEqual(sync._cafe_title_in_layout(p[j]["content"], title), title)
+        self.assertEqual(sync._cafe_title_in_layout(parts[i]["content"], title), parts[i]["content"])
+        for payload in (compact, legacy):
+            payload.update(webhook_id="111", channel_id="222")
+            self.assertTrue(dedup._receipt_matches(payload, dedup._official_source("cafe:431:123"), "111", "222"))
+            self.assertFalse(dedup._receipt_matches(payload, dedup._official_source("cafe:431:124"), "111", "222"))
+
+    def test_full_x_title_remains_exact_receipt_with_video_fallback(self):
+        import discord_event_dedup as dedup
+        url = "https://x.com/HanayoHiyori/status/12345"
+        card = alert("x", "하나요 히요리", banner="https://example.com/banner.jpg",
+                     avatar="https://example.com/avatar.jpg", title="공식 게시글", body="본문",
+                     images=["https://example.com/image.jpg"], url=url)
+        card.update(webhook_id="111",channel_id="222")
+        parts = card["components"][-1]["components"]
+        self.assertEqual(parts[1]["type"], 14)
+        platform = next(p for p in parts if p.get("content","").startswith("**🔵 X**"))
+        self.assertIn("\n## [", platform["content"])
+        platform["content"] += "\n▶️ [원본 X 영상 보기]("+url+")"
+        self.assertTrue(dedup._receipt_matches(card,dedup._official_source("x-original:hanayohiyori:12345"),"111","222"))
+        self.assertFalse(dedup._receipt_matches(card,dedup._official_source("x-original:hanayohiyori:99999"),"111","222"))
+
+    def test_repost_header_has_no_redundant_platform(self):
+        from x_repost_notifier import _repost_display
+        title, body, url, _, verified = _repost_display("hanayo", {
+            "text":"RT @artist: 원문", "url":"https://x.com/artist/status/123"})
+        self.assertEqual(title, "🔁 리트윗 · @artist")
+        self.assertEqual(body, "원문")
+        self.assertEqual(url, "https://x.com/artist/status/123")
+        self.assertTrue(verified)
 
     def test_timestamp_is_not_an_editable_body(self):
         parts = [{"type":10,"content":"## [notice](https://example.com)"},

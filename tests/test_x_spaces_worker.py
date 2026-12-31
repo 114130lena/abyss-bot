@@ -30,6 +30,8 @@ class XSpacesTests(unittest.TestCase):
             self.assertEqual(render.call_count, 1)
             self.assertEqual(render.call_args.kwargs["role_id"], "")
             self.assertFalse(render.call_args.kwargs["ping"])
+            self.assertEqual(render.call_args.kwargs["title"], "🎙️ 스페이스 · LIVE · 방송 스페이스")
+            self.assertFalse(render.call_args.kwargs.get("body"))
             self.assertEqual(delivered.call_count, 1)
             self.assertEqual(render.call_args.kwargs["date_label"], "스페이스 감지")
             self.assertTrue(render.call_args.kwargs["date"].isdigit())
@@ -59,7 +61,12 @@ class XSpacesTests(unittest.TestCase):
             for call, label, source in zip(delivered.call_args_list, ("스페이스 시작", "스페이스 예정"),
                                            ("2026-12-30T20:00:00+09:00", "2026-12-31T20:00:00+09:00")):
                 self.assertIn(_source_timestamp(source, label), str(call.args[1]["components"]))
-                self.assertNotIn("예정 시작: ",str(call.args[1]["components"]))
+                rendered = str(call.args[1]["components"])
+                self.assertNotIn("예정 시작: ", rendered)
+                self.assertNotIn("X SPACE", rendered)
+                self.assertNotIn("스페이스가 시작되었습니다", rendered)
+                self.assertNotIn("스페이스가 등록되었습니다", rendered)
+                self.assertIn("스페이스 · LIVE" if label=="스페이스 시작" else "스페이스 · 예정", rendered)
 
     def test_main_registers_spaces_only_with_api_credentials(self):
         source = (Path(__file__).resolve().parents[1] / "main.py").read_text("utf-8")

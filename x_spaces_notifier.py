@@ -56,7 +56,7 @@ def check_spaces():
         # On first activation do not flood the channel with existing spaces.
         if not STATE.exists():continue
         url="https://x.com/i/spaces/"+sid
-        title=("🎙️ X SPACE · LIVE" if stage=="live" else "📅 X SPACE · 예정")
+        title=("🎙️ 스페이스 · LIVE" if stage=="live" else "📅 스페이스 · 예정")
         from delivery_latency import parse_source_time
         source_date = space.get("started_at" if stage == "live" else "scheduled_start")
         parsed = parse_source_time(source_date)
@@ -68,8 +68,6 @@ def check_spaces():
             date_label = "스페이스 감지"
         payload=alert("x",NAMES[group],get_banner(group),
             role_id="",title=title+" · "+str(space.get("title") or "제목 없음")[:200],
-            body=("실시간 스페이스가 시작되었습니다." if stage=="live" else
-                  "예정된 스페이스가 등록되었습니다."),
             url=url,handle=handle(group),avatar=avatar(group),ping=False,
             date=display_date,date_label=date_label)
         payload["_abyss_event_key"] = "x-space:" + group + ":" + sid + ":" + stage
