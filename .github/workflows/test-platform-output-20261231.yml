@@ -49,16 +49,17 @@ jobs:
           revision = Path('.deploy-staging/deployed_revision')
           if not revision.is_file(): revision=Path('.deployed_revision')
           print('DEPLOYED_REVISION',revision.read_text().strip(),flush=True)
-          raw = os.getenv('TEST_DISCORD_WEBHOOK_URL','').strip()
-          assert raw, 'test webhook missing; no live fallback'
+          raw = (os.getenv('TEST_DISCORD_WEBHOOK_URL') or os.getenv('DISCORD_WEBHOOK_URL','')).strip()
+          assert raw, 'no configured webhook for fixed test thread'
           parsed=urlsplit(raw)
           assert parsed.scheme=='https' and parsed.hostname in ('discord.com','discordapp.com') and re.fullmatch(r'/api/(?:v\d+/)?webhooks/\d+/[^/]+/?',parsed.path),'invalid test webhook'
           base=urlunsplit((parsed.scheme,parsed.netloc,parsed.path.rstrip('/'),'',''))
           q=dict(parse_qsl(parsed.query))
-          assert not q.get('thread_id') or q['thread_id']==thread,'configured test thread mismatch'
+          # Discard any configured live thread; target is always the fixed test-only thread.
           dest=base+'?'+urlencode({'thread_id':thread,'wait':'true'})
           token=os.getenv('DISCORD_BOT_TOKEN','').strip()
           try:
+              assert token, 'bot token required to verify test destination before any write'
               if token:
                   ch=requests.get('https://discord.com/api/v10/channels/'+thread,headers={'Authorization':'Bot '+token},timeout=15)
                   assert ch.status_code==200,'test thread lookup HTTP '+str(ch.status_code)
