@@ -80,7 +80,7 @@ def describe_x_link_post(body):
             space = _expand_space_shortlink(short)
     if space:
         caption = ("\n\n" + remaining) if remaining else ""
-        return "🎙️ X 스페이스 공유", "🎙️ [스페이스 입장하기](" + space + ")" + caption
+        return "🎙️ 스페이스 공유", "🎙️ [스페이스 입장하기](" + space + ")" + caption
     if link_only or short:
         caption = ("\n\n" + remaining) if remaining else ""
         return "🔗 X 링크 게시물", "링크의 내용을 확인하지 못했습니다. X 원본 게시물에서 확인해 주세요." + caption
