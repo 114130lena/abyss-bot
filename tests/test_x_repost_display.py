@@ -12,7 +12,7 @@ class RepostDisplayTests(unittest.TestCase):
               "source_link":"https://x.com/Goth_lukuru/status/2137114009681662060",
               "url":"https://x.com/HanayoHiyori/status/999","id":"999"}
         title, text, url, target, verified = repost._repost_display("hanayo",post)
-        self.assertEqual(title,"🔁 X 리트윗 · @Goth_lukuru")
+        self.assertEqual(title,"🔁 리트윗 · @Goth_lukuru")
         self.assertEqual(text,body)
         self.assertEqual(url,post["source_link"])
         self.assertTrue(verified)
@@ -22,7 +22,7 @@ class RepostDisplayTests(unittest.TestCase):
         post={"text":"RT @gamtae0217: "+body,"rss_title":"RT @gamtae0217: "+body,
               "url":"https://x.com/gamtae0217/status/2137166096935645229","id":"999"}
         title,text,url,target,verified=repost._repost_display("hanayo",post)
-        self.assertEqual(title,"🔁 X 리트윗 · @gamtae0217")
+        self.assertEqual(title,"🔁 리트윗 · @gamtae0217")
         self.assertEqual(text,body)
         self.assertEqual(url,post["url"])
 
