@@ -401,7 +401,6 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     if _valid_url(url) and not title:
         pieces.append(_link_button(url, platform, replay))
     if _valid_url(banner):
-        pieces.append(separator())
         # Small signature above the full-width official YouTube banner.
         signature = _creator_theme(creator, handle)
         label = "-# 공식 채널"

@@ -71,11 +71,57 @@ class NotificationPolishTests(unittest.TestCase):
                         self.assertGreater(stamp_index, 0)
                         self.assertEqual(parts[stamp_index - 1]["type"], 14)
                         self.assertTrue(parts[stamp_index - 1]["divider"])
+                        self.assertFalse(any(p["type"] == 14 for p in parts[stamp_index+1:]))
                         self.assertLessEqual(len(parts), 10)
                         self.assertIn("본문", str(parts))
                         self.assertIn("https://example.com/photo.jpg", str(parts))
                         self.assertIn("https://example.com/banner.jpg", str(parts))
                         self.assertIn("원문 보기", str(parts))
+
+    def test_short_alert_has_no_divider_after_timestamp(self):
+        for platform, replay, label in (
+            ("chzzk", False, "방송 시작"), ("chzzk", True, "등록"),
+            ("youtube", False, "업로드"), ("cafe", False, "작성"),
+            ("x", False, "작성"), ("x", False, "리트윗"),
+            ("x", False, "스페이스 시작")):
+            for creator in ("하나요 히요리", "사키하네 후야"):
+                with self.subTest(platform=platform, replay=replay, creator=creator, label=label):
+                    card = alert(platform, creator,
+                                 banner="https://example.com/banner.jpg",
+                                 title="제목", date="2026-12-30T18:00:00+09:00",
+                                 replay=replay, date_label=label, schedule_events=[])
+                    parts = card["components"][-1]["components"]
+                    timestamp = _source_timestamp("2026-12-30T18:00:00+09:00", label)
+                    index = next(i for i, p in enumerate(parts) if p.get("content") == timestamp)
+                    self.assertEqual(parts[index-1]["type"], 14)
+                    self.assertFalse(any(p["type"] == 14 for p in parts[index+1:]))
+                    self.assertIn("공식 채널", parts[index+1]["content"])
+                    self.assertEqual(parts[index+2]["type"], 12)
+
+    def test_fanart_footer_has_no_divider_after_timestamp(self):
+        import fanart_url_media
+        import os
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(os.environ, {"HANAYO_CHZZK_URL":"https://chzzk.naver.com/123"}), \
+             patch.object(fanart_url_media, "HISTORY", Path(tmp)/"history.json"), \
+             patch.object(fanart_url_media, "candidates", return_value=[{
+                 "post_url":"https://x.com/artist/status/123", "artist":"@artist",
+                 "images":["https://pbs.twimg.com/media/art.jpg"]}]):
+            card = alert("chzzk", "하나요 히요리",
+                         banner="https://example.com/banner.jpg",
+                         avatar="https://example.com/profile.jpg",
+                         title="방송", url="https://chzzk.naver.com/live/123",
+                         date="2026-12-30T18:00:00+09:00")
+            result, selected = fanart_url_media.apply(card, group="hanayo")
+            self.assertIsNotNone(selected)
+            parts = result["components"][-1]["components"]
+            stamp = _source_timestamp("2026-12-30T18:00:00+09:00", "방송 시작")
+            index = next(i for i, p in enumerate(parts) if p.get("content") == stamp)
+            self.assertEqual(parts[index-1]["type"], 14)
+            self.assertFalse(any(p["type"] == 14 for p in parts[index+1:]))
+            self.assertIn("FAN ART", parts[index+1]["content"])
+            self.assertIn("https://pbs.twimg.com/media/art.jpg", str(parts[index+2]))
+            self.assertIn("원본 게시물", str(parts[-1]))
 
     def test_timestamp_is_not_an_editable_body(self):
         parts = [{"type":10,"content":"## [notice](https://example.com)"},
