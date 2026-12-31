@@ -1,0 +1,61 @@
+name: 통나무 파워 버튼 진단
+on:
+  push:
+    branches: ['fix/log-power-voice']
+    paths: ['.github/workflows/log-power-button-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read-only service and Discord routing inspection
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts; fi
+          ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          set -eu
+          base=/home/ubuntu/abyss-log-power
+          prod=/home/ubuntu/chzzk-bot
+          if [ -x "$prod/.venv/bin/python" ]; then PY="$prod/.venv/bin/python"; else PY="$prod/.venv-test/bin/python"; fi
+          "$PY" - <<'PY'
+          import hashlib, json, pathlib, sqlite3, subprocess
+          import requests
+          from dotenv import dotenv_values
+          base=pathlib.Path("/home/ubuntu/abyss-log-power")
+          cfg=dotenv_values("/home/ubuntu/chzzk-bot/.env")
+          local=dotenv_values(base/"private.env")
+          def status(unit):
+              return subprocess.run(["systemctl","is-active",unit],capture_output=True,text=True).stdout.strip()
+          j={"service":status("abyss-log-power"),"main":status("chzzk-bot"),"receiver_enabled":cfg.get("BANNER_BOOKMARK_INTERACTIONS_ENABLED")=="1","bridge_enabled":local.get("LOG_POWER_HTTP_BRIDGE")=="1","same_token":bool(local.get("DISCORD_BOT_TOKEN")) and local.get("DISCORD_BOT_TOKEN")==cfg.get("DISCORD_BOT_TOKEN")}
+          h={"Authorization":"Bot "+local["DISCORD_BOT_TOKEN"]}
+          r=requests.get("https://discord.com/api/v10/oauth2/applications/@me",headers=h,timeout=10)
+          j["application_status"]=r.status_code
+          if r.ok: j["http_endpoint"]=bool(r.json().get("interactions_endpoint_url"))
+          p=base/"log_power/bot.py"
+          if p.exists(): j["bot_sha256"]=hashlib.sha256(p.read_bytes()).hexdigest()
+          log=subprocess.run(["sudo","journalctl","-u","abyss-log-power","--since","48 hours ago","--no-pager","-o","cat"],capture_output=True,text=True).stdout
+          for needle in ["Traceback","Ignoring exception in","Gateway","RESUMED","MESSAGE_RATING_REGISTERED","VOICE_ELIGIBLE_COUNT","OperationalError","Unknown interaction","InteractionResponded","Forbidden","LoginFailure","ModuleNotFoundError","TypeError","AttributeError","HTTPException","429"]:
+              j[needle]=log.count(needle)
+          with sqlite3.connect("file:/home/ubuntu/abyss-log-power/data/points.sqlite3?mode=ro",uri=True) as c:
+              row=c.execute("SELECT value FROM settings WHERE key='panel'").fetchone()
+          if row:
+              r=requests.get("https://discord.com/api/v10/channels/1575809466576932904/messages/"+row[0],headers=h,timeout=10)
+              j["panel_status"]=r.status_code
+              if r.ok:
+                  m=r.json()
+                  j["pinned"]=m.get("pinned")
+                  j["ids"]=[x.get("custom_id") for a in m.get("components",[]) for x in a.get("components",[]) if str(x.get("custom_id","")).startswith("lp:")]
+          print("LOG_POWER_DIAGNOSTIC",json.dumps(j))
+          PY
+          REMOTE
