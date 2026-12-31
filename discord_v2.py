@@ -393,9 +393,10 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
                            "등록" if replay else "업로드" if platform == "youtube" else "작성")
     # Every notification has the same timestamp row. Never invent an unknown source time.
     footer.append(_source_timestamp(date, label))
-    if footer:
-        pieces.append(separator())
-        pieces.append(text(" · ".join(footer)))
+    # Keep this exact divider even when the card has many optional fields.
+    timestamp_divider = separator()
+    pieces.append(timestamp_divider)
+    pieces.append(text(" · ".join(footer)))
     # Titles are clickable; retain a source button for platforms without linked titles.
     if _valid_url(url) and not title:
         pieces.append(_link_button(url, platform, replay))
@@ -467,7 +468,7 @@ def alert(platform, creator, banner="", role_id="", title="", body="",
     # Prefer dropping optional separators if posts contain many independent fields.
     while len(pieces) > 10:
         for index in range(len(pieces) - 1, -1, -1):
-            if pieces[index]["type"] == 14:
+            if pieces[index]["type"] == 14 and pieces[index] is not timestamp_divider:
                 pieces.pop(index)
                 break
         else:
