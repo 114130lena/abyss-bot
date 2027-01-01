@@ -82,6 +82,10 @@ def archive_candidates(root, group, kind):
                 found.setdefault(path.stem, (path, path.stem))
             except OSError:
                 continue
+    if kind == "profile":
+        from manual_media import profile_candidates
+        for path, sha in profile_candidates(root, group):
+            found.setdefault(sha, (path, sha))
     return list(found.values())
 
 
