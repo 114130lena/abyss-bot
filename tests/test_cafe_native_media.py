@@ -74,6 +74,20 @@ class CafeNativeMediaTests(unittest.TestCase):
         self.assertEqual(media, [VIDEO,IMAGE])
         self.assertTrue(article["_cafe_has_video"])
 
+    def test_transient_detail_error_retries_before_using_preview(self):
+        bad = Mock(status_code=503)
+        good = Mock(status_code=200)
+        good.json.return_value = {"result": {"article": {
+            "contentHtml": '<p>본문</p><img src="' + IMAGE + '">'
+        }}}
+        session = Mock(get=Mock(side_effect=[bad, good]))
+        article = {"id": "1", "summary": "preview", "images": []}
+        with patch.object(cafe_notifier, "_request_session", return_value=session):
+            body, media = cafe_notifier.article_detail(article)
+        self.assertEqual((body, media), ("본문", [IMAGE]))
+        self.assertTrue(article["_cafe_media_known"])
+        self.assertEqual(session.get.call_count, 2)
+
     def test_board_represent_image_survives_detail_api_failure(self):
         listing = Mock()
         listing.json.return_value = {"result": {"articleList": [
