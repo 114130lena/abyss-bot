@@ -365,7 +365,7 @@ def _download_cafe_media(source, maximum, deadline):
         if time.monotonic() >= deadline:
             raise ValueError("Cafe media time budget")
         try:
-            with requests.get(source, stream=True, timeout=(2, 2), allow_redirects=False,
+            with requests.get(source, stream=True, timeout=(4, 4), allow_redirects=False,
                               headers={"Referer": "https://cafe.naver.com/",
                                        "User-Agent": "Mozilla/5.0"}) as response:
                 if response.status_code != 200:
@@ -401,7 +401,7 @@ def _download_cafe_media(source, maximum, deadline):
 def _collect_cafe_media_attachments(prepared):
     """Attach native Cafe galleries only; preserve banner/profile and text delivery."""
     from concurrent.futures import ThreadPoolExecutor
-    deadline = time.monotonic() + 9
+    deadline = time.monotonic() + 12
     remaining = 7_500_000
     attachments = []
     skipped = 0
