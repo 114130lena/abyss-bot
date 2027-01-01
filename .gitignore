@@ -2,3 +2,6 @@
 .env
 __pycache__/
 *.py[cod]
+
+.image_upload_auth.json
+image_admin_sessions/
