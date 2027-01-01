@@ -518,6 +518,7 @@ jobs:
               raise SystemExit("BANNER_INFO_MISMATCH: original message shows a stale banner image")
           if read_state().get("banner_info_updated_hash") != actual_hash:
               raise SystemExit("BANNER_INFO_MISMATCH: stored card hash differs from live banner")
+          assert "H² · 에이치 스퀘어" in visual and "https://abyss-youtube.duckdns.org/h-square/" in visual, "H² link button not updated"
           parts = (posted.get("components") or [])
           def all_text(items):
               for item in items:
@@ -582,7 +583,7 @@ jobs:
           sudo systemctl enable --now abyss-private-gallery.service
           sudo systemctl restart abyss-private-gallery.service
           sudo systemctl is-active --quiet abyss-private-gallery.service
-          curl --noproxy "*" --retry 5 --retry-connrefused --max-time 15 -fsS http://127.0.0.1:18765/ | grep -F "ABYSS / PRIVATE COLLECTION" >/dev/null
+          curl --noproxy "*" --retry 5 --retry-connrefused --max-time 15 -fsS http://127.0.0.1:18765/ | grep -F "H² / PRIVATE COLLECTION" >/dev/null
           echo PRIVATE_GALLERY_LOOPBACK_VERIFIED
           "$BASE/$PY" - <<'PY'
           from pathlib import Path
@@ -620,6 +621,9 @@ jobs:
               response=session.get(base,timeout=20)
               assert response.status_code==200 and 'name="password"' in response.text and 'name="username"' not in response.text, "Password-only form unavailable"
               assert "WWW-Authenticate" not in response.headers, "Old Basic Auth still active"
+              alias=session.get("https://abyss-youtube.duckdns.org/h-square/",timeout=20,allow_redirects=False)
+              assert alias.status_code==302 and alias.headers.get("Location")=="https://114130lena.github.io/abyss-bot/", "H² link unavailable"
+              print("H_SQUARE_LINK_VERIFIED")
               public=session.get("https://abyss-youtube.duckdns.org/creator-live.json",headers={"Origin":"https://114130lena.github.io"},timeout=20)
               assert public.status_code==200 and public.headers.get("Access-Control-Allow-Origin")=="https://114130lena.github.io"
               assert set(public.json()) <= {"version","checked_at","ranking_size","creators","schedule_summary"}, "Unexpected public aggregate fields"
