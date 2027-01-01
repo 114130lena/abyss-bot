@@ -189,8 +189,8 @@ class GalleryPostsTests(unittest.TestCase):
         import image_upload_ui
         base=Path(__file__).resolve().parents[1]
         site=(base/"site/index.html").read_text()
-        self.assertIn("<title>MYSTIC | 미스틱</title>",site)
-        self.assertIn('<div class="brand">MYSTIC<small>미스틱</small>',site)
+        self.assertIn("<title>MYSTIC</title>",site)
+        self.assertIn('<div class="brand">MYSTIC',site)
         self.assertIn('brand::before{content:"M"',site)
         self.assertNotIn("어비스 운영센터",site)
         alias="https://114130lena.github.io/abyss-bot/"
