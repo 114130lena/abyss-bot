@@ -184,6 +184,14 @@ def excluded_notification_art(group):
             pid = canonical_post(entry.get("post_url"))
             if pid:
                 reserved_posts.add(pid)
+    # Explicitly assigned manual server banners stay out of notification pools.
+    if group in ("hanayo", "sakihane"):
+        from manual_media import entries as manual_entries
+        for _, entry in manual_entries(BASE, group, "guild"):
+            reserved_sha.add(entry["sha256"])
+            pid = canonical_post(entry.get("post_url"))
+            if pid:
+                reserved_posts.add(pid)
     return reserved_sha, reserved_posts
 
 

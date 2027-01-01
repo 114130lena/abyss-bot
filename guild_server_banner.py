@@ -398,7 +398,8 @@ def banner_inventory(state=None):
     from fanart_usage import canonical_post, character_mismatch_post
     state = state if isinstance(state, dict) else read_state()
     unique = {}
-    for path, info in approved_hanayo_art() + collected_hanayo_art() + collected_huya_art():
+    from manual_media import guild_candidates
+    for path, info in approved_hanayo_art() + collected_hanayo_art() + collected_huya_art() + guild_candidates(media_base()):
         if character_mismatch_post(info.get("post_url")):
             continue
         digest = info.get("sha256")
@@ -1002,7 +1003,8 @@ def prepare_next_banner(now=None):
               "artist": meta.get("artist"), "group": meta.get("group", "hanayo"),
               "post_url": meta.get("post_url"), "rotation_used": history,
               "candidate_total": total, "remaining_after": remaining,
-              "jpeg_sha256": hashlib.sha256(image).hexdigest()}
+              "jpeg_sha256": hashlib.sha256(image).hexdigest(),
+              "manual_upload": meta.get("manual_upload", False)}
     temp = manifest.with_suffix(".json.tmp")
     temp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
     temp.replace(manifest)
@@ -1020,6 +1022,10 @@ def _load_prepared_banner(current_slot, state):
         if not isinstance(record, dict) or record.get("slot") != current_slot:
             return None
         sha = record.get("sha256")
+        if record.get("manual_upload"):
+            from manual_media import entries
+            if not any(meta["sha256"] == sha for _, meta in entries(media_base(), record.get("group"), "guild")):
+                return None
         if character_mismatch_post(record.get("post_url")):
             return None
         post_id = canonical_post(record.get("post_url"))

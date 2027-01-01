@@ -10,6 +10,8 @@ delivery_review.py
 delivery_latency.py
 banner_manager.py
 official_media.py
+manual_media.py
+image_upload_ui.py
 creator_profiles.py
 creator_groups.py
 discord_v2.py
@@ -69,3 +71,4 @@ scripts/creator_public_metrics.py
 scripts/creator_home_summary.py
 error_hanayo.png
 error_sakihane.webp
+scripts/configure_image_upload.py

@@ -272,13 +272,17 @@ def _banner_uploads(now=None):
     """Reuse a supplied character picture independently of error notifications."""
     group = _banner_group(now)
     _, filename, mime = _ERROR_IMAGES[group]
-    raw = Path(__file__).with_name(filename).read_bytes()
+    from manual_media import hub_image
+    custom = hub_image(ROOT / "creator_media", group)
+    if custom:
+        filename, mime = "community_" + group + ".jpg", "image/jpeg"
+    raw = (custom or Path(__file__).with_name(filename)).read_bytes()
     if not 0 < len(raw) <= 2_000_000 or _image_kind(raw)[1] != mime:
         raise ValueError("Invalid community banner image")
     return {"files[0]": (filename, raw, mime)}
 
 
-def render(now=None, *, banner=True):
+def render(now=None, *, banner=True, banner_filename=None):
     now = (now or datetime.now(KST)).astimezone(KST)
     calendar = _events(now)
     schedule_details = _read(SCHEDULE)
@@ -384,7 +388,7 @@ def render(now=None, *, banner=True):
     if banner:
         group = _banner_group(now)
         parts.insert(0, {"type": 12, "items": [
-            {"media": {"url": "attachment://" + _ERROR_IMAGES[group][1]},
+            {"media": {"url": "attachment://" + (banner_filename or _ERROR_IMAGES[group][1])},
              "description": NAMES[group]}]})
     return {"flags": 32768, "components": [card(0x8391BB, *parts)], "allowed_mentions": {"parse": []}}
 
@@ -412,7 +416,7 @@ def sync_once(now=None, get=None, post=None, patch=None, force=True):
         except (OSError, ValueError, SyntaxError):
             logging.warning("COMMUNITY_BANNER_UNAVAILABLE")
             files = {}
-        body = render(now, banner=bool(files))
+        body = render(now, banner=bool(files), banner_filename=next(iter(files.values()))[0] if files else None)
         # Re-upload only on a normal content change/periodic refresh, and include
         # a digest of the selected picture so image replacements also trigger a refresh.
         if files:
