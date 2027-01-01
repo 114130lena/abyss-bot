@@ -52,6 +52,8 @@ def main():
     if len(matches)!=1:
         raise SystemExit("Expected existing unique HTTPS host block; no changes made")
     block=("    # ABYSS_ARCHIVE_BEGIN\n"
+           "    redir /h-square https://114130lena.github.io/abyss-bot/ 302\n"
+           "    redir /h-square/ https://114130lena.github.io/abyss-bot/ 302\n"
            "    handle /creator-live.json {\n"
            "        reverse_proxy 127.0.0.1:18765 {\n"
            "            header_up Host 127.0.0.1:18765\n"
