@@ -400,10 +400,25 @@ def _download_cafe_media(source, maximum, deadline):
 
 def _collect_cafe_media_attachments(prepared):
     """Attach native Cafe galleries only; preserve banner/profile and text delivery."""
+    from concurrent.futures import ThreadPoolExecutor
     deadline = time.monotonic() + 9
     remaining = 7_500_000
     attachments = []
     skipped = 0
+    media_errors = (requests.RequestException, OSError, ValueError, TypeError, SyntaxError)
+
+    def fetch(source, limit):
+        if limit <= 0:
+            raise ValueError("Cafe total size budget")
+        try:
+            return _download_cafe_media(source, limit, deadline)
+        except media_errors:
+            cached = _read_preserved_media(source, limit)
+            if not cached:
+                raise
+            logging.info("CAFE_MEDIA_CACHE_RECOVERED")
+            return cached
+
     for container in prepared.get("components", []):
         if container.get("type") != 17:
             continue
@@ -415,33 +430,34 @@ def _collect_cafe_media_attachments(prepared):
             if not items or not all(item.get("description") == "첨부 이미지" for item in items):
                 continue
             keep = []
-            for item in items:
-                media = item.get("media") or {}
-                source = media.get("url", "")
-                if not _cafe_cdn_url(source):
-                    # Preserve the established behavior for other remote image hosts.
-                    keep.append(item)
-                    continue
-                try:
-                    if remaining <= 0:
-                        raise ValueError("Cafe total size budget")
-                    try:
-                        raw, (extension, mime) = _download_cafe_media(source, remaining, deadline)
-                        _preserve_original_media(source, raw, mime)
-                    except (requests.RequestException, OSError, ValueError, TypeError, SyntaxError):
-                        cached = _read_preserved_media(source, remaining)
-                        if not cached:
-                            raise
-                        raw, (extension, mime) = cached
-                        logging.info("CAFE_MEDIA_CACHE_RECOVERED")
-                    name = "abyss_cafe_original_" + str(len(attachments)) + extension
-                    media["url"] = "attachment://" + name
-                    attachments.append((name, raw, mime))
-                    remaining -= len(raw)
-                    keep.append(item)
-                except (requests.RequestException, OSError, ValueError, TypeError, SyntaxError) as exc:
-                    skipped += 1
-                    logging.info("CAFE_MEDIA_FALLBACK reason=%s", type(exc).__name__)
+            # Bounded batches avoid exhausting the shared time budget on serial CDN
+            # requests. Keep the original gallery order and total upload size limit.
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                for offset in range(0, len(items), 4):
+                    batch = []
+                    for item in items[offset:offset + 4]:
+                        media = item.get("media") or {}
+                        source = media.get("url", "")
+                        future = executor.submit(fetch, source, remaining) if _cafe_cdn_url(source) else None
+                        batch.append((item, media, source, future))
+                    for item, media, source, future in batch:
+                        if future is None:
+                            # Preserve the established behavior for other remote image hosts.
+                            keep.append(item)
+                            continue
+                        try:
+                            raw, (extension, mime) = future.result()
+                            if len(raw) > remaining:
+                                raise ValueError("Cafe total size budget")
+                            _preserve_original_media(source, raw, mime)
+                            name = "abyss_cafe_original_" + str(len(attachments)) + extension
+                            media["url"] = "attachment://" + name
+                            attachments.append((name, raw, mime))
+                            remaining -= len(raw)
+                            keep.append(item)
+                        except media_errors as exc:
+                            skipped += 1
+                            logging.info("CAFE_MEDIA_FALLBACK reason=%s", type(exc).__name__)
             block["items"] = keep
             if not keep:
                 parts.remove(block)
