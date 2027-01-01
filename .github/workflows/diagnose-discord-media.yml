@@ -1,77 +1,93 @@
-name: '검증 · 디스코드 이미지 진단'
+name: '검증 · 실제 카페 알림 사진 누락'
 on:
   push:
-    paths:
-      - '.github/workflows/diagnose-discord-media.yml'
-  workflow_dispatch:
+    branches: [fix/cafe-discord-existing]
+    paths: ['.github/workflows/diagnose-discord-media.yml']
 permissions:
   contents: read
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Set up SSH
+      - name: Read exact Cafe messages and verify a mention-free test
         env:
           SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
         run: |
-          set -eu
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/oracle_key
           chmod 600 ~/.ssh/oracle_key
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-      - name: 실제 카페 알림의 첨부 및 허브 확인
-        env:
-          SSH_HOST: ${{ secrets.ORACLE_HOST }}
-          SSH_USER: ${{ secrets.ORACLE_USER }}
-        run: |
-          set -eu
           ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
           cd /home/ubuntu/chzzk-bot
-          .venv/bin/python - <<'PY'
-          import os,json,requests
-          from urllib.parse import urlsplit
+          .venv/bin/python -u - <<'PY'
+          import os, logging, requests, json
+          from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
           from dotenv import load_dotenv
-          load_dotenv('/home/ubuntu/chzzk-bot/.env')
-          from cafe_notifier import WEBHOOK_URL
+          load_dotenv('.env')
+          import cafe_notifier as c
+          import resilience as r
           from discord_event_dedup import get_receipt
-          from discord_message_sync import cafe_webhook_identity,cafe_history_receipt
-          from notice_intelligence import _read,SCHEDULE_FILE
-          source='https://cafe.naver.com/f-e/cafes/29424353/articles/1170213?menuid=431'
-          receipt=get_receipt('cafe:431:1170213') or cafe_history_receipt(WEBHOOK_URL,source,os.getenv('DISCORD_BOT_TOKEN'),{})
-          if not receipt: raise SystemExit('Exact original receipt not found')
-          wid,base,thread=cafe_webhook_identity(WEBHOOK_URL)
-          if receipt.get('webhook_id')!=wid: raise SystemExit('Identity mismatch')
-          endpoint=base+'/messages/'+receipt['id']+('?thread_id='+thread if thread else '')
-          r=requests.get(endpoint,timeout=10)
-          if r.status_code!=200: raise SystemExit('Original message HTTP '+str(r.status_code))
-          m=r.json()
-          print('MESSAGE',m['id'],'channel',m['channel_id'],'edited',m.get('edited_timestamp'))
-          def desc(u):
-              p=urlsplit(u or '')
-              result={'host':p.hostname,'path':p.path if p.hostname in ('cdn.discordapp.com','media.discordapp.net') else '', 'scheme':p.scheme}
-              if p.scheme=='https' and p.hostname in ('cdn.discordapp.com','media.discordapp.net'):
+          from discord_message_sync import cafe_webhook_identity,cafe_history_receipt,_cafe_parts,_read_cafe_image
+          from discord_v2 import alert
+          from creator_profiles import avatar,handle
+          from banner_manager import get_banner
+          from unittest.mock import patch
+          logging.basicConfig(level=logging.INFO)
+          def items(m):
+              return [it for box in m.get('components',[]) if box.get('type')==17 for p in box.get('components',[]) if p.get('type')==12 for it in p.get('items',[]) if it.get('description')=='첨부 이미지']
+          def report(m):
+              rows=[]
+              for it in items(m):
+                  v=it.get('media',{}); u=v.get('url','')
                   try:
-                      with requests.get(u,headers={'Range':'bytes=0-31'},stream=True,timeout=8) as rd:
-                          result['http']=rd.status_code
-                          result['type']=rd.headers.get('Content-Type')
-                  except requests.RequestException: result['http']='error'
-              return result
-          for a in m.get('attachments',[]):
-              print('ATTACHMENT',a.get('id'),a.get('filename'),a.get('size'),desc(a.get('url')))
-          def walk(node):
-              if isinstance(node,dict):
-                  if isinstance(node.get('media'),dict):
-                      v=node['media']
-                      print('MEDIA',desc(v.get('url')),'proxy',desc(v.get('proxy_url')),'size',v.get('width'),v.get('height'))
-                  if node.get('type')==10 and '20:00' in node.get('content',''): print('NOTICE_20_00_VISIBLE')
-                  for v in node.values(): walk(v)
-              elif isinstance(node,list):
-                  for v in node: walk(v)
-          walk(m.get('components',[]))
-          entry=_read(SCHEDULE_FILE).get('hanayo:2026-12-19:unspecified',{})
-          print('HUB_STATE',entry.get('time'),entry.get('status'))
+                      raw,k=_read_cafe_image(u,requests.get)
+                      ready=bool(raw) and (bool(v.get('width') and v.get('height')) or k[1]=='video/mp4')
+                  except Exception: ready=False
+                  rows.append((urlsplit(u).hostname, bool(v.get('width')), ready))
+              return rows
+          wid,base,thread=cafe_webhook_identity(c.WEBHOOK_URL)
+          cache={}
+          example=None
+          for board,group in [('431','hanayo'),('382','sakihane')]:
+              for a in c.get_articles(board)[:6]:
+                  try:
+                      body,media=c.article_detail(a)
+                      receipt=get_receipt('cafe:'+board+':'+a['id']) or cafe_history_receipt(c.WEBHOOK_URL,a['url'],os.getenv('DISCORD_BOT_TOKEN'),cache)
+                      if not receipt:
+                          print('CAFE_SOURCE',board,a['id'],'media',len(media),'receipt','missing');continue
+                      if receipt['webhook_id']!=wid: continue
+                      response=requests.get(base+'/messages/'+receipt['id']+('?thread_id='+thread if thread else ''),timeout=10)
+                      if response.status_code!=200:
+                          print('CAFE_SOURCE',board,a['id'],'http',response.status_code);continue
+                      m=response.json()
+                      if not _cafe_parts(m.get('components'),a['url']): continue
+                      print('CAFE_SOURCE',board,a['id'],'known',a['_cafe_media_known'],'media',len(media),'message',m['id'],'channel',m['channel_id'],'gallery',report(m))
+                      if media and a['_cafe_media_known'] and example is None: example=(a,group,body,media)
+                  except Exception as e: print('CAFE_SOURCE_ERROR',board,a['id'],type(e).__name__)
+          if not example: raise SystemExit('No source media test case')
+          a,group,body,media=example
+          testbase=os.getenv('TEST_DISCORD_WEBHOOK_URL') or c.WEBHOOK_URL
+          p=urlsplit(testbase); q=dict(parse_qsl(p.query,keep_blank_values=True));q['thread_id']='1566335914500816988'
+          dest=urlunsplit((p.scheme,p.netloc,p.path,urlencode(q),p.fragment))
+          twid,tbase,tthread=cafe_webhook_identity(dest)
+          assert tthread=='1566335914500816988' and tthread!=thread
+          name='하나요 히요리' if group=='hanayo' else '사키하네 후야'
+          card=alert('cafe',name,get_banner(group),'',title='[사진 검증] '+a['title'],body=body,url=a['url'],images=media,handle=handle(group),avatar=avatar(group),ping=False)
+          card['_abyss_source_platform']='cafe'
+          card['allowed_mentions']={'parse':[],'roles':[],'users':[]}
+          import random_media, fanart_url_media
+          with patch.object(random_media,'mark_delivered'),patch.object(fanart_url_media,'mark_delivered'):
+              result=r._send_webhook_transport(dest,card,attempts=1)
+          print('TEST_RECEIPT',result.get('id') if isinstance(result,dict) else None)
+          assert isinstance(result,dict) and result.get('channel_id')==tthread
+          resp=requests.get(tbase+'/messages/'+result['id']+'?thread_id='+tthread,timeout=12)
+          assert resp.status_code==200
+          observed=report(resp.json())
+          print('TEST_ACTUAL',a['id'],'expected',len(media),'gallery',observed)
+          assert len(observed)==len(media) and all(x[2] for x in observed)
           PY
           REMOTE
