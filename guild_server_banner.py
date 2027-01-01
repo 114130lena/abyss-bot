@@ -778,8 +778,8 @@ def _banner_card(guild_id, banner_hash, state, fanart_stats=None):
         if os.getenv("BANNER_BOOKMARK_INTERACTIONS_ENABLED", "0") == "1":
             buttons.append({"type": 2, "style": 1, "label": "☆ 배너 킵하기",
                             "custom_id": "abyss:banner:keep:" + str(banner_hash)})
-    buttons.append({"type": 2, "style": 5, "label": "H² · 에이치 스퀘어",
-                    "url": "https://abyss-youtube.duckdns.org/h-square/"})
+    buttons.append({"type": 2, "style": 5, "label": "MYSTIC · 미스틱",
+                    "url": "https://114130lena.github.io/abyss-bot/"})
 
     from fanart_public_stats import snapshot, card_sections
     if fanart_stats is None:

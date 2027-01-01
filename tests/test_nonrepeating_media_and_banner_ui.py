@@ -180,7 +180,7 @@ class ClearDiscordCardTests(unittest.TestCase):
             for row in part["content"].splitlines()[1:]))
         self.assertTrue(parts[0]["content"].startswith("## 서버 배너 정보"))
         self.assertTrue(all("\n\n" not in p["content"] and "\u3000" not in p["content"] for p in parts if p["type"] == 10))
-        self.assertEqual(card["components"][1]["components"][-1]["label"], "H² · 에이치 스퀘어")
+        self.assertEqual(card["components"][1]["components"][-1]["label"], "MYSTIC · 미스틱")
         text = "\n".join(item.get("content", "") for item in parts)
         for title in ("서버 배너 정보", "현재 적용된 서버 배너", "정기 업데이트",
                       "팬아트 수집 현황", "사용 가능한 후보", "수집 기록"):
