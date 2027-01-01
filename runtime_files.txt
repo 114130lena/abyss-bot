@@ -71,4 +71,3 @@ scripts/creator_public_metrics.py
 scripts/creator_home_summary.py
 error_hanayo.png
 error_sakihane.webp
-scripts/configure_image_upload.py
