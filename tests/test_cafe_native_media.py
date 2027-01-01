@@ -67,11 +67,30 @@ class CafeNativeMediaTests(unittest.TestCase):
         res = Mock()
         res.json.return_value = {"result":{"article":{"contentHtml":'<p>본문</p><video src="'+VIDEO+'"></video><img src="'+IMAGE+'">'}}}
         article = {"id":"1", "summary":"preview", "images":[]}
-        with patch.object(cafe_notifier,"_request_session",return_value=Mock(get=Mock(return_value=res))):
+        with patch.object(cafe_notifier,"_request_session",return_value=Mock(get=Mock(return_value=res))) as session:
             body, media = cafe_notifier.article_detail(article)
+        self.assertIn("/cafe-articleapi/v4/cafes/", session.return_value.get.call_args.args[0])
         self.assertEqual(body, "본문")
         self.assertEqual(media, [VIDEO,IMAGE])
         self.assertTrue(article["_cafe_has_video"])
+
+    def test_board_represent_image_survives_detail_api_failure(self):
+        listing = Mock()
+        listing.json.return_value = {"result": {"articleList": [
+            {"item": {"articleId": 1188345, "subject": "그림",
+                      "representImage": IMAGE, "representImageType": "I",
+                      "hasImage": True, "summary": "본문"}},
+            {"item": {"articleId": 1188346, "subject": "공지", "hasImage": False}},
+        ]}}
+        detail = Mock()
+        detail.raise_for_status.side_effect = cafe_notifier.requests.HTTPError("500")
+        session = Mock(get=Mock(side_effect=[listing, detail]))
+        with patch.object(cafe_notifier, "_request_session", return_value=session):
+            articles = cafe_notifier.get_articles("431")
+            body, media = cafe_notifier.article_detail(articles[0])
+        self.assertEqual(articles[1]["images"], [])
+        self.assertEqual((body, media), ("본문", [IMAGE]))
+        self.assertFalse(articles[0]["_cafe_media_known"])
 
     def test_gallery_caps_cafe_and_x_independently(self):
         urls = ["https://example.com/%d.jpg"%i for i in range(12)]
