@@ -1,4 +1,4 @@
-name: '검증 · 실제 카페 알림 사진 누락'
+name: '검증 · 기존 카페 알림 사진 복구'
 on:
   push:
     branches: [fix/cafe-discord-existing]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Read exact Cafe messages and verify a mention-free test
+      - name: Restore verified original messages without new notifications
         env:
           SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
@@ -24,70 +24,122 @@ jobs:
           ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
           cd /home/ubuntu/chzzk-bot
           .venv/bin/python -u - <<'PY'
-          import os, logging, requests, json
-          from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+          """One-off, exact-message repair; no new alerts or role mentions."""
+          from dotenv import load_dotenv
+          load_dotenv('.env')
+          import copy
+          import json
+          from urllib.parse import urlsplit
+          import requests
+          from discord_message_sync import (
+              cafe_webhook_identity, _cafe_parts, _CAFE_TAG, _writable_cafe_components,
+              _prepare_cafe_uploads, _verify_cafe_uploaded_media,
+          )
+          from resilience import _collect_cafe_media_attachments, _cafe_cdn_url
+
+          def restore(receipt, configured, source, media, *, get=requests.get, patch=requests.patch):
+              identity=cafe_webhook_identity(configured)
+              if not identity or not media or len(media)>10 or not all(_cafe_cdn_url(u) for u in media):
+                  return "source_unverified"
+              wid,base,thread=identity
+              mid=receipt.get("id","")
+              if receipt.get("webhook_id")!=wid or not mid.isdigit():
+                  return "identity_unverified"
+              endpoint=base+"/messages/"+mid+("?thread_id="+thread if thread else "")
+              try:
+                  response=get(endpoint,timeout=10)
+                  if response.status_code!=200:
+                      return "read_"+str(response.status_code)
+                  original=response.json()
+                  if (str(original.get("id"))!=mid or str(original.get("webhook_id"))!=wid
+                          or str(original.get("channel_id"))!=receipt.get("channel_id")
+                          or not int(original.get("flags",0))&32768):
+                      return "identity_unverified"
+                  match=_cafe_parts(original.get("components"),source)
+                  if not match: return "layout_unverified"
+                  old_parts,oi=match
+                  if any(p.get("type")==12 and any(it.get("description")=="첨부 이미지"
+                          for it in p.get("items",[])) for p in old_parts):
+                      return "gallery_already_present"
+                  attachments=original.get("attachments") or []
+                  writable=_writable_cafe_components(original["components"],attachments)
+                  # Existing component uploads are re-uploaded before touching the message.
+                  files,replaced=_prepare_cafe_uploads(original["components"],writable,attachments,get)
+                  parts,oi=_cafe_parts(writable,source)
+                  if len(parts)>=10:
+                      if oi<1 or parts[oi-1].get("content")!=_CAFE_TAG:
+                          return "layout_unverified"
+                      parts[oi-1]["content"]=_CAFE_TAG+"\n"+parts[oi]["content"]
+                      parts.pop(oi)
+                      oi-=1
+                  if len(parts)>=10:
+                      return "layout_unverified"
+                  index=next((i for i in range(oi+1,len(parts)) if parts[i].get("type")==14),None)
+                  if index is None: return "layout_unverified"
+                  gallery={"type":12,"items":[{"media":{"url":u},"description":"첨부 이미지"} for u in media]}
+                  temporary={"components":[{"type":17,"components":[gallery]}]}
+                  downloaded=_collect_cafe_media_attachments(temporary)
+                  if len(downloaded)!=len(media) or len(gallery["items"])!=len(media):
+                      return "source_media_unavailable"
+                  # Retain existing attachment IDs, plus new uploads; never exceed original limit.
+                  retained=[{"id":str(a["id"]),"filename":a["filename"],
+                             **({"description":a["description"]} if a.get("description") else {})}
+                            for a in attachments if str(a["id"]) not in replaced]
+                  if (len(files)+len(downloaded)+len(retained)>10
+                          or sum(len(v[1]) for v in files.values())+sum(len(v[1]) for v in downloaded)>7_500_000):
+                      return "upload_budget"
+                  for fname,raw,mime in downloaded:
+                      files["files[%d]"%len(files)]=(fname,raw,mime)
+                  parts.insert(index,gallery)
+                  payload={"flags":32768,"components":writable,
+                           "allowed_mentions":{"parse":[],"roles":[],"users":[],"replied_user":False}}
+                  if retained:
+                      payload["attachments"]=retained+[
+                          {"id":i,"filename":data[0]} for i,data in enumerate(files.values())]
+                  result=patch(endpoint+("&" if "?" in endpoint else "?")+"with_components=true",
+                               data={"payload_json":json.dumps(payload,ensure_ascii=False)},files=files,timeout=30)
+                  if result.status_code!=200:
+                      return "edit_"+str(result.status_code)
+                  # GET again to verify real persisted CDN bytes and visible components.
+                  reread=get(endpoint,timeout=10)
+                  if reread.status_code!=200:
+                      return "edit_unverified"
+                  ack=reread.json()
+                  if str(ack.get("id"))!=mid or not _cafe_parts(ack.get("components"),source):
+                      return "edit_unverified"
+                  if not {a["id"] for a in retained}.issubset({str(a.get("id")) for a in ack.get("attachments") or []}):
+                      return "edit_unverified"
+                  if not _verify_cafe_uploaded_media(payload["components"],ack.get("components") or [],get):
+                      return "edit_unverified"
+                  return "restored"
+              except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
+                  return "failed_"+type(exc).__name__
+
           from dotenv import load_dotenv
           load_dotenv('.env')
           import cafe_notifier as c
-          import resilience as r
           from discord_event_dedup import get_receipt
-          from discord_message_sync import cafe_webhook_identity,cafe_history_receipt,_cafe_parts,_read_cafe_image
-          from discord_v2 import alert
-          from creator_profiles import avatar,handle
-          from banner_manager import get_banner
-          from unittest.mock import patch
-          logging.basicConfig(level=logging.INFO)
-          def items(m):
-              return [it for box in m.get('components',[]) if box.get('type')==17 for p in box.get('components',[]) if p.get('type')==12 for it in p.get('items',[]) if it.get('description')=='첨부 이미지']
-          def report(m):
-              rows=[]
-              for it in items(m):
-                  v=it.get('media',{}); u=v.get('url','')
-                  try:
-                      raw,k=_read_cafe_image(u,requests.get)
-                      ready=bool(raw) and (bool(v.get('width') and v.get('height')) or k[1]=='video/mp4')
-                  except Exception: ready=False
-                  rows.append((urlsplit(u).hostname, bool(v.get('width')), ready))
-              return rows
-          wid,base,thread=cafe_webhook_identity(c.WEBHOOK_URL)
+          from discord_message_sync import cafe_history_receipt
+          import os
+          targets={
+          '431':{'1188345':'1588624350142013520'},
+          '382':{'1187399':'1588473992891727885','1185389':'1588085511027949709',
+                 '1184415':'1587771181098864651','1180105':'1586283017947840596'}
+          }
           cache={}
-          example=None
-          for board,group in [('431','hanayo'),('382','sakihane')]:
-              for a in c.get_articles(board)[:6]:
-                  try:
-                      body,media=c.article_detail(a)
-                      receipt=get_receipt('cafe:'+board+':'+a['id']) or cafe_history_receipt(c.WEBHOOK_URL,a['url'],os.getenv('DISCORD_BOT_TOKEN'),cache)
-                      if not receipt:
-                          print('CAFE_SOURCE',board,a['id'],'media',len(media),'receipt','missing');continue
-                      if receipt['webhook_id']!=wid: continue
-                      response=requests.get(base+'/messages/'+receipt['id']+('?thread_id='+thread if thread else ''),timeout=10)
-                      if response.status_code!=200:
-                          print('CAFE_SOURCE',board,a['id'],'http',response.status_code);continue
-                      m=response.json()
-                      if not _cafe_parts(m.get('components'),a['url']): continue
-                      print('CAFE_SOURCE',board,a['id'],'known',a['_cafe_media_known'],'media',len(media),'message',m['id'],'channel',m['channel_id'],'gallery',report(m))
-                      if media and a['_cafe_media_known'] and example is None: example=(a,group,body,media)
-                  except Exception as e: print('CAFE_SOURCE_ERROR',board,a['id'],type(e).__name__)
-          if not example: raise SystemExit('No source media test case')
-          a,group,body,media=example
-          testbase=os.getenv('TEST_DISCORD_WEBHOOK_URL') or c.WEBHOOK_URL
-          p=urlsplit(testbase); q=dict(parse_qsl(p.query,keep_blank_values=True));q['thread_id']='1566335914500816988'
-          dest=urlunsplit((p.scheme,p.netloc,p.path,urlencode(q),p.fragment))
-          twid,tbase,tthread=cafe_webhook_identity(dest)
-          assert tthread=='1566335914500816988' and tthread!=thread
-          name='하나요 히요리' if group=='hanayo' else '사키하네 후야'
-          card=alert('cafe',name,get_banner(group),'',title='[사진 검증] '+a['title'],body=body,url=a['url'],images=media,handle=handle(group),avatar=avatar(group),ping=False)
-          card['_abyss_source_platform']='cafe'
-          card['allowed_mentions']={'parse':[],'roles':[],'users':[]}
-          import random_media, fanart_url_media
-          with patch.object(random_media,'mark_delivered'),patch.object(fanart_url_media,'mark_delivered'):
-              result=r._send_webhook_transport(dest,card,attempts=1)
-          print('TEST_RECEIPT',result.get('id') if isinstance(result,dict) else None)
-          assert isinstance(result,dict) and result.get('channel_id')==tthread
-          resp=requests.get(tbase+'/messages/'+result['id']+'?thread_id='+tthread,timeout=12)
-          assert resp.status_code==200
-          observed=report(resp.json())
-          print('TEST_ACTUAL',a['id'],'expected',len(media),'gallery',observed)
-          assert len(observed)==len(media) and all(x[2] for x in observed)
+          for board, ids in targets.items():
+              articles={a['id']:a for a in c.get_articles(board)}
+              for aid,mid in ids.items():
+                  a=articles.get(aid)
+                  if not a:
+                      print('RESTORE_RESULT',board,aid,mid,'source_not_found');continue
+                  _,media=c.article_detail(a)
+                  if not a['_cafe_media_known'] or a['_cafe_video_unresolved'] or a['_cafe_media_overflow'] or not media:
+                      print('RESTORE_RESULT',board,aid,mid,'source_unverified');continue
+                  receipt=get_receipt('cafe:'+board+':'+aid) or cafe_history_receipt(c.WEBHOOK_URL,a['url'],os.getenv('DISCORD_BOT_TOKEN'),cache)
+                  if not receipt or receipt['id']!=mid or receipt['channel_id']!='1563496568462770208':
+                      print('RESTORE_RESULT',board,aid,mid,'identity_unverified');continue
+                  status=restore(receipt,c.WEBHOOK_URL,a['url'],media)
+                  print('RESTORE_RESULT',board,aid,mid,'photos',len(media),status,flush=True)
           PY
           REMOTE
