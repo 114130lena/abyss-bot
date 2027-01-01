@@ -276,7 +276,9 @@ def images(root,query="",page=0,group="",sort="new"):
                 for p in [item.get("original_path"),item.get("banner_path"),item.get("path"),item.get("profile_path"),*(item.get("cached_files") or [])]:
                     if isinstance(p,str): meta.setdefault(p,item)
         selected=[]
+        blocked=_blocked_paths(db)
         for path,size in rows:
+            if path in blocked: continue
             m=meta.get(path,{})
             g=m.get("group","")
             if not g:
@@ -298,6 +300,8 @@ def image_path(root,relative):
     if not path.is_relative_to(base) or not path.is_file() or path.suffix.lower() not in (".jpg",".jpeg",".png",".webp",".gif",".avif"): return None
     with closing(connect(root)) as db:
         if not db.execute("SELECT 1 FROM images WHERE relative_path=? AND available=1",(relative,)).fetchone(): return None
+        ensure_gallery_index(db)
+        if db.execute("SELECT 1 FROM gallery_blocked_paths_v1 WHERE relative_path=?",(relative,)).fetchone(): return None
     return path
 
 def post_key(source):
@@ -311,10 +315,55 @@ def post_key(source):
         pass
     return ""
 
-def post_catalog(root, db=None):
+def _blocked_post_keys():
+    from fanart_usage import KNOWN_CHARACTER_MISMATCH_POST_IDS
+    return frozenset("x:"+pid for pid in KNOWN_CHARACTER_MISMATCH_POST_IDS)
+
+
+def _digest_name(value):
+    return isinstance(value,str) and re.fullmatch(r"[0-9a-fA-F]{64}",value) is not None
+
+
+def _blocked_paths(db):
+    """Resolve confirmed mismatches to every recorded artifact, including copies.
+
+    Use verified X IDs and exact SHA-256 filenames, never artist names or
+    hashtags. Keep originals and source metadata intact; only hide display.
+    """
+    keys=_blocked_post_keys()
+    if not keys: return set()
+    patterns=["%"+key[2:]+"%" for key in sorted(keys)]
+    clauses=" OR ".join("payload LIKE ?" for _ in patterns)
+    paths=set();digests=set()
+    for payload, in db.execute("SELECT payload FROM records WHERE kind LIKE 'media:%' AND ("+clauses+")",patterns):
+        try: obj=json.loads(payload)
+        except (ValueError,TypeError): continue
+        for item in (obj if isinstance(obj,list) else [obj]):
+            if not isinstance(item,dict) or not isinstance(item.get("post_url"),str): continue
+            if post_key(item["post_url"]) not in keys: continue
+            candidates=[item.get(k) for k in ("original_path","banner_path","profile_path","path")]
+            cached=item.get("cached_files")
+            if isinstance(cached,list): candidates.extend(cached)
+            mapping=item.get("cached_media")
+            if isinstance(mapping,dict): candidates.extend(mapping.values())
+            for path in candidates:
+                if not isinstance(path,str) or not path: continue
+                paths.add(path)
+                digest=Path(path).stem
+                if _digest_name(digest): digests.add(digest.lower())
+            if _digest_name(item.get("sha256")): digests.add(item["sha256"].lower())
+    if digests:
+        for path, in db.execute("SELECT relative_path FROM images WHERE available=1"):
+            if Path(path).stem.lower() in digests: paths.add(path)
+    return paths
+
+
+def post_catalog(root, db=None, blocked=None):
     """Group only verified post IDs; retain unassociated files separately."""
     with (closing(connect(root)) if db is None else nullcontext(db)) as db:
-        files=dict(db.execute("SELECT relative_path,mtime_ns FROM images WHERE available=1"))
+        blocked=_blocked_paths(db) if blocked is None else blocked
+        files={path:stamp for path,stamp in db.execute("SELECT relative_path,mtime_ns FROM images WHERE available=1") if path not in blocked}
+        forbidden=_blocked_post_keys()
         posts={}
         associated=set()
         for payload, in db.execute("SELECT payload FROM records WHERE kind LIKE 'media:%'"):
@@ -325,7 +374,7 @@ def post_catalog(root, db=None):
                 source=item.get("post_url") or ""
                 if not isinstance(source,str): continue
                 key=post_key(source)
-                if not key: continue
+                if not key or key in forbidden: continue
                 cached=item.get("cached_files")
                 paths=[item.get("original_path")]+(cached if isinstance(cached,list) else [])
                 variants=[item.get(k) for k in ("banner_path","profile_path","path")]
@@ -367,7 +416,7 @@ def gallery_catalog(root):
             _CATALOG_CACHE=None
             return post_catalog(root)
         now=time.monotonic()
-        key=str(Path(root).resolve())
+        key=(str(Path(root).resolve()),_blocked_post_keys())
         if _CATALOG_CACHE and _CATALOG_CACHE[0]==key and now-_CATALOG_CACHE[1]<20:
             return _CATALOG_CACHE[2]
         posts=post_catalog(root)
@@ -394,14 +443,24 @@ def ensure_gallery_index(db):
         CREATE TRIGGER IF NOT EXISTS gallery_media_delete_v1 AFTER DELETE ON records WHEN OLD.kind LIKE 'media:%' BEGIN UPDATE gallery_revision_v1 SET source=source+1 WHERE id=1; END;
         COMMIT;
         """)
+    db.execute("CREATE TABLE IF NOT EXISTS gallery_blocked_paths_v1 (relative_path TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE IF NOT EXISTS gallery_policy_v1 (id INTEGER PRIMARY KEY, signature TEXT NOT NULL)")
+    signature="character-mismatch-v1:"+",".join(sorted(_blocked_post_keys()))
+    def current():
+        row=db.execute("SELECT signature FROM gallery_policy_v1 WHERE id=1").fetchone()
+        return bool(row and row[0]==signature)
     rev,built=db.execute("SELECT source,built FROM gallery_revision_v1 WHERE id=1").fetchone()
-    if rev==built: return
+    if rev==built and current(): return
     # Build from a consistent transaction and publish atomically; no partial index.
     with db:
         db.execute("BEGIN IMMEDIATE")
         rev,built=db.execute("SELECT source,built FROM gallery_revision_v1 WHERE id=1").fetchone()
-        if rev==built: return
-        posts=post_catalog(None,db=db)
+        if rev==built and current(): return
+        blocked=_blocked_paths(db)
+        posts=post_catalog(None,db=db,blocked=blocked)
+        db.execute("DELETE FROM gallery_blocked_paths_v1")
+        db.executemany("INSERT INTO gallery_blocked_paths_v1 VALUES(?)",((p,) for p in sorted(blocked)))
+        db.execute("INSERT INTO gallery_policy_v1 VALUES(1,?) ON CONFLICT(id) DO UPDATE SET signature=excluded.signature",(signature,))
         db.execute("DELETE FROM gallery_posts_v1")
         def records():
             for p in posts.values():
