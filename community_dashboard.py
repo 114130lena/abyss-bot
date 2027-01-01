@@ -269,11 +269,12 @@ def _banner_group(now=None):
 
 
 def _banner_uploads(now=None):
-    """Reuse a supplied character picture independently of error notifications."""
+    """Select one cover daily from the original plus accumulated uploads."""
+    now = (now or datetime.now(KST)).astimezone(KST)
     group = _banner_group(now)
     _, filename, mime = _ERROR_IMAGES[group]
     from manual_media import hub_image
-    custom = hub_image(ROOT / "creator_media", group)
+    custom = hub_image(ROOT / "creator_media", group, now.date().isoformat())
     if custom:
         filename, mime = "community_" + group + ".jpg", "image/jpeg"
     raw = (custom or Path(__file__).with_name(filename)).read_bytes()

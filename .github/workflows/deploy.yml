@@ -566,19 +566,6 @@ jobs:
           PY
           REMOTE
 
-      - name: Configure image upload administrator (optional)
-        env:
-          SSH_HOST: ${{ secrets.ORACLE_HOST }}
-          SSH_USER: ${{ secrets.ORACLE_USER }}
-          IMAGE_UPLOAD_PASSWORD: ${{ secrets.IMAGE_UPLOAD_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ -z "$IMAGE_UPLOAD_PASSWORD" ]; then
-            echo "Image upload admin not configured by this deployment; preserving existing configuration"
-            exit 0
-          fi
-          printf '%s' "$IMAGE_UPLOAD_PASSWORD" | ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'cd /home/ubuntu/chzzk-bot && python3 configure_image_upload.py'
-
       - name: Install loopback-only private gallery service
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
@@ -666,6 +653,23 @@ jobs:
                           timings.append((size,round((monotonic()-started)*1000),len(preview.content)))
               print("ARCHIVE_REAL_PREVIEW_VERIFIED count="+str(len(timings)))
               print("ARCHIVE_PREVIEW_METRICS size_ms_bytes="+str(timings))
+              # Image management reuses the existing secret but has an independent session.
+              assert session.get(base+"uploads/list?group=hanayo",timeout=20).status_code==401
+              management=session.post(base+"uploads/login",data={"password":os.environ["ARCHIVE_PASSWORD"]},headers=origin,timeout=20,allow_redirects=False)
+              assert management.status_code==303, "Shared image-management password failed"
+              management_cookie=management.headers.get("Set-Cookie","")
+              assert all(flag in management_cookie for flag in ("abyss_image_admin=","HttpOnly","Secure","SameSite=Strict","Path=/fanart-archive/uploads"))
+              page=session.get(base+"uploads",timeout=20)
+              assert page.status_code==200 and "하나요 히요리" in page.text and "사키하네 후야" in page.text
+              for group in ("hanayo","sakihane"):
+                  listing=session.get(base+"uploads/list",params={"group":group},timeout=20)
+                  assert listing.status_code==200 and listing.json()["hub"][0]["sha256"]=="original"
+                  original=session.get(base+"uploads/image",params={"group":group,"kind":"hub","id":"original"},timeout=20)
+                  assert original.status_code==200 and original.headers.get("Content-Type","").startswith("image/")
+              assert session.post(base+"uploads/logout",headers=origin,timeout=20,allow_redirects=False).status_code==303
+              assert session.get(base+"uploads/list?group=hanayo",timeout=20).status_code==401
+              assert session.get(base+"image?path=invalid",timeout=20).status_code==404
+              print("IMAGE_MANAGEMENT_SHARED_PASSWORD_VERIFIED")
               response=session.post(base+"logout",headers=origin,timeout=20,allow_redirects=False)
               assert response.status_code==303, "Logout failed"
               assert session.get(base+"image?path=invalid&thumb=1",timeout=20).status_code==401, "Logout did not revoke session"
