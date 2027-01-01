@@ -23,6 +23,7 @@ class CommunityDashboardTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         self.patches = [
+            patch.object(hub, "ROOT", root),
             patch.object(hub, "STATE", root / "card.json"),
             patch.object(hub, "SESSIONS", root / "sessions.json"),
             patch.object(hub, "MILESTONES", root / "milestones.json"),
