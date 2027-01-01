@@ -231,7 +231,11 @@ def article_detail(article, require_full=False):
     article["_cafe_media_overflow"] = False
     try:
         url = f"https://apis.naver.com/cafe-web/cafe-articleapi/v4/cafes/{CAFE_ID}/articles/{article['id']}"
-        response = _request_session().get(url, timeout=12)
+        client = _request_session()
+        response = client.get(url, timeout=12)
+        # A transient API error must not permanently downgrade a rich post to its preview.
+        if response.status_code in (500, 502, 503, 504):
+            response = client.get(url, timeout=5)
         response.raise_for_status()
         html = _article_html(response.json())
         if not html:
