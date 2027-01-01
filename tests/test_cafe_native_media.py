@@ -110,6 +110,32 @@ class CafeNativeMediaTests(unittest.TestCase):
         self.assertEqual(galleries(payload)[0]["items"][0]["media"]["url"],"attachment://abyss_cafe_original_0.gif")
         self.assertEqual(galleries(payload)[-1]["items"][0]["media"]["url"],BANNER)
 
+    def test_multiple_images_download_concurrently_in_gallery_order(self):
+        import threading
+        urls = [IMAGE + "?index=" + str(i) for i in range(4)]
+        barrier = threading.Barrier(4)
+        raws = {url: gif() + bytes([i]) for i, url in enumerate(urls)}
+        def download(source, maximum, deadline):
+            barrier.wait(timeout=3)
+            return raws[source], (".gif", "image/gif")
+        payload = card(urls)
+        with patch.object(resilience, "_download_cafe_media", side_effect=download), \
+             patch.object(resilience, "_preserve_original_media"):
+            files = resilience._collect_cafe_media_attachments(payload)
+        self.assertEqual([file[1] for file in files], [raws[url] for url in urls])
+        self.assertEqual([item["media"]["url"] for item in galleries(payload)[0]["items"]],
+                         ["attachment://abyss_cafe_original_" + str(i) + ".gif" for i in range(4)])
+
+    def test_parallel_batch_still_enforces_total_upload_limit(self):
+        payload = card([IMAGE, IMAGE + "?second"])
+        raw = b"x" * 4_000_000
+        with patch.object(resilience, "_download_cafe_media", return_value=(raw, (".gif", "image/gif"))), \
+             patch.object(resilience, "_preserve_original_media"):
+            files = resilience._collect_cafe_media_attachments(payload)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(len(galleries(payload)[0]["items"]), 1)
+        self.assertIn("게시글 원문에서 확인", str(payload))
+
     def test_mp4_header_and_correction_preservation(self):
         # Minimal container signature for the format guard, not a playable clip.
         data = b"\x00\x00\x00\x18ftypisom" + b"\x00"*16
