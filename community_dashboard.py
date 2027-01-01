@@ -272,9 +272,15 @@ def _banner_uploads(now=None):
     """Select one cover daily from the original plus accumulated uploads."""
     now = (now or datetime.now(KST)).astimezone(KST)
     group = _banner_group(now)
+    from manual_media import hub_image, hub_override
+    base = ROOT / "creator_media"
+    day = now.date().isoformat()
+    override = hub_override(base, day)
+    if override:
+        group, _, custom = override
+    else:
+        custom = hub_image(base, group, day)
     _, filename, mime = _ERROR_IMAGES[group]
-    from manual_media import hub_image
-    custom = hub_image(ROOT / "creator_media", group, now.date().isoformat())
     if custom:
         filename, mime = "community_" + group + ".jpg", "image/jpeg"
     raw = (custom or Path(__file__).with_name(filename)).read_bytes()
@@ -283,7 +289,7 @@ def _banner_uploads(now=None):
     return {"files[0]": (filename, raw, mime)}
 
 
-def render(now=None, *, banner=True, banner_filename=None):
+def render(now=None, *, banner=True, banner_filename=None, banner_group=None):
     now = (now or datetime.now(KST)).astimezone(KST)
     calendar = _events(now)
     schedule_details = _read(SCHEDULE)
@@ -387,7 +393,7 @@ def render(now=None, *, banner=True, banner_filename=None):
                                   "\n-# 방송 일정은 카페 공지 기준 · 실제 시작 시각과 다를 수 있습니다."
                                   "\n-# 기념일: 검증 자료 · 방송: 치지직 상태 기록")])
     if banner:
-        group = _banner_group(now)
+        group = banner_group or _banner_group(now)
         parts.insert(0, {"type": 12, "items": [
             {"media": {"url": "attachment://" + (banner_filename or _ERROR_IMAGES[group][1])},
              "description": NAMES[group]}]})
@@ -417,7 +423,11 @@ def sync_once(now=None, get=None, post=None, patch=None, force=True):
         except (OSError, ValueError, SyntaxError):
             logging.warning("COMMUNITY_BANNER_UNAVAILABLE")
             files = {}
-        body = render(now, banner=bool(files), banner_filename=next(iter(files.values()))[0] if files else None)
+        filename = next(iter(files.values()))[0] if files else None
+        # A manual cover can feature either creator until midnight. The
+        # attachment name identifies the actual group selected by this pass.
+        actual_group = next((group for group in NAMES if filename == "community_" + group + ".jpg"), None)
+        body = render(now, banner=bool(files), banner_filename=filename, banner_group=actual_group)
         # Re-upload only on a normal content change/periodic refresh, and include
         # a digest of the selected picture so image replacements also trigger a refresh.
         if files:
