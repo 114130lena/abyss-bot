@@ -120,13 +120,15 @@ def _new_artist_evidence(item,mapping):
 def _run_locked(session,retired_paths,retired_posts):
     from fanart_weekly_cleanup import disk_percent, PRESSURE_PERCENT
     from archive_gallery import post_key
+    from fanart_usage import KNOWN_CHARACTER_MISMATCH_POST_IDS
+    excluded_posts=set(retired_posts) | {"x:"+pid for pid in KNOWN_CHARACTER_MISMATCH_POST_IDS}
     queue=read(QUEUE)
     stored=0;failed=0;changed=False
     for key,item in queue.items():
         if stored>=MAX_PER_RUN:break
         if not isinstance(item,dict) or item.get("review_status")=="blocked" or item.get("cache_retired"):continue
         if item.get("group") not in ("hanayo","sakihane"):continue
-        if post_key(str(item.get("post_url") or "")) in retired_posts: continue
+        if post_key(str(item.get("post_url") or "")) in excluded_posts: continue
         trace_artist = item.get("new_artist_at_import") or item.get("source")=="bluebird_hashtag_search"
         existing=item.get("cached_files",[])
         files=[p for p in existing if _verified_cache_path(p,item["group"])]
