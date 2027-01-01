@@ -4,6 +4,8 @@ import io
 import json
 import os
 import re
+import random
+import logging
 import shutil
 import tempfile
 import time
@@ -123,9 +125,73 @@ def remove(root, group, kind, digest):
     # Remove only manually uploaded files; automatic indexes are untouched.
     (folder / (digest + ".jpg")).unlink(missing_ok=True)
 
-def hub_image(root, group):
-    items = entries(root, group, "hub")
-    return items[0][0] if items else None
+HUB_ORIGINAL = "original"
+HUB_ROTATION = "hub_rotation.json"
+
+
+def _hub_state(root):
+    try:
+        value = json.loads((Path(root) / HUB_ROTATION).read_text("utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def hub_selected_id(root, group, day):
+    """Read the persisted selection without triggering rotation from the UI."""
+    record = _hub_state(root).get(group)
+    if isinstance(record, dict) and record.get("day") == day:
+        return record.get("id")
+    return None
+
+
+def _hub_custom_path(root, group, digest):
+    if not isinstance(digest, str) or not SHA.fullmatch(digest):
+        return None
+    folder = _folder(root, group, "hub")
+    path = folder / (digest + ".jpg")
+    metadata = folder / (digest + ".json")
+    try:
+        if (not path.is_symlink() and not metadata.is_symlink()
+                and 0 < path.stat().st_size <= MAX_STORED
+                and json.loads(metadata.read_text("utf-8")).get("sha256") == digest):
+            return path
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def hub_image(root, group, day):
+    """One stable random cover per creator's KST day; None is the original.
+
+    New uploads join the next draw, not the currently displayed image.
+    A deleted selection is replaced from remaining candidates. Persist the
+    daily choice before returning it so normal restarts cannot reroll it.
+    """
+    root = Path(root)
+    _folder(root, group, "hub")
+    state = _hub_state(root)
+    previous = state.get(group)
+    previous = previous if isinstance(previous, dict) else {}
+    if previous.get("day") == day:
+        selected = previous.get("id")
+        if selected == HUB_ORIGINAL:
+            return None
+        path = _hub_custom_path(root, group, selected)
+        if path:
+            return path
+    custom = {meta["sha256"]: path for path, meta in entries(root, group, "hub")}
+    choices = [HUB_ORIGINAL, *custom]
+    picked = random.SystemRandom().choice(choices)
+    state[group] = {"day": day, "id": picked}
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        _atomic(root / HUB_ROTATION, json.dumps(state).encode())
+    except OSError:
+        logging.warning("HUB_COVER_STATE_WRITE_FAILED")
+        return _hub_custom_path(root, group, previous.get("id"))
+    return custom.get(picked)
+
 
 def profile_candidates(root, group):
     return [(path, meta["sha256"]) for path, meta in entries(root, group, "profile")]
