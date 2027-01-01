@@ -662,7 +662,12 @@ class Handler(BaseHTTPRequestHandler):
                 from community_dashboard import KST, _banner_group
                 from datetime import datetime
                 now=datetime.now(KST)
-                selected=media.hub_selected_id(base,group,now.date().isoformat()) if _banner_group(now)==group else None
+                day=now.date().isoformat()
+                override=media.hub_override(base,day)
+                if override:
+                    selected=override[1] if override[0]==group else None
+                else:
+                    selected=media.hub_selected_id(base,group,day) if _banner_group(now)==group else None
                 items={k:[meta for _,meta in media.entries(base,group,k)] for k in media.KINDS}
                 items["hub"]=[{"sha256":media.HUB_ORIGINAL,"artist":"기존 대문","original":True},*items["hub"]]
                 for item in items["hub"]:
@@ -684,6 +689,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control","private, no-store");self.send_header("Content-Length",str(len(body)))
                 self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body);return
             if route=="/uploads/add" and post:
+                mode=query.get("mode",["plus"])[0]
+                if mode not in ("plus","immediate") or (mode=="immediate" and kind!="hub"):
+                    raise ValueError("invalid upload mode")
                 length=int(self.headers.get("Content-Length","0"))
                 if not 0<length<=media.MAX_UPLOAD or self.headers.get_content_type()!="application/octet-stream" or query.get("permission")!=["1"]:
                     raise ValueError("invalid upload")
@@ -695,9 +703,13 @@ class Handler(BaseHTTPRequestHandler):
                     if len(raw)!=length:
                         raise ValueError("incomplete upload")
                     digest,added=media.store(base,group,kind,raw,query.get("artist",[""])[0],query.get("source",[""])[0])
+                    if mode=="immediate":
+                        from community_dashboard import KST
+                        from datetime import datetime
+                        media.set_hub_override(base,group,digest,datetime.now(KST).date().isoformat())
                 finally:
                     UPLOAD_LOCK.release()
-                self.upload_json(200,{"id":digest,"added":added});return
+                self.upload_json(200,{"id":digest,"added":added,"mode":mode});return
             if route=="/uploads/delete" and post:
                 with UPLOAD_LOCK:
                     media.remove(base,group,kind,query.get("id",[""])[0])
