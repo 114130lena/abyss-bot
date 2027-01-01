@@ -84,7 +84,7 @@ def get_articles(menu_id):
             continue
         # The board-list API may supply a preview image; no extra authenticated scraping.
         image_candidates = [
-            item.get("thumbnailImageUrl"), item.get("representImageUrl"),
+            item.get("representImage"), item.get("thumbnailImageUrl"), item.get("representImageUrl"),
             item.get("imageUrl"), item.get("thumbnailUrl"),
         ]
         images = []
@@ -230,8 +230,12 @@ def article_detail(article, require_full=False):
     article["_cafe_video_unresolved"] = False
     article["_cafe_media_overflow"] = False
     try:
-        url = f"https://apis.naver.com/cafe-web/cafe-articleapi/v3/cafes/{CAFE_ID}/articles/{article['id']}"
-        response = _request_session().get(url, timeout=12)
+        url = f"https://apis.naver.com/cafe-web/cafe-articleapi/v4/cafes/{CAFE_ID}/articles/{article['id']}"
+        client = _request_session()
+        response = client.get(url, timeout=12)
+        # A transient API error must not permanently downgrade a rich post to its preview.
+        if response.status_code in (500, 502, 503, 504):
+            response = client.get(url, timeout=5)
         response.raise_for_status()
         html = _article_html(response.json())
         if not html:

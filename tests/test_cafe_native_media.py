@@ -67,11 +67,44 @@ class CafeNativeMediaTests(unittest.TestCase):
         res = Mock()
         res.json.return_value = {"result":{"article":{"contentHtml":'<p>본문</p><video src="'+VIDEO+'"></video><img src="'+IMAGE+'">'}}}
         article = {"id":"1", "summary":"preview", "images":[]}
-        with patch.object(cafe_notifier,"_request_session",return_value=Mock(get=Mock(return_value=res))):
+        with patch.object(cafe_notifier,"_request_session",return_value=Mock(get=Mock(return_value=res))) as session:
             body, media = cafe_notifier.article_detail(article)
+        self.assertIn("/cafe-articleapi/v4/cafes/", session.return_value.get.call_args.args[0])
         self.assertEqual(body, "본문")
         self.assertEqual(media, [VIDEO,IMAGE])
         self.assertTrue(article["_cafe_has_video"])
+
+    def test_transient_detail_error_retries_before_using_preview(self):
+        bad = Mock(status_code=503)
+        good = Mock(status_code=200)
+        good.json.return_value = {"result": {"article": {
+            "contentHtml": '<p>본문</p><img src="' + IMAGE + '">'
+        }}}
+        session = Mock(get=Mock(side_effect=[bad, good]))
+        article = {"id": "1", "summary": "preview", "images": []}
+        with patch.object(cafe_notifier, "_request_session", return_value=session):
+            body, media = cafe_notifier.article_detail(article)
+        self.assertEqual((body, media), ("본문", [IMAGE]))
+        self.assertTrue(article["_cafe_media_known"])
+        self.assertEqual(session.get.call_count, 2)
+
+    def test_board_represent_image_survives_detail_api_failure(self):
+        listing = Mock()
+        listing.json.return_value = {"result": {"articleList": [
+            {"item": {"articleId": 1188345, "subject": "그림",
+                      "representImage": IMAGE, "representImageType": "I",
+                      "hasImage": True, "summary": "본문"}},
+            {"item": {"articleId": 1188346, "subject": "공지", "hasImage": False}},
+        ]}}
+        detail = Mock()
+        detail.raise_for_status.side_effect = cafe_notifier.requests.HTTPError("500")
+        session = Mock(get=Mock(side_effect=[listing, detail]))
+        with patch.object(cafe_notifier, "_request_session", return_value=session):
+            articles = cafe_notifier.get_articles("431")
+            body, media = cafe_notifier.article_detail(articles[0])
+        self.assertEqual(articles[1]["images"], [])
+        self.assertEqual((body, media), ("본문", [IMAGE]))
+        self.assertFalse(articles[0]["_cafe_media_known"])
 
     def test_gallery_caps_cafe_and_x_independently(self):
         urls = ["https://example.com/%d.jpg"%i for i in range(12)]
@@ -90,6 +123,32 @@ class CafeNativeMediaTests(unittest.TestCase):
         self.assertFalse(get.call_args.kwargs["allow_redirects"])
         self.assertEqual(galleries(payload)[0]["items"][0]["media"]["url"],"attachment://abyss_cafe_original_0.gif")
         self.assertEqual(galleries(payload)[-1]["items"][0]["media"]["url"],BANNER)
+
+    def test_multiple_images_download_concurrently_in_gallery_order(self):
+        import threading
+        urls = [IMAGE + "?index=" + str(i) for i in range(4)]
+        barrier = threading.Barrier(4)
+        raws = {url: gif() + bytes([i]) for i, url in enumerate(urls)}
+        def download(source, maximum, deadline):
+            barrier.wait(timeout=3)
+            return raws[source], (".gif", "image/gif")
+        payload = card(urls)
+        with patch.object(resilience, "_download_cafe_media", side_effect=download), \
+             patch.object(resilience, "_preserve_original_media"):
+            files = resilience._collect_cafe_media_attachments(payload)
+        self.assertEqual([file[1] for file in files], [raws[url] for url in urls])
+        self.assertEqual([item["media"]["url"] for item in galleries(payload)[0]["items"]],
+                         ["attachment://abyss_cafe_original_" + str(i) + ".gif" for i in range(4)])
+
+    def test_parallel_batch_still_enforces_total_upload_limit(self):
+        payload = card([IMAGE, IMAGE + "?second"])
+        raw = b"x" * 4_000_000
+        with patch.object(resilience, "_download_cafe_media", return_value=(raw, (".gif", "image/gif"))), \
+             patch.object(resilience, "_preserve_original_media"):
+            files = resilience._collect_cafe_media_attachments(payload)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(len(galleries(payload)[0]["items"]), 1)
+        self.assertIn("게시글 원문에서 확인", str(payload))
 
     def test_mp4_header_and_correction_preservation(self):
         # Minimal container signature for the format guard, not a playable clip.
