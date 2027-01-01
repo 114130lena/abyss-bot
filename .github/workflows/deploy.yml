@@ -84,6 +84,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_public_card_statistics.py' -v
           python -m unittest discover -s tests -p 'test_nonrepeating_media_and_banner_ui.py' -v
           python -m unittest discover -s tests -p 'test_clip_digest.py' -v
+          python -m unittest discover -s tests -p 'test_manual_media.py' -v
           python -m unittest discover -s tests -p 'test_community*.py' -v
           python -m unittest discover -s tests -p 'test_archive*.py' -v
           python -m unittest discover -s tests -p 'test_community_schedule_notice.py' -v
@@ -564,6 +565,19 @@ jobs:
           print("BANNER_INFO_LIVE_VERIFIED all_five_fields=true original_message=true")
           PY
           REMOTE
+
+      - name: Configure image upload administrator (optional)
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          IMAGE_UPLOAD_PASSWORD: ${{ secrets.IMAGE_UPLOAD_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IMAGE_UPLOAD_PASSWORD" ]; then
+            echo "Image upload admin not configured by this deployment; preserving existing configuration"
+            exit 0
+          fi
+          printf '%s' "$IMAGE_UPLOAD_PASSWORD" | ssh -i ~/.ssh/oracle_key -o IdentitiesOnly=yes "$SSH_USER@$SSH_HOST" 'cd /home/ubuntu/chzzk-bot && python3 configure_image_upload.py'
 
       - name: Install loopback-only private gallery service
         env:
