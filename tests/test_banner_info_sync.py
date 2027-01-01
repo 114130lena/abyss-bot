@@ -170,7 +170,7 @@ class BannerInfoTests(unittest.TestCase):
         content = "\n".join(p.get("content", "") for p in components)
         self.assertIn(r"@\_WasaB", content)
         self.assertEqual(save.call_args.args[0]["banner_info_layout_version"], 15)
-        self.assertEqual(components[-1]["components"][-1]["url"], "https://114130lena.github.io/abyss-bot/")
+        self.assertEqual(components[-1]["components"][-1]["url"], "https://abyss-youtube.duckdns.org/h-square/")
 
     def test_one_off_manual_update_uses_same_public_policy_without_losing_provenance(self):
         for method in ("봇 수동 명령 교체", "봇 자동 교체"):
@@ -199,7 +199,7 @@ class BannerInfoTests(unittest.TestCase):
         self.assertIn("**원본 게시물** · 확인되지 않음", full)
         self.assertFalse(any(p.get("type")==12 for p in parts))
         buttons = [b for p in parts if p.get("type")==1 for b in p["components"]]
-        self.assertEqual([b["url"] for b in buttons], ["https://114130lena.github.io/abyss-bot/"])
+        self.assertEqual([b["url"] for b in buttons], ["https://abyss-youtube.duckdns.org/h-square/"])
 
     def test_exact_banner_hash_recovers_verified_previous_artist_and_link(self):
         prior = {
