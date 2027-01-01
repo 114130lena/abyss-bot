@@ -592,16 +592,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Set-Cookie",f"{COOKIE}={token}; Path={PUBLIC_PATH}; Max-Age={age}; HttpOnly; Secure; SameSite=Lax")
         self.end_headers()
 
-    def upload_config(self):
-        try:
-            config=json.loads((ROOT/".image_upload_auth.json").read_text())
-            if (len(bytes.fromhex(config["salt"]))==32 and
-                    len(bytes.fromhex(config["digest"]))==32 and len(config["generation"])==64):
-                return config
-        except (OSError, ValueError, TypeError, KeyError):
-            pass
-        return None
-
     def upload_token(self):
         try:
             jar=SimpleCookie(self.headers.get("Cookie",""))
@@ -629,12 +619,12 @@ class Handler(BaseHTTPRequestHandler):
     def upload_route(self, route, query, post=False):
         import image_upload_ui as ui
         import manual_media as media
-        config=self.upload_config()
+        config=auth_config()
         sessions=ROOT/"image_admin_sessions"
         def login(message=""):
             self.html_response(200,ui.LOGIN.replace("MESSAGE", "<p>"+html.escape(message)+"</p>" if message else ""))
         if not config:
-            login("관리자 비밀번호 설정이 필요합니다.");return
+            login("팬아트 아카이브 인증 설정을 확인해 주세요.");return
         if route=="/uploads/login" and post:
             try:
                 length=int(self.headers.get("Content-Length","0"))
@@ -669,14 +659,28 @@ class Handler(BaseHTTPRequestHandler):
             if group not in media.GROUPS:
                 raise ValueError("invalid creator")
             if route=="/uploads/list" and not post:
-                self.upload_json(200,{k:[meta for _,meta in media.entries(base,group,k)] for k in media.KINDS});return
+                from community_dashboard import KST, _banner_group
+                from datetime import datetime
+                now=datetime.now(KST)
+                selected=media.hub_selected_id(base,group,now.date().isoformat()) if _banner_group(now)==group else None
+                items={k:[meta for _,meta in media.entries(base,group,k)] for k in media.KINDS}
+                items["hub"]=[{"sha256":media.HUB_ORIGINAL,"artist":"기존 대문","original":True},*items["hub"]]
+                for item in items["hub"]:
+                    item["current"]=item["sha256"]==selected
+                self.upload_json(200,items);return
             if route=="/uploads/image" and not post:
                 digest=query.get("id",[""])[0]
-                match=next((path for path,meta in media.entries(base,group,kind) if meta["sha256"]==digest),None)
+                mime="image/jpeg"
+                if kind=="hub" and digest==media.HUB_ORIGINAL:
+                    from resilience import _ERROR_IMAGES
+                    _,filename,mime=_ERROR_IMAGES[group]
+                    match=Path(__file__).with_name(filename)
+                else:
+                    match=next((path for path,meta in media.entries(base,group,kind) if meta["sha256"]==digest),None)
                 if not match:
                     self.send_error(404);return
                 body=match.read_bytes()
-                self.send_response(200);self.send_header("Content-Type","image/jpeg")
+                self.send_response(200);self.send_header("Content-Type",mime)
                 self.send_header("Cache-Control","private, no-store");self.send_header("Content-Length",str(len(body)))
                 self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body);return
             if route=="/uploads/add" and post:
