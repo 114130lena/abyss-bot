@@ -127,6 +127,7 @@ def remove(root, group, kind, digest):
 
 HUB_ORIGINAL = "original"
 HUB_ROTATION = "hub_rotation.json"
+HUB_OVERRIDE = "hub_override.json"
 
 
 def _hub_state(root):
@@ -157,6 +158,36 @@ def _hub_custom_path(root, group, digest):
                 and json.loads(metadata.read_text("utf-8")).get("sha256") == digest):
             return path
     except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def set_hub_override(root, group, digest, day):
+    """Pin an uploaded image until the next Korean calendar day.
+
+    This is a separate atomic file: the gallery writes it, the hub worker
+    only reads it. Automatic daily rotation state remains independent.
+    """
+    if not _hub_custom_path(root, group, digest):
+        raise ValueError("invalid hub image")
+    root = Path(root)
+    _atomic(root / HUB_OVERRIDE, json.dumps(
+        {"group": group, "id": digest, "day": day}).encode())
+
+
+def hub_override(root, day):
+    """Return an active (group, image ID, path), never yesterday's selection."""
+    try:
+        record = json.loads((Path(root) / HUB_OVERRIDE).read_text("utf-8"))
+        if not isinstance(record, dict) or record.get("day") != day:
+            return None
+        group, digest = record.get("group"), record.get("id")
+        if group not in GROUPS:
+            return None
+        path = _hub_custom_path(root, group, digest)
+        if path:
+            return group, digest, path
+    except (OSError, ValueError, TypeError):
         pass
     return None
 
