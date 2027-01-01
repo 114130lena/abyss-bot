@@ -185,6 +185,26 @@ class GalleryPostsTests(unittest.TestCase):
             self.assertIn("IntersectionObserver",g.FAVORITE_SCRIPT)
             self.assertIn("object-fit:contain",g.GALLERY_CSS)
 
+    def test_h_square_brand_and_compatible_link(self):
+        import image_upload_ui
+        base=Path(__file__).resolve().parents[1]
+        site=(base/"site/index.html").read_text()
+        self.assertIn("<title>H² | 에이치 스퀘어</title>",site)
+        self.assertIn('<div class="brand">H²<small>에이치 스퀘어</small>',site)
+        self.assertIn('brand::before{content:"H²"',site)
+        self.assertNotIn("어비스 운영센터",site)
+        alias="https://abyss-youtube.duckdns.org/h-square/"
+        self.assertIn(alias,g.login_page())
+        self.assertIn(alias,image_upload_ui.PAGE)
+        self.assertIn(alias,image_upload_ui.LOGIN)
+        with tempfile.TemporaryDirectory() as tmp:
+            gallery=g.gallery(tmp)
+            self.assertIn(alias,gallery)
+            self.assertIn("<title>H² · 팬아트</title>",gallery)
+        proxy=(base/"scripts/configure_archive_proxy.py").read_text()
+        self.assertIn("redir /h-square/ https://114130lena.github.io/abyss-bot/ 302",proxy)
+        self.assertIn("handle_path /fanart-archive/*",proxy)
+
     def test_mobile_gallery_theme_matches_operations_center(self):
         site=(Path(__file__).resolve().parents[1]/"site/index.html").read_text()
         for token in ("--bg:#181a1e","--surface:#1e2025","--surface2:#26292f",
