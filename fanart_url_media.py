@@ -98,6 +98,18 @@ def candidates(group):
         posts[source] = {"post_url": source, "artist": item.get("artist", ""),
                          "images": ["attachment://abyss_notification_fanart" + path.suffix.lower()],
                          "local_path": str(path)}
+    from manual_media import entries
+    from fanart_usage import canonical_post
+    reserved = {canonical_post(meta.get("post_url")) for _, meta in entries(BASE, group, "guild")}
+    for path, meta in entries(BASE, group, "notification"):
+        source = meta.get("post_url") or "manual:" + meta["sha256"]
+        if source in posts or not notification_allowed(group, meta, exclusions):
+            continue
+        if canonical_post(source) in reserved:
+            continue
+        posts[source] = {"post_url": source, "artist": meta["artist"],
+                         "images": ["attachment://abyss_notification_fanart.jpg"],
+                         "local_path": str(path), "manual": True}
     return list(posts.values())
 
 
@@ -203,7 +215,8 @@ def apply(payload, group=None):
             # Show artist credit and image count without a redundant inline link.
             part["content"] = "-# 🎨 FAN ART · 출처: " + str(picked["artist"]) + " · " + str(len(picked["images"])) + "장"
             source = picked["post_url"]
-            if not (isinstance(source,str) and source.startswith("https://x.com/")):
+            manual_without_source = picked.get("manual") and source.startswith("manual:")
+            if not manual_without_source and not (isinstance(source,str) and source.startswith("https://x.com/")):
                 return payload,None
             button={"type":2,"style":5,"label":"원본 게시물","url":source}
             row=next((x for x in reversed(parts) if x.get("type")==1 and isinstance(x.get("components"),list)),None)
@@ -217,8 +230,7 @@ def apply(payload, group=None):
             if tuple(x.get("label") for x in base_buttons)!=required:
                 logging.warning("FANART_FALLBACK group=%s reason=footer_buttons_invalid",group)
                 return payload,None
-            row["components"]=[button]+base_buttons
-            assert len(row["components"])==5
+            row["components"]=base_buttons if manual_without_source else [button]+base_buttons
             selection = {"group":group,"post_url":source,
                          "banner":(picked["images"][0], picked["artist"], source)}
             if picked.get("local_path"):
