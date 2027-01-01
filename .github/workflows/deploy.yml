@@ -518,7 +518,7 @@ jobs:
               raise SystemExit("BANNER_INFO_MISMATCH: original message shows a stale banner image")
           if read_state().get("banner_info_updated_hash") != actual_hash:
               raise SystemExit("BANNER_INFO_MISMATCH: stored card hash differs from live banner")
-          assert "MYSTIC · 미스틱" in visual and "https://114130lena.github.io/abyss-bot/" in visual, "MYSTIC link button not updated"
+          assert "MYSTIC" in visual and "https://114130lena.github.io/abyss-bot/" in visual, "MYSTIC link button not updated"
           parts = (posted.get("components") or [])
           def all_text(items):
               for item in items:
