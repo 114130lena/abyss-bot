@@ -545,6 +545,8 @@ def refresh_public_live_stats():
             logging.warning("PUBLIC_LIVE_STATS unavailable: %s", type(exc).__name__)
         time.sleep(max(10, 60 - (time.monotonic() - started)))
 
+UPLOAD_LOCK=threading.Lock()
+
 class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
         return self.headers.get("Host","") in ("127.0.0.1:18765","localhost:18765")
@@ -590,10 +592,125 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Set-Cookie",f"{COOKIE}={token}; Path={PUBLIC_PATH}; Max-Age={age}; HttpOnly; Secure; SameSite=Lax")
         self.end_headers()
 
+    def upload_config(self):
+        try:
+            config=json.loads((ROOT/".image_upload_auth.json").read_text())
+            if (len(bytes.fromhex(config["salt"]))==32 and
+                    len(bytes.fromhex(config["digest"]))==32 and len(config["generation"])==64):
+                return config
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        return None
+
+    def upload_token(self):
+        try:
+            jar=SimpleCookie(self.headers.get("Cookie",""))
+            return jar["abyss_image_admin"].value if "abyss_image_admin" in jar else ""
+        except CookieError:
+            return ""
+
+    def upload_redirect(self, token=""):
+        self.send_response(303)
+        self.send_header("Location", PUBLIC_PATH+"uploads")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Set-Cookie", "abyss_image_admin="+token+"; Path="+PUBLIC_PATH+"uploads; HttpOnly; Secure; SameSite=Strict")
+        self.end_headers()
+
+    def upload_json(self,status,data):
+        body=json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type","application/json; charset=utf-8")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def upload_route(self, route, query, post=False):
+        import image_upload_ui as ui
+        import manual_media as media
+        config=self.upload_config()
+        sessions=ROOT/"image_admin_sessions"
+        def login(message=""):
+            self.html_response(200,ui.LOGIN.replace("MESSAGE", "<p>"+html.escape(message)+"</p>" if message else ""))
+        if not config:
+            login("관리자 비밀번호 설정이 필요합니다.");return
+        if route=="/uploads/login" and post:
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=2048 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+                    raise ValueError()
+                password=parse_qs(self.rfile.read(length).decode(),max_num_fields=2).get("password",[""])[0]
+                ok=verify_password(password,config,login_client(self.client_address[0],self.headers.get("X-Forwarded-For","")))
+                if not ok:
+                    login("비밀번호가 올바르지 않거나 로그인 시도가 너무 많습니다.");return
+                sessions.mkdir(mode=0o700,exist_ok=True)
+                self.upload_redirect(create_session(sessions,config));return
+            except (OSError,ValueError,sqlite3.Error):
+                self.send_error(400);return
+        if not valid_session(sessions,self.upload_token(),config):
+            if route=="/uploads" and not post:
+                login();return
+            self.send_error(401);return
+        if route=="/uploads" and not post:
+            self.html_response(200,ui.PAGE);return
+        if route=="/uploads/script.js" and not post:
+            body=ui.SCRIPT.encode();self.send_response(200)
+            self.send_header("Content-Type","text/javascript; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body);return
+        if route=="/uploads/logout" and post:
+            revoke_session(sessions,self.upload_token());self.upload_redirect();return
+        group=query.get("group",[""])[0]
+        kind=query.get("kind",[""])[0]
+        base=ROOT/"creator_media"
+        try:
+            if group not in media.GROUPS:
+                raise ValueError("invalid creator")
+            if route=="/uploads/list" and not post:
+                self.upload_json(200,{k:[meta for _,meta in media.entries(base,group,k)] for k in media.KINDS});return
+            if route=="/uploads/image" and not post:
+                digest=query.get("id",[""])[0]
+                match=next((path for path,meta in media.entries(base,group,kind) if meta["sha256"]==digest),None)
+                if not match:
+                    self.send_error(404);return
+                body=match.read_bytes()
+                self.send_response(200);self.send_header("Content-Type","image/jpeg")
+                self.send_header("Cache-Control","private, no-store");self.send_header("Content-Length",str(len(body)))
+                self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body);return
+            if route=="/uploads/add" and post:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=media.MAX_UPLOAD or self.headers.get_content_type()!="application/octet-stream" or query.get("permission")!=["1"]:
+                    raise ValueError("invalid upload")
+                if not UPLOAD_LOCK.acquire(blocking=False):
+                    self.upload_json(429,{"error":"다른 업로드 처리 중입니다. 잠시 후 다시 시도하세요."});return
+                try:
+                    self.connection.settimeout(25)
+                    raw=self.rfile.read(length)
+                    if len(raw)!=length:
+                        raise ValueError("incomplete upload")
+                    digest,added=media.store(base,group,kind,raw,query.get("artist",[""])[0],query.get("source",[""])[0])
+                finally:
+                    UPLOAD_LOCK.release()
+                self.upload_json(200,{"id":digest,"added":added});return
+            if route=="/uploads/delete" and post:
+                with UPLOAD_LOCK:
+                    media.remove(base,group,kind,query.get("id",[""])[0])
+                self.upload_json(200,{"deleted":True});return
+        except ValueError as exc:
+            self.upload_json(400,{"error":str(exc)});return
+        except (OSError,sqlite3.Error):
+            self.upload_json(503,{"error":"이미지 저장소를 확인하세요."});return
+        self.send_error(404)
+
     def do_POST(self):
         if not self.allowed_host() or self.headers.get("Origin")!=PUBLIC_ORIGIN:
             self.send_error(403);return
-        route=urlsplit(self.path).path
+        url=urlsplit(self.path)
+        route=url.path
+        if route.startswith("/uploads/"):
+            self.upload_route(route,parse_qs(url.query),post=True);return
         if route=="/owner":
             if not valid_session(ROOT,self.cookie_token(),auth_config()):
                 self.send_error(401);return
@@ -679,6 +796,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             self.send_error(403);return
         u=urlsplit(self.path); q=parse_qs(u.query)
+        if u.path=="/uploads" or u.path.startswith("/uploads/"):
+            self.upload_route(u.path,q);return
         if u.path=="/creator-live.json" and not u.query:
             # Only fixed public channel and schedule fields are exposed; the gallery
             # authentication check remains mandatory for every other path.
