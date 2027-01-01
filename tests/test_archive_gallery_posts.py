@@ -38,6 +38,62 @@ class GalleryPostsTests(unittest.TestCase):
             self.assertEqual(g.favorite_keys(root,owner),{})
             self.assertFalse(g.set_favorite(root,"x:999",True,owner))
 
+    def test_known_character_mismatch_hidden_without_deleting_source(self):
+        from unittest.mock import patch
+        from archive_store import import_state
+        wrong_id="2121389082907754938"
+        wrong_source="https://x.com/Sallyf4cel3ss/status/"+wrong_id
+        digest="b"*64
+        wrong="fanart_candidates/hanayo/"+digest+".jpg"
+        copy="fanart_candidates/sakihane/"+digest+".jpg"
+        variant="fanart_banners/hanayo/wrong.jpg"
+        profile="fanart_profiles/hanayo/wrong.jpg"
+        good="fanart_candidates/hanayo/good.jpg"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            media=root/"creator_media"
+            for rel in (wrong,copy,variant,profile,good):
+                actual=media/rel;actual.parent.mkdir(parents=True,exist_ok=True);actual.write_bytes(b"image")
+            meta={"bad":{"post_url":"https://mobile.twitter.com/Sallyf4cel3ss/status/"+wrong_id+"/photo/1","group":"hanayo","artist":"@Sallyf4cel3ss","hashtag":"#hiyoriart_","cached_media":{"https://pbs.twimg.com/media/1":wrong},"banner_path":variant,"profile_path":profile},
+                  "good":{"post_url":"https://x.com/Sallyf4cel3ss/status/123","group":"hanayo","artist":"@Sallyf4cel3ss","hashtag":"#hiyoriart_","cached_files":[good]}}
+            (media/"fanart_discovery.json").write_text(json.dumps(meta))
+            import_state(root)
+            # Simulate an existing persisted gallery from before the fix.
+            owner="a"*43
+            with patch.object(g,"_blocked_post_keys",return_value=frozenset()):
+                rows,_,_,_=g.gallery_page(root,"",0,"","new",False,{})
+                self.assertIn("x:"+wrong_id,{item["key"] for item in rows})
+                self.assertTrue(g.set_favorite(root,"x:"+wrong_id,True,owner))
+                self.assertEqual(g.image_path(root,wrong),media/wrong)
+            # No source record changed: policy revision alone must rebuild the SQL index.
+            rows,_,total,_=g.gallery_page(root,"",0,"","new",False,{})
+            self.assertEqual(total,1)
+            self.assertEqual(rows[0]["paths"],[good])
+            self.assertEqual(set(g.post_catalog(root)),{"x:123"})
+            self.assertEqual(g.images(root)[1],1)
+            for rel in (wrong,copy,variant,profile):
+                self.assertIsNone(g.image_path(root,rel))
+                self.assertTrue((media/rel).is_file())
+            self.assertEqual(g.image_path(root,good),media/good)
+            self.assertFalse(g.set_favorite(root,"x:"+wrong_id,True,owner))
+            self.assertEqual(g.gallery_page(root,"",0,"","new",True,g.favorite_keys(root,owner))[2],0)
+            self.assertNotIn(wrong_source,g.gallery(root))
+            # Reimporting the original records cannot restore the blocked images.
+            import_state(root)
+            self.assertEqual(g.gallery_page(root,"",0,"hanayo","new",False,{})[2],1)
+            self.assertEqual(g.gallery_page(root,wrong_id,0,"","new",False,{})[2],0)
+
+    def test_blocked_post_not_cached_again(self):
+        from unittest.mock import patch, Mock
+        import fanart_candidate_cache as cache
+        queue={"bad":{"group":"hanayo","post_url":"https://x.com/Sallyf4cel3ss/status/2121389082907754938",
+                      "image_urls":["https://pbs.twimg.com/media/bad.jpg"]}}
+        with patch.object(cache,"read",return_value=queue), patch.object(cache,"retrieve") as fetch, patch.object(cache,"write") as write:
+            result=cache._run_locked(Mock(),set(),set())
+        self.assertEqual(result["cached"],0)
+        fetch.assert_not_called()
+        write.assert_not_called()
+
     def test_sql_page_reuses_index_and_invalidates_on_data_change(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:

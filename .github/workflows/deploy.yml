@@ -584,6 +584,21 @@ jobs:
           sudo systemctl is-active --quiet abyss-private-gallery.service
           curl --noproxy "*" --retry 5 --retry-connrefused --max-time 15 -fsS http://127.0.0.1:18765/ | grep -F "ABYSS / PRIVATE COLLECTION" >/dev/null
           echo PRIVATE_GALLERY_LOOPBACK_VERIFIED
+          "$BASE/$PY" - <<'PY'
+          from pathlib import Path
+          from contextlib import closing
+          from archive_store import connect
+          from archive_gallery import ensure_gallery_index, _blocked_post_keys, image_path
+          root=Path.cwd()
+          with closing(connect(root)) as db:
+              ensure_gallery_index(db)
+              for key in _blocked_post_keys():
+                  assert not db.execute("SELECT 1 FROM gallery_posts_v1 WHERE key=?",(key,)).fetchone()
+              paths=[row[0] for row in db.execute("SELECT b.relative_path FROM gallery_blocked_paths_v1 b JOIN images i ON b.relative_path=i.relative_path WHERE i.available=1")]
+          for path in paths:
+              assert image_path(root,path) is None, "Blocked art is still accessible"
+          print("GALLERY_MISMATCH_EXCLUSION_VERIFIED archived_files="+str(len(paths)))
+          PY
           REMOTE
 
       - name: Configure authenticated HTTPS fanart archive
