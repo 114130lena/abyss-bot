@@ -66,6 +66,15 @@ assert.equal(schedulePreview(c,{...selected,schedule:{hanayo:[],sakihane:[]}}).c
 assert.equal(schedulePreview(c,{}).children[1].text,'일정 확인 대기');
 const stale=schedulePreview(c,{...selected,schedule_checked_at:-9999});
 assert.equal(stale.children[2].text,'이전 일정 · 최신 확인 대기');
+const tile=activityTile("cafe","네이버 카페","제목","12/22 · 18:00",cafe);
+assert.equal(tile.cls,"creator-extra-row activity-row activity-platform-cafe");
+assert.equal(tile.children[0].href,cafe);
+assert.deepEqual(tile.children[0].children.map(v=>v.cls),["activity-tag","activity-title","activity-date"]);
+assert.equal(tile.children[0].children[2].text,"12/22 · 18:00");
+const empty=activityTile("youtube","유튜브","확인된 기록 없음","—");
+assert.equal(empty.children[0].tag,"div");
+assert.deepEqual(empty.children[0].children.map(v=>v.cls),["activity-tag","activity-title","activity-date"]);
+
 
 
 """
@@ -79,6 +88,8 @@ assert.equal(stale.children[2].text,'이전 일정 · 최신 확인 대기');
             self.assertGreater(home.index(f'id="{target}"'), home.index('id="homeRecent"'))
         self.assertIn("body.home-route .page-heading",source)
         self.assertIn("compactMetricDetails(grid,statsPanel)",source)
+        self.assertIn("grid-template-rows:14px 37px 13px",source)
+        self.assertIn("activity-platform-",source)
         self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))",source)
 
     def test_chart_keeps_missing_days_and_period_details(self):
