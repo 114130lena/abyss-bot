@@ -921,7 +921,7 @@ button,input,select,textarea{font-family:inherit}
 #creatorHome #creatorCards .creator-pill{font-size:18px!important;padding:13px 12px!important;min-height:52px;min-width:96px;display:grid;place-items:center;text-align:center;white-space:normal}
 #creatorHome #creatorCards .creator-pill.live{background:#c42e46;color:white}
 #creatorHome #creatorCards .creator-broadcast-slot{display:flex;flex-direction:column;gap:9px;min-width:0}
-#creatorHome #creatorCards .creator-broadcast-slot>.creator-schedule-preview{min-height:0;aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);margin:0;text-align:center}
+#creatorHome #creatorCards .creator-broadcast-slot>.creator-schedule-preview{min-height:0;aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;overflow:auto;padding:12px;border:1px solid var(--creator-color);border-radius:8px;background:var(--surface2);margin:0;text-align:center}
 #creatorHome #creatorCards .creator-schedule-preview h3{font-size:16px;color:var(--muted);font-weight:650;margin:0}
 #creatorHome #creatorCards .schedule-preview-main{display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--ink);text-decoration:none;background:none;border:0;padding:0}
 #creatorHome #creatorCards a.schedule-preview-main:hover .schedule-preview-time{text-decoration:underline;text-underline-offset:4px}
@@ -968,13 +968,23 @@ body.home-route #creatorHome{margin-top:12px}
 #creatorHome #creatorCards .creator-chart>small:last-child{display:block;text-align:right}
 #creatorHome #creatorCards .creator-links{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 #creatorHome #creatorCards .creator-links .channel-direct{display:flex;align-items:center;justify-content:center;gap:8px;padding:11px;border:1px solid var(--line);background:var(--surface2);text-decoration:none;font-size:16px;font-weight:800;border-radius:6px}
-#creatorHome #creatorCards .channel-direct.chzzk{color:var(--green)}
-#creatorHome #creatorCards .channel-direct.youtube{color:var(--youtube-tag)}
+#creatorHome #creatorCards .channel-direct.chzzk{color:var(--ink);border-color:var(--green)}
+#creatorHome #creatorCards .channel-direct.youtube{color:var(--ink);border-color:var(--youtube-tag)}
+#creatorHome #creatorCards .creator-metrics .creator-label{color:var(--muted)}
+#creatorHome #creatorCards .creator-replay-copy small:first-child{color:var(--muted)}
 #creatorHome .compact-activity{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-#creatorHome .compact-activity>.creator-extra-row{padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--surface2);min-width:0;overflow-wrap:anywhere}
+#creatorHome .compact-activity{align-items:stretch}
+#creatorHome .home-data-inner .compact-activity>.creator-extra-row{display:block;min-width:0;padding:0;margin:0;border:1px solid var(--activity-border,var(--line));border-radius:6px;background:var(--surface2);overflow:hidden}
+#creatorHome .compact-activity>.activity-platform-cafe,#creatorHome .compact-activity>.activity-platform-chzzk{--activity-border:var(--green)}
+#creatorHome .compact-activity>.activity-platform-x-original{--activity-border:var(--x-tag)}
+#creatorHome .compact-activity>.activity-platform-youtube{--activity-border:var(--youtube-tag)}
 #creatorHome .compact-activity>.creator-warn{grid-column:1/-1}
-#creatorHome .compact-activity .activity-link{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
-#creatorHome .compact-activity .activity-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#creatorHome .home-data-inner .compact-activity .activity-link,#creatorHome .home-data-inner .compact-activity .activity-content{display:grid;grid-template-rows:14px 37px 13px;align-items:start;gap:6px;min-width:0;padding:9px 7px;color:var(--ink);text-decoration:none;text-align:left}
+#creatorHome .compact-activity .activity-tag{display:block;min-width:0;max-width:none;padding:0;margin:0;border:0;background:none;color:var(--ink);font-size:11px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#creatorHome .compact-activity .activity-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;line-height:1.4;font-weight:550;min-width:0;max-height:2.8em;overflow-wrap:anywhere}
+#creatorHome .compact-activity .activity-date{display:block;justify-self:start;align-self:end;white-space:nowrap;font-size:10px;line-height:1.25;color:var(--muted);font-variant-numeric:tabular-nums}
+#creatorHome .compact-activity .activity-link:hover .activity-title{text-decoration:underline;text-underline-offset:2px}
+#creatorHome .compact-activity .activity-link:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media(max-width:760px){
  #creatorHome #creatorCards .creator-avatar{width:64px;height:64px;flex-basis:64px}
  #creatorHome #creatorCards .creator-name h2{font-size:22px}
@@ -1799,23 +1809,33 @@ function schedulePreview(c,home){
  if(rows.length>1){const more=el("details","schedule-more schedule-preview-more");more.append(el("summary","","다른 일정 "+(rows.length-1)+"건"));for(const next of rows.slice(1))more.append(link(next.url,scheduleText(next)));area.append(more)}
  return area;
 }
+function activityStamp(at){
+ if(!Number.isInteger(at))return "—";
+ const date=new Date(at*1000);
+ const day=exactDate(at).slice(5).replace("-","/");
+ const clock=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Seoul",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(date);
+ return day+" · "+clock;
+}
+function activityTile(key,label,title,date,url){
+ const row=el("div","creator-extra-row activity-row activity-platform-"+key);
+ const body=url?link(url,""):el("div","activity-content");
+ if(url){body.className="activity-link";body.setAttribute("aria-label",[label,title,date].join(" · "));body.title=title}
+ body.append(el("span","activity-tag",label),el("span","activity-title",title),el("small","activity-date",date));
+ row.append(body);
+ return row;
+}
 function homeExtras(c,home,archive){
  const area=schedulePreview(c,home);
  const activity=el("div","creator-extra recent-activity compact-activity");
  const data=home?.activity?.[c.key]||{};
  if(home?.activity_available!==true||age(home.checked_at)>2700)activity.append(el("small","creator-warn","최신 기록 확인 대기"));
- for(const [key,label,pattern] of [["cafe","카페 공지",/^https:\/\/cafe\.naver\.com\/f-e\/cafes\/29424353\/articles\/\d+\?menuid=(431|382)$/],["x-original","X 게시물",/^https:\/\/x\.com\/(hanayohiyori|sakihanehuya)\/status\/\d+$/],["youtube","유튜브 영상",/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/]]){
-  const row=data[key],line=el("div","creator-extra-row");
-  if(row&&pattern.test(row.url)&&Number.isInteger(row.at)){
-   line.classList.add("activity-row");const a=link(row.url,"");a.className="activity-link";
-   a.append(el("span","activity-tag activity-"+key,label));
-   if(typeof row.title==="string"&&row.title.trim())a.append(el("span","activity-title",row.title.slice(0,120)));
-   line.append(a,el("small","activity-date",kst(row.at)+" 알림"));
-  }else line.append(el("small","",label+" · 확인된 기록 없음"));
-  activity.append(line);
+ for(const [key,label,pattern] of [["cafe","네이버 카페",/^https:\/\/cafe\.naver\.com\/f-e\/cafes\/29424353\/articles\/\d+\?menuid=(431|382)$/],["x-original","X",/^https:\/\/x\.com\/(hanayohiyori|sakihanehuya)\/status\/\d+$/],["youtube","유튜브",/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/]]){
+  const row=data[key],valid=row&&pattern.test(row.url)&&Number.isInteger(row.at);
+  activity.append(valid?activityTile(key,label,typeof row.title==="string"&&row.title.trim()?row.title.slice(0,120):"최근 게시물",activityStamp(row.at),row.url):activityTile(key,label,"확인된 기록 없음","—"));
  }
  const video=latestReplay(c,archive);
- if(video){const line=el("div","creator-extra-row activity-row"),a=link(video.url,"");a.className="activity-link";a.append(el("span","activity-tag activity-chzzk","치지직"),el("span","activity-title","최근 방송 기록"),el("small","activity-date",String(video.broadcast_date||video.date||"").slice(0,10)));line.append(a);activity.append(line)}else activity.append(el("div","creator-extra-row","치지직 · 기록 없음"));
+ const date=String(video?.broadcast_date||video?.date||"").slice(0,10);
+ activity.append(video?activityTile("chzzk","치지직",String(video.title||"최근 방송 기록").slice(0,120),validDay(date)?date.slice(5).replace("-","/")+" · 다시보기":"다시보기",video.url):activityTile("chzzk","치지직","확인된 기록 없음","—"));
  return [area,activity];
 }
 function startSeconds(start){if(typeof start!=="string"||!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(start))return NaN;const iso=start.replace(" ","T");return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(iso)?iso:iso+"+09:00")/1000}
