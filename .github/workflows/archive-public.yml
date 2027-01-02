@@ -4,7 +4,7 @@ on:
     - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
   workflow_run:
-    workflows: ["운영 · 어비스봇 자동배포"]
+    workflows: ["운영 · 어비스봇 자동배포", "운영 · 외부 생존 감시"]
     types: [completed]
     branches: [main]
 permissions:

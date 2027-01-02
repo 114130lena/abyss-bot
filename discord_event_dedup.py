@@ -104,7 +104,7 @@ def public_activity_title(key, title):
     return title[:120]
 
 
-def update(key, status, now=None, receipt=None, public_title=None):
+def update(key, status, now=None, receipt=None, public_title=None, media_check=None):
     if status not in ("sent", "uncertain"):
         raise ValueError("Unsupported event delivery status")
     now = now or datetime.now(timezone.utc)
@@ -125,6 +125,10 @@ def update(key, status, now=None, receipt=None, public_title=None):
             fields=("id","channel_id","webhook_id")
             if all(isinstance(receipt.get(k),str) and receipt[k].isdigit() for k in fields):
                 row["receipt"]={k:receipt[k] for k in fields}
+        if status=="sent" and isinstance(media_check,dict):
+            expected,received=media_check.get("expected"),media_check.get("received")
+            if type(expected) is int and 0<=expected<=10 and (received is None or type(received) is int and 0<=received<=10):
+                row["media_check"]={"expected":expected,"received":received,"source_complete":media_check.get("source_complete") is True}
         history[key]=row
         _write(history)
     _locked(action)

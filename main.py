@@ -89,6 +89,7 @@ def get_live_info(channel_id):
         "title": content.get("liveTitle") or "제목 없음",
         "category": content.get("liveCategoryValue") or "카테고리 정보 없음",
         "thumbnail": thumbnail,
+        "viewers": content.get("concurrentUserCount") if type(content.get("concurrentUserCount")) is int and content["concurrentUserCount"] >= 0 else None,
         "open_date": content.get("openDate") or "",
         "url": f"https://chzzk.naver.com/live/{channel_id}",
     }

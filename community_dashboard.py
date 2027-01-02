@@ -125,6 +125,23 @@ def record_transition(channel_id, previous, current, now=None):
                     "source": "api_open_date" if start_at else "first_live_poll",
                     "last_live_seen": now.isoformat(),
                 }
+            target=active[key]
+            for field in ("title","category"):
+                value=current.get(field)
+                if isinstance(value,str) and value.strip():
+                    target[field]=" ".join(value.split())[:120]
+            # Existing live poll only, one viewer observation per five-minute bucket.
+            viewers=current.get("viewers")
+            if type(viewers) is int and 0<=viewers<=10**9:
+                target=active[key]
+                obs=target.get("viewer_observations")
+                if not isinstance(obs,dict) or any(type(obs.get(k)) is not int for k in ("count","sum","peak","last_slot")):
+                    obs={"count":0,"sum":0,"peak":0,"last_slot":-1}
+                slot=int(now.timestamp())//300
+                if slot>obs.get("last_slot",-1) and 0<=obs.get("count",0)<600:
+                    obs={"count":obs["count"]+1,"sum":obs["sum"]+viewers,
+                         "peak":max(obs["peak"],viewers),"last_slot":slot}
+                    target["viewer_observations"]=obs
         else:
             if existing:
                 active.pop(key, None)
@@ -151,6 +168,12 @@ def record_transition(channel_id, previous, current, now=None):
                             "seconds": (lower + upper) // 2,
                             "uncertainty_seconds": (upper - lower + 1) // 2,
                         })
+                        for field in ("title","category"):
+                            if isinstance(existing.get(field),str):
+                                sessions[-1][field]=existing[field][:120]
+                        obs=existing.get("viewer_observations")
+                        if isinstance(obs,dict) and type(obs.get("count")) is int and 0<obs["count"]<=600:
+                            sessions[-1]["viewer_observations"]={k:obs[k] for k in ("count","sum","peak")}
                 else:
                     logging.warning("COMMUNITY_LIVE_DURATION_UNVERIFIED channel=%s", key)
         cutoff = now - timedelta(days=400)
