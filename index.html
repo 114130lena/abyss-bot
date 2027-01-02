@@ -962,7 +962,13 @@ body.home-route #creatorHome{margin-top:12px}
 #creatorHome #creatorCards .metric-source-row a{font-size:11px;text-decoration:underline}
 #creatorHome #creatorCards .compact-metric-state{font-size:10px;line-height:1.1;color:var(--muted)}
 #creatorHome #creatorCards .creator-metrics .creator-value{font-size:clamp(14px,1.45vw,22px);letter-spacing:-.5px}
-#creatorHome #creatorCards .creator-chart{border-top:1px solid var(--line);padding-top:10px;margin:0}
+/* Neutral 1px outlines on each primary section; preserve platform and schedule accents. */
+#creatorHome #creatorCards .creator-chart{border:1px solid var(--line);border-radius:6px;padding:10px 11px;margin:0;min-width:0;box-sizing:border-box}
+#creatorHome #creatorCards .creator-history{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:0;box-sizing:border-box}
+#creatorHome #creatorCards .creator-broadcast-slot>.creator-live:not([hidden]){border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+#creatorHome #creatorCards .creator-live-stats{gap:5px;background:transparent;border-radius:0}
+#creatorHome #creatorCards .creator-live-stats .creator-metric{border:1px solid var(--line);border-radius:6px}
+#creatorHome #creatorCards .creator-broadcast-slot>.creator-schedule-preview,#creatorHome #creatorCards .creator-live-preview,#creatorHome #creatorCards .creator-replay-shortcut,#creatorHome #creatorCards .creator-metrics .creator-metric,#creatorHome #creatorCards>.creator-card>.creator-overview,#creatorHome .home-data-inner{border-radius:6px;box-shadow:none}
 #creatorHome #creatorCards .creator-chart svg{height:auto;width:100%;max-height:195px;color:var(--muted)}
 #creatorHome #creatorCards .trend-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
 #creatorHome #creatorCards .creator-chart>small:last-child{display:block;text-align:right}
