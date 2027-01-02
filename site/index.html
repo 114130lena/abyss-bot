@@ -947,12 +947,14 @@ body.home-route #creatorHome{margin-top:12px}
 #creatorHome #creatorCards .no-thumbnail .preview-play{position:static}
 #creatorHome #creatorCards .creator-replay-shortcut{padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--surface2)}
 #creatorHome #creatorCards .creator-replay-link{display:flex;gap:10px;align-items:center;text-decoration:none;color:var(--ink)}
+#creatorHome #creatorCards .creator-replay-link>span:last-child{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;border-radius:5px;background:var(--creator-color);color:var(--bg);font-size:13px;font-weight:750;line-height:1}
+#creatorHome #creatorCards .creator-replay-link:hover>span:last-child{background:color-mix(in srgb,var(--creator-color) 88%,var(--ink))}
 #creatorHome #creatorCards .creator-replay-link img{width:100px;aspect-ratio:16/9;object-fit:cover;border-radius:5px}
 #creatorHome #creatorCards .creator-replay-copy{display:grid;gap:3px;flex:1;min-width:0}
 #creatorHome #creatorCards .creator-replay-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #creatorHome #creatorCards .creator-replay-copy small:first-child{color:var(--green);font-weight:700}
 #creatorHome #creatorCards .creator-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
-#creatorHome #creatorCards .creator-metrics .creator-metric{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:5px 6px;min-height:0;overflow-wrap:anywhere;text-align:center}
+#creatorHome #creatorCards .creator-metrics .creator-metric{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:5px 6px;min-height:0;border:1px solid color-mix(in srgb,var(--ink) 26%,var(--line));border-radius:6px;overflow-wrap:anywhere;text-align:center}
 #creatorHome #creatorCards .creator-metrics .creator-label{font-size:11px;line-height:1.2;margin:0;padding:0;border:0;background:none;word-break:keep-all}
 #creatorHome #creatorCards .creator-metrics .creator-value{margin:0;line-height:1.2}
 #creatorHome #creatorCards .metric-source-list{display:grid;gap:6px;margin-top:9px;border-top:1px solid var(--line);padding-top:8px}
