@@ -946,11 +946,11 @@ body.home-route #creatorHome{margin-top:12px}
 #creatorHome #creatorCards .preview-play{bottom:9px;right:9px;background:#16202be8}
 #creatorHome #creatorCards .no-thumbnail .preview-play{position:static}
 #creatorHome #creatorCards .creator-replay-shortcut{padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--surface2)}
-#creatorHome #creatorCards .creator-replay-link{display:flex;gap:10px;align-items:center;text-decoration:none;color:var(--ink)}
-#creatorHome #creatorCards .creator-replay-link>span:last-child{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;border-radius:5px;background:var(--creator-color);color:var(--bg);font-size:13px;font-weight:750;line-height:1}
+#creatorHome #creatorCards .creator-replay-link{display:flex;gap:8px;align-items:center;min-height:62px;text-decoration:none;color:var(--ink)}
+#creatorHome #creatorCards .creator-replay-link>span:last-child{display:grid;place-items:center;align-self:stretch;flex:0 0 40%;min-width:0;min-height:62px;border-radius:5px;background:var(--creator-color);color:var(--bg);font-size:24px;font-weight:750;line-height:1}
 #creatorHome #creatorCards .creator-replay-link:hover>span:last-child{background:color-mix(in srgb,var(--creator-color) 88%,var(--ink))}
-#creatorHome #creatorCards .creator-replay-link img{width:100px;aspect-ratio:16/9;object-fit:cover;border-radius:5px}
-#creatorHome #creatorCards .creator-replay-copy{display:grid;gap:3px;flex:1;min-width:0}
+#creatorHome #creatorCards .creator-replay-link img{width:clamp(42px,14%,80px);flex:0 0 auto;aspect-ratio:16/9;object-fit:cover;border-radius:5px}
+#creatorHome #creatorCards .creator-replay-copy{display:grid;gap:3px;flex:1;min-width:0;overflow:hidden}
 #creatorHome #creatorCards .creator-replay-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #creatorHome #creatorCards .creator-replay-copy small:first-child{color:var(--green);font-weight:700}
 #creatorHome #creatorCards .creator-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
@@ -1765,7 +1765,7 @@ function scheduleLink(v,expanded=false){
  return a;
 }
 function publicImage(value){
- try{const u=new URL(value);if(u.protocol==="https:"&&/(^|\.)pstatic\.net$|(^|\.)naver\.net$|(^|\.)naver\.com$/.test(u.hostname)&&!u.username&&!u.password&&(!u.port||u.port==="443"))return u.href}catch{}return "";
+ try{const u=new URL(typeof value==="string"?value.replace(/\{type\}/g,"720"):value);if(u.protocol==="https:"&&/(^|\.)pstatic\.net$|(^|\.)naver\.net$|(^|\.)naver\.com$/.test(u.hostname)&&!u.username&&!u.password&&(!u.port||u.port==="443"))return u.href}catch{}return "";
 }
 function latestReplay(c,archive){
  return (Array.isArray(archive?.replays)?archive.replays:[]).filter(v=>v.group===c.key&&/^https:\/\/chzzk\.naver\.com\/video\/\d+$/.test(v.url)).sort((a,b)=>String(b.broadcast_date||b.date).localeCompare(String(a.broadcast_date||a.date)))[0];
@@ -1780,7 +1780,15 @@ function replayShortcut(c,archive){
 function broadcastSlot(c,r,direct,live,offline,schedule,info,stats){
  const slot=el("div","creator-broadcast-slot");
  if(live&&direct){const a=link("https://chzzk.naver.com/live/"+c.ch,"");a.className="creator-live-preview";const url=publicImage(r.thumbnail_url);
-  if(url){const im=el("img");im.src=url;im.alt="현재 방송 썸네일";im.referrerPolicy="no-referrer";im.addEventListener("error",()=>{im.remove();a.classList.add("no-thumbnail")},{once:true});a.append(im)}else a.classList.add("no-thumbnail");
+  if(url){
+   const im=el("img");im.alt="현재 방송 썸네일";im.referrerPolicy="no-referrer";im.loading="eager";im.fetchPriority="high";
+   let attempts=0;
+   im.addEventListener("load",()=>{im.hidden=false;a.classList.remove("no-thumbnail")});
+   im.addEventListener("error",()=>{im.hidden=true;a.classList.add("no-thumbnail");if(attempts>=3)return;
+    const delay=[5000,10000,20000][attempts++];
+    setTimeout(()=>{if(!a.isConnected)return;const retry=new URL(url);retry.searchParams.set("_mystic_retry",String(Date.now()));im.src=retry.href},delay)});
+   a.append(im);im.src=url;
+  }else a.classList.add("no-thumbnail");
   a.append(el("span","preview-live-label","LIVE"),el("span","preview-play","▶ 방송 시청"));slot.append(a,info,stats);
  }else if(offline&&direct){slot.append(schedule)}else{slot.append(info,schedule);if(live)slot.append(stats)}
  return slot;
@@ -1915,13 +1923,24 @@ if(existing){
 }else parts.forEach((part,i)=>$(targets[i]).append(part));
 cardCache.set(c.key,{signature,parts})}tick()}
 let last=null,lastStats=null,lastSubscribers=null,lastLive=null,lastHome=null,lastSchedule=null,lastHistory=null,lastArchive=null,lastRecovery=null,lastExtrasAt=0;
-let loading=false;
+let loading=false,liveLoading=false;
 async function readJSON(path){const resp=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(8000)});if(!resp.ok)throw Error("not ready");return resp.json()}
+async function refreshLive(){
+  if(liveLoading)return;liveLoading=true;
+  try{
+    const response=await fetch("https://abyss-youtube.duckdns.org/creator-live.json",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw Error("live unavailable");
+    const data=await response.json();
+    if(validSchedule(data.schedule_summary)&&(!lastSchedule||data.schedule_summary.checked_at>=lastSchedule.checked_at))lastSchedule=data.schedule_summary;
+    if(data.version===1&&Number.isInteger(data.checked_at)&&data.creators&&(!lastLive||data.checked_at>=lastLive.checked_at))lastLive=data;
+    render(last,lastStats,lastSubscribers,lastLive,withLatestSchedule(lastHome,lastSchedule),lastHistory,lastArchive,lastRecovery);
+  }catch{}finally{liveLoading=false}
+}
 async function refresh(){
+  void refreshLive();
   if(loading)return;loading=true;
   try{
   await Promise.allSettled([
-    fetch("https://abyss-youtube.duckdns.org/creator-live.json",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error("live unavailable");return r.json()}).then(data=>{if(validSchedule(data.schedule_summary)&&(!lastSchedule||data.schedule_summary.checked_at>=lastSchedule.checked_at))lastSchedule=data.schedule_summary;if(data.version===1&&Number.isInteger(data.checked_at)&&data.creators&&(!lastLive||data.checked_at>=lastLive.checked_at))lastLive=data}),
     readJSON("creator-metrics.json").then(data=>{if(data.version===1&&Number.isInteger(data.checked_at)&&data.creators)last=data}),
     readJSON("kurve-metrics.json").then(data=>{if(data.version===1&&data.source==="Kurve"&&data.periods)lastStats=data}),
     readJSON("subscriber-metrics.json").then(data=>{if(data.version===1&&Number.isInteger(data.attempt_at)&&data.creators)lastSubscribers=data})
@@ -1939,7 +1958,11 @@ async function refresh(){
   }finally{loading=false}
 }
 
-$("refresh").addEventListener("click",refresh);render(null,null);refresh();setInterval(()=>{if(!document.hidden&&(!$("creatorHome").hidden||!$("activityReport").hidden||!$("deliveryHistory").hidden))refresh()},30000);setInterval(()=>{if(!document.hidden&&!$("creatorHome").hidden)tick()},1000);
+$("refresh").addEventListener("click",refresh);render(null,null);refresh();
+const homeVisible=()=>!document.hidden&&!$("creatorHome").hidden;
+setInterval(()=>{if(homeVisible())refreshLive()},10000);
+document.addEventListener("visibilitychange",()=>{if(homeVisible())refreshLive()});
+setInterval(()=>{if(!document.hidden&&(!$("creatorHome").hidden||!$("activityReport").hidden||!$("deliveryHistory").hidden))refresh()},30000);setInterval(()=>{if(!document.hidden&&!$("creatorHome").hidden)tick()},1000);
 })();
 </script></body></html>
 
