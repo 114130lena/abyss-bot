@@ -94,6 +94,9 @@ const link=(href)=>Object.assign(el("a"),{href});
 """ + snippet + """
 const c={key:'hanayo',ch:'test'};
 const schedule=el('div'),info=el('div'),stats=el('div');
+assert.equal(publicImage('https://livecloud-thumb.akamaized.net/chzzk/thumbnail/image_{type}.jpg'),'https://livecloud-thumb.akamaized.net/chzzk/thumbnail/image_720.jpg');
+assert.equal(publicImage('https://livecloud-thumb.akamaized.net.evil.example/chzzk/image.jpg'),'');
+assert.equal(publicImage('https://livecloud-thumb.akamaized.net/other/image.jpg'),'');
 assert.equal(broadcastSlot(c,{},true,false,true,schedule,info,stats).children[0],schedule);
 const live=broadcastSlot(c,{thumbnail_url:'https://livecloud.pstatic.net/live/{type}.jpg'},true,true,false,schedule,info,stats);
 const preview=live.children[0],image=preview.children[0];
