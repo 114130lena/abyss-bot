@@ -61,6 +61,16 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(snapshot["creators"]["hanayo"]["status"],"OPEN")
         self.assertEqual(snapshot["creators"]["sakihane"]["status"],"UNKNOWN")
 
+    def test_live_image_falls_back_to_valid_default(self):
+        def lookup(url):
+            if "/live-detail" in url:
+                return {"status":"OPEN","liveImageUrl":"https://invalid.example/a",
+                        "defaultThumbnailImageUrl":"https://livecloud.pstatic.net/live/{type}.jpg"}
+            return {}
+        with patch("scripts.creator_public_metrics.content",side_effect=lookup):
+            self.assertEqual(collect()["creators"]["hanayo"]["thumbnail_url"],
+                             "https://livecloud.pstatic.net/live/720.jpg")
+
     def test_same_bucket_and_stale(self):
         t=1900000200
         a=merge({},self.snapshot(t),t)
