@@ -80,6 +80,34 @@ assert.deepEqual(empty.children[0].children.map(v=>v.cls),["activity-tag","activ
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
+    def test_live_thumbnail_eager_and_retries_same_session(self):
+        source = SITE.read_text(encoding="utf-8")
+        snippet = source[source.index("function publicImage("):source.index("function channelButton(")]
+        script = """
+const assert=require('node:assert/strict');
+const timers=[];
+const setTimeout=(fn,delay)=>timers.push([fn,delay]);
+const el=(tag,cls="",text="")=>({tag,cls,text,children:[],isConnected:true,events:{},
+ append(...v){this.children.push(...v)},addEventListener(e,fn){this.events[e]=fn},
+ classList:{add(){},remove(){}}});
+const link=(href)=>Object.assign(el("a"),{href});
+""" + snippet + """
+const c={key:'hanayo',ch:'test'};
+const schedule=el('div'),info=el('div'),stats=el('div');
+assert.equal(broadcastSlot(c,{},true,false,true,schedule,info,stats).children[0],schedule);
+const live=broadcastSlot(c,{thumbnail_url:'https://livecloud.pstatic.net/live/{type}.jpg'},true,true,false,schedule,info,stats);
+const preview=live.children[0],image=preview.children[0];
+assert.equal(image.src,'https://livecloud.pstatic.net/live/720.jpg');
+assert.equal(image.loading,'eager');assert.equal(image.fetchPriority,'high');
+image.events.error();assert.equal(image.hidden,true);assert.equal(timers[0][1],5000);
+timers[0][0]();assert.match(image.src,/_mystic_retry=/);
+image.events.load();assert.equal(image.hidden,false);
+preview.isConnected=false;image.events.error();const prior=image.src;timers[1][0]();assert.equal(image.src,prior);
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+        self.assertIn("if(homeVisible())refreshLive()},10000)",source)
+        self.assertIn("flex:0 0 40%",source)
+
     def test_home_status_is_after_creator_and_recent_cards(self):
         source = SITE.read_text(encoding="utf-8")
         home = source[source.index('id="creatorHome"'):source.index('id="opsStatusline"')]
