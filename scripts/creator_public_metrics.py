@@ -149,7 +149,7 @@ def collect():
             image=profile_url(live_channel.get("channelImageUrl"))
         value = {"status": state, "followers": number(channel.get("followerCount")),
                  "profile_url":image,
-                 "thumbnail_url":live_thumbnail(live.get("liveImageUrl") or live.get("defaultThumbnailImageUrl")) if state == "OPEN" else None,
+                 "thumbnail_url":(live_thumbnail(live.get("liveImageUrl")) or live_thumbnail(live.get("defaultThumbnailImageUrl"))) if state == "OPEN" else None,
                  "viewers": number(live.get("concurrentUserCount")) if state == "OPEN" else None,
                  "title": clean(live.get("liveTitle")) if state == "OPEN" else "",
                  "category": clean(live.get("liveCategoryValue"), 80) if state == "OPEN" else "",
