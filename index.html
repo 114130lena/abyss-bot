@@ -953,7 +953,7 @@ body.home-route #creatorHome{margin-top:12px}
 #creatorHome #creatorCards .creator-replay-copy small:first-child{color:var(--green);font-weight:700}
 #creatorHome #creatorCards .creator-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
 #creatorHome #creatorCards .creator-metrics .creator-metric{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:5px 6px;min-height:0;overflow-wrap:anywhere;text-align:center}
-#creatorHome #creatorCards .creator-metrics .creator-label{font-size:11px;line-height:1.2;margin:0}
+#creatorHome #creatorCards .creator-metrics .creator-label{font-size:11px;line-height:1.2;margin:0;padding:0;border:0;background:none;word-break:keep-all}
 #creatorHome #creatorCards .creator-metrics .creator-value{margin:0;line-height:1.2}
 #creatorHome #creatorCards .metric-source-list{display:grid;gap:6px;margin-top:9px;border-top:1px solid var(--line);padding-top:8px}
 #creatorHome #creatorCards .metric-source-row{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;font-size:12px}
@@ -1776,7 +1776,7 @@ function compactMetricDetails(grid,statsPanel){
  for(const cell of grid.children){
   const label=cell.querySelector(".creator-label"),note=cell.querySelector(".creator-sub");
   const row=el("div","metric-source-row");row.append(el("strong","",label.textContent));
-  if(cell.classList.contains("period-average"))label.textContent+=" · 추정";
+  if(cell.classList.contains("period-average")){label.textContent="7일 평균(추정)";label.setAttribute("aria-label","7일 평균 시청자 추정치")}
   if(note&&/이전 집계|이전 수치/.test(note.textContent))cell.append(el("small","compact-metric-state","이전 집계"));
   for(const detail of Array.from(cell.querySelectorAll(".creator-sub,.creator-change,a")))row.append(detail);
   list.append(row);
