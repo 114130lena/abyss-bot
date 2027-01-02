@@ -578,17 +578,32 @@ LIVE_STATS_ORIGIN = "https://114130lena.github.io"
 LIVE_STATS_LOCK = threading.Lock()
 LIVE_STATS_BODY = b'{"version":1,"checked_at":null,"creators":{}}'
 
+def live_state_token(root, creators):
+    # Watch the bot's existing atomic state file only for status/session changes.
+    # Do not publish its contents or change the notification worker.
+    try:
+        data=json.loads((root/"live_state.json").read_text())
+        return tuple((str(data.get(cid,{}).get("status","")),str(data.get(cid,{}).get("live_id","")),str(data.get(cid,{}).get("open_date",""))) for cid,_ in creators.values())
+    except (OSError,ValueError,TypeError,AttributeError):
+        return None
+
 def refresh_public_live_stats():
     try:
-        from creator_public_metrics import collect, merge
+        from creator_public_metrics import collect, merge, CREATORS
     except ImportError:
-        from scripts.creator_public_metrics import collect, merge
+        from scripts.creator_public_metrics import collect, merge, CREATORS
     global LIVE_STATS_BODY
     previous = {}
     while True:
         started = time.monotonic()
+        token = live_state_token(ROOT, CREATORS)
+        interval = 60
         try:
             data = merge(previous, collect())
+            if any(row["status"]=="OPEN" and not row.get("thumbnail_url") for row in data["creators"].values()):
+                interval = 15
+            if token is not None and any(status in ("OPEN","CLOSE","CLOSED") and data["creators"][key]["status"] != ("OPEN" if status=="OPEN" else "CLOSED") for key,(status,_,_) in zip(CREATORS,token)):
+                interval = 15
             # Only public metrics needed by the main dashboard; never send sample histories.
             for row in data["creators"].values():
                 row.pop("samples", None)
@@ -602,7 +617,14 @@ def refresh_public_live_stats():
                 LIVE_STATS_BODY = body
         except Exception as exc:
             logging.warning("PUBLIC_LIVE_STATS unavailable: %s", type(exc).__name__)
-        time.sleep(max(10, 60 - (time.monotonic() - started)))
+        # Keep ordinary traffic at the original rate. Recollect promptly when
+        # the existing CHZZK bot detects a new session or broadcast ending.
+        deadline = max(time.monotonic()+2, started+interval)
+        while time.monotonic() < deadline:
+            time.sleep(min(2, max(0, deadline-time.monotonic())))
+            current = live_state_token(ROOT, CREATORS)
+            if current is not None and current != token:
+                break
 
 UPLOAD_LOCK=threading.Lock()
 

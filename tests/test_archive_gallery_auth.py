@@ -10,6 +10,22 @@ from urllib.parse import urlencode
 import archive_gallery as gallery
 
 class GalleryAuthTests(unittest.TestCase):
+    def test_live_state_token_tracks_only_session_transitions(self):
+        import json
+        from scripts.creator_public_metrics import CREATORS
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            cid=CREATORS["hanayo"][0]
+            self.assertIsNone(gallery.live_state_token(root, CREATORS))
+            path=root/"live_state.json"
+            closed={cid:{"status":"CLOSED","live_id":"","open_date":""}}
+            path.write_text(json.dumps(closed))
+            before=gallery.live_state_token(root, CREATORS)
+            path.write_text(json.dumps({cid:{**closed[cid],"unrelated":"changed"}}))
+            self.assertEqual(before,gallery.live_state_token(root, CREATORS))
+            path.write_text(json.dumps({cid:{"status":"OPEN","live_id":"123","open_date":"2027-01-02 18:00:00"}}))
+            self.assertNotEqual(before,gallery.live_state_token(root, CREATORS))
+
     def test_login_rate_isolated_per_client(self):
         gallery.ATTEMPTS.clear(); gallery.CLIENT_ATTEMPTS.clear()
         try:
