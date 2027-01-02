@@ -300,6 +300,8 @@ def notify(article, role_id, menu_id, group):
         payload["_abyss_has_video"] = True
     if not article.get("_cafe_media_known"):
         payload["_abyss_photo_unknown"] = True
+    if article.get("_cafe_video_unresolved") or article.get("_cafe_media_overflow"):
+        payload["_abyss_media_incomplete"] = True
     article_id = str(article.get("id") or "").strip()
     if article_id.isdigit():
         payload["_abyss_event_key"] = "cafe:" + str(menu_id) + ":" + article_id

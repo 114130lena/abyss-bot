@@ -523,6 +523,28 @@ def _audit_role_mention(response, payload):
         logging.warning("DISCORD_ROLE_MENTION_SUPPRESSED flag=SUPPRESS_NOTIFICATIONS")
 
 
+def native_gallery_count(message):
+    """Counts only source post media, not avatar/banner/fanart.
+    Missing response components is unknown rather than zero.
+    """
+    if not isinstance(message,dict) or not isinstance(message.get("components"),list):
+        return None
+    def walk(parts):
+        count=0
+        for part in parts:
+            if not isinstance(part,dict): continue
+            if part.get("type")==12 and isinstance(part.get("items"),list):
+                for item in part["items"]:
+                    if (isinstance(item,dict) and item.get("description")=="첨부 이미지"
+                            and isinstance(item.get("media"),dict) and item["media"].get("url")):
+                        count+=1
+            children=part.get("components")
+            if isinstance(children,list):count+=walk(children)
+        return count
+    n=walk(message["components"])
+    return n if n<=10 else None
+
+
 def send_webhook(url, payload, attempts=3):
     """Send once per explicit source event across restarts and concurrent workers.
 
@@ -542,7 +564,11 @@ def send_webhook(url, payload, attempts=3):
     cleaned = {k: v for k, v in payload.items() if k != "_abyss_event_key"}
     try:
         outcome = _send_webhook_transport(url, cleaned, attempts)
-        update(key, "sent", receipt=outcome, public_title=title)
+        media_check=outcome.pop("media_check",None) if isinstance(outcome,dict) else None
+        if media_check is None:
+            update(key, "sent", receipt=outcome, public_title=title)
+        else:
+            update(key, "sent", receipt=outcome, public_title=title, media_check=media_check)
         return outcome
     except requests.ConnectTimeout:
         # The transport only raises ConnectTimeout when no connection succeeded
@@ -646,16 +672,20 @@ def _send_webhook_transport(url, payload, attempts=3):
         try:
             # Internal metadata is stripped before the Discord API request.
             photo_unknown = bool(payload.get('_abyss_photo_unknown'))
+            media_incomplete = bool(payload.get('_abyss_media_incomplete'))
             has_video = bool(payload.get('_abyss_has_video'))
             verified_text_only = bool(payload.get('_abyss_verified_text_only'))
             prepared = dict(payload)
             prepared.pop('_abyss_photo_unknown', None)
+            prepared.pop('_abyss_media_incomplete', None)
             prepared.pop('_abyss_has_video', None)
             prepared.pop('_abyss_verified_text_only', None)
             detected_at = prepared.pop('_abyss_detected_at', None)
             source_lag_platform = prepared.pop('_abyss_source_platform', None)
             source_lag_time = prepared.pop('_abyss_source_time', None)
             source_collector = prepared.pop('_abyss_source_collector', None)
+            original_gallery_count=native_gallery_count(prepared) if source_lag_platform in ("cafe","x-original","x-repost") else None
+            source_complete=source_lag_platform=="cafe" and not photo_unknown and not media_incomplete
             original_prepared = prepared
             chosen = None
             selected_urls = None
@@ -847,7 +877,10 @@ def _send_webhook_transport(url, payload, attempts=3):
                     if isinstance(message,dict):
                         fields=("id","channel_id","webhook_id")
                         if all(isinstance(message.get(k),str) and message[k].isdigit() for k in fields):
-                            return {k:message[k] for k in fields}
+                            receipt={k:message[k] for k in fields}
+                            if original_gallery_count is not None and (source_complete or original_gallery_count>0):
+                                receipt["media_check"]={"expected":original_gallery_count,"received":native_gallery_count(message),"source_complete":source_complete}
+                            return receipt
                 except (ValueError,TypeError,AttributeError):
                     pass
                 return
