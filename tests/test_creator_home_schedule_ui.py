@@ -49,9 +49,37 @@ assert.equal(row.children[2].text,'방송 예정');
 assert.equal(row.href,cafe);
 assert.equal(scheduleLink({...entry,status:'break',time:null},true).children[1].text,'—');
 assert.equal(scheduleLink({...entry,time:null},true).children[1].text,'시간 미정');
+// The homepage uses a centered, borderless schedule preview; keep the real source link.
+const preview=schedulePreview(c,selected);
+assert.equal(preview.cls,'creator-schedule-preview');
+assert.equal(preview.children[0].text,'방송 일정');
+assert.equal(preview.children[1].children[0].text,'21:00');
+assert.equal(preview.children[1].children[1].text,'오늘 · 12/22');
+assert.equal(preview.children[1].href,x);
+const future={...entry,date:'2026-12-23',time:'19:00'};
+const multiple={...selected,schedule:{hanayo:[future,{...entry,status:'break',time:null}],sakihane:[]}};
+const rest=schedulePreview(c,multiple);
+assert.equal(rest.children[1].children[0].text,'휴방');
+assert.equal(rest.children[2].children[0].text,'다른 일정 1건');
+assert.equal(rest.children[2].children[1].href,cafe);
+assert.equal(schedulePreview(c,{...selected,schedule:{hanayo:[],sakihane:[]}}).children[1].text,'예정된 방송 없음');
+assert.equal(schedulePreview(c,{}).children[1].text,'일정 확인 대기');
+const stale=schedulePreview(c,{...selected,schedule_checked_at:-9999});
+assert.equal(stale.children[2].text,'이전 일정 · 최신 확인 대기');
+
 
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_home_status_is_after_creator_and_recent_cards(self):
+        source = SITE.read_text(encoding="utf-8")
+        home = source[source.index('id="creatorHome"'):source.index('id="opsStatusline"')]
+        for target in ("creatorUpdated", "homeLiveCount", "creatorAlert", "homeHealthRows"):
+            self.assertEqual(home.count(f'id="{target}"'), 1)
+            self.assertGreater(home.index(f'id="{target}"'), home.index('id="homeRecent"'))
+        self.assertIn("body.home-route .page-heading",source)
+        self.assertIn("compactMetricDetails(grid,statsPanel)",source)
+        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))",source)
 
     def test_chart_keeps_missing_days_and_period_details(self):
         source = SITE.read_text(encoding="utf-8")
