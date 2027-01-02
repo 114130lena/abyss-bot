@@ -39,8 +39,23 @@ def profile_url(value):
     return None
 
 def live_thumbnail(value):
-    if isinstance(value, str):
-        return profile_url(value.replace("{type}", "720"))
+    if not isinstance(value, str):
+        return None
+    value = value.replace("{type}", "720")
+    if profile_url(value):
+        return value
+    # CHZZK also serves its official live snapshots from this exact CDN host.
+    # Do not extend profile images or arbitrary Akamai hosts/prefixes.
+    if len(value)>2048 or any(ord(ch)<33 for ch in value):
+        return None
+    try:
+        u=urlsplit(value)
+        if (u.scheme=="https" and u.hostname=="livecloud-thumb.akamaized.net"
+                and u.path.startswith("/chzzk/") and not u.username
+                and not u.password and u.port in (None,443)):
+            return value
+    except ValueError:
+        pass
     return None
 
 def fetch(url):
