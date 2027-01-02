@@ -1765,7 +1765,7 @@ function scheduleLink(v,expanded=false){
  return a;
 }
 function publicImage(value){
- try{const u=new URL(typeof value==="string"?value.replace(/\{type\}/g,"720"):value);if(u.protocol==="https:"&&/(^|\.)pstatic\.net$|(^|\.)naver\.net$|(^|\.)naver\.com$/.test(u.hostname)&&!u.username&&!u.password&&(!u.port||u.port==="443"))return u.href}catch{}return "";
+ try{const u=new URL(typeof value==="string"?value.replace(/\{type\}/g,"720"):value);if(u.protocol==="https:"&&(/(^|\.)pstatic\.net$|(^|\.)naver\.net$|(^|\.)naver\.com$/.test(u.hostname)||u.hostname==="livecloud-thumb.akamaized.net"&&u.pathname.startsWith("/chzzk/"))&&!u.username&&!u.password&&(!u.port||u.port==="443"))return u.href}catch{}return "";
 }
 function latestReplay(c,archive){
  return (Array.isArray(archive?.replays)?archive.replays:[]).filter(v=>v.group===c.key&&/^https:\/\/chzzk\.naver\.com\/video\/\d+$/.test(v.url)).sort((a,b)=>String(b.broadcast_date||b.date).localeCompare(String(a.broadcast_date||a.date)))[0];
